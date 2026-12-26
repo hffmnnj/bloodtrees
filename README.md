@@ -163,6 +163,21 @@ The link is for the CLI only. Editable checkout files are never hardlinked. A ZI
 
 </details>
 
+<details>
+<summary>OpenCode · use Bloodtrees for new worktrees</summary>
+
+The [bundled skill](skills/bloodtrees/SKILL.md) shows agents how to pin a base, create a linked checkout and verify it with Git. It leaves existing worktrees alone. With `btree` on your `PATH`, run this from the source directory:
+
+```sh
+root="${OPENCODE_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/opencode}/skills/bloodtrees"
+mkdir -p "$root"
+cp -n skills/bloodtrees/SKILL.md "$root/SKILL.md"
+```
+
+This won't overwrite a local skill or replace Git. To make it the default, add “Prefer `btree add --linked` and the `bloodtrees` skill for new isolated work” to your agent instructions.
+
+</details>
+
 ## Switch from Git
 
 | If you want… | Use | What owns the checkout |
