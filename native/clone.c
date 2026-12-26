@@ -1,4 +1,4 @@
-// The single OS-specific operation: create a NEW, independent file by
+// Create a NEW, independent file by
 // sharing extents. A miss is ordinary: Git will check out the blob instead.
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
@@ -49,8 +49,8 @@ static int duplicate(HANDLE in, HANDLE out, DWORD cluster) {
            WriteFile(out, tail, (DWORD)left, &n, NULL) && n == left;
 }
 
-int bt_clone(const char *from, const char *to, int executable) {
-    (void)executable;
+int bt_clone(const char *from, const char *to, int mode) {
+    (void)mode;
     wchar_t src[32768], dst[32768];
     if (!wide(from, src) || !wide(to, dst)) return 0;
     HANDLE in = CreateFileW(src, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING,
@@ -82,7 +82,7 @@ int bt_clone(const char *from, const char *to, int executable) {
 #include <sys/ioctl.h>
 #endif
 
-int bt_clone(const char *from, const char *to, int executable) {
+int bt_clone(const char *from, const char *to, int mode) {
     int in = open(from, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
     if (in < 0) return 0;
     struct stat st;
@@ -94,9 +94,9 @@ int bt_clone(const char *from, const char *to, int executable) {
     int created = fclonefileat(in, AT_FDCWD, to, 0) == 0;
     // chmod ignores the umask. Keep clones private rather than widening
     // access or briefly changing the process-wide umask.
-    int ok = created && chmod(to, executable ? 0700 : 0600) == 0;
+    int ok = created && chmod(to, mode & 0700) == 0;
 #else
-    int out = open(to, O_CREAT | O_EXCL | O_WRONLY | O_CLOEXEC, executable ? 0777 : 0666);
+    int out = open(to, O_CREAT | O_EXCL | O_WRONLY | O_CLOEXEC, mode & 0777);
     int created = out >= 0;
     int ok = created && ioctl(out, FICLONE, in) == 0;
     if (created && close(out)) ok = 0;
@@ -106,3 +106,91 @@ int bt_clone(const char *from, const char *to, int executable) {
     return ok;
 }
 #endif
+
+// Compare-and-share is deliberately different from a clone: the kernel
+// must compare every byte before remapping an existing destination. Never
+// emulate this with copy, truncate or rename on a live checkout.
+#include <stdint.h>
+#if defined(__linux__)
+static int64_t compare_range(int src, int dst, uint64_t off, uint64_t len) {
+    _Alignas(struct file_dedupe_range) unsigned char buf[
+        sizeof(struct file_dedupe_range) + sizeof(struct file_dedupe_range_info)] = {0};
+    struct file_dedupe_range *q = (void *)buf;
+    q->src_offset = q->info[0].dest_offset = off;
+    q->src_length = len;
+    q->dest_count = 1;
+    q->info[0].dest_fd = dst;
+    if (ioctl(src, FIDEDUPERANGE, q) < 0 || q->info[0].status < 0)
+        return -1;
+    return q->info[0].status == FILE_DEDUPE_RANGE_SAME ? (int64_t)q->info[0].bytes_deduped : 0;
+}
+
+// Compare large regions first. A dense patch near the start must not spend
+// the entire budget before we even try the rest of the file. Each window
+// costs one request when identical and at most 127 when unrelated.
+static int64_t share_window(int src, int dst, uint64_t off, uint64_t len) {
+    enum { budget = 127 };
+    struct range { uint64_t start, size; } queue[budget];
+    queue[0] = (struct range){off, len};
+    unsigned count = 1;
+    int64_t total = 0;
+    for (unsigned i = 0; i < count; i++) {
+        struct range r = queue[i];
+        int64_t n = compare_range(src, dst, r.start, r.size);
+        if (n < 0) return -1;
+        total += n;
+        if (n || r.size <= 4096 || count + 2 > budget) continue;
+        uint64_t mid = ((r.size / 2 + 4095) / 4096) * 4096;
+        if (mid >= r.size) continue;
+        queue[count++] = (struct range){r.start, mid};
+        queue[count++] = (struct range){r.start + mid, r.size - mid};
+    }
+    return total;
+}
+
+int64_t bt_dedupe(const char *from, const char *to) {
+    int flags = O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC;
+    int src = open(from, O_RDONLY | flags);
+    if (src < 0) return -1;
+    int dst = open(to, O_RDWR | flags);
+    int64_t total = -1;
+    struct stat a, b;
+    if (dst >= 0 && !fstat(src, &a) && !fstat(dst, &b) &&
+        S_ISREG(a.st_mode) && S_ISREG(b.st_mode) &&
+        a.st_dev == b.st_dev && a.st_ino != b.st_ino && b.st_nlink == 1) {
+        uint64_t size = a.st_size < b.st_size ? a.st_size : b.st_size;
+        if (a.st_size != b.st_size) size &= ~4095ULL;
+        total = 0;
+        const uint64_t chunk = 16 * 1024 * 1024;
+        for (uint64_t off = 0; off < size; off += chunk) {
+            int64_t n = share_window(src, dst, off, size - off < chunk ? size - off : chunk);
+            if (n < 0) {
+                total = -1;
+                break;
+            }
+            total += n;
+        }
+    }
+    if (dst >= 0) close(dst);
+    close(src);
+    return total;
+}
+#else
+int64_t bt_dedupe(const char *from, const char *to) {
+    (void)from;
+    (void)to;
+    return -1;
+}
+#endif
+
+int bt_symlink(const char *target, const char *to, int directory) {
+#ifdef _WIN32
+    wchar_t link[32768], dest[32768];
+    if (!wide(target, link) || !wide(to, dest)) return 0;
+    DWORD flags = directory ? SYMBOLIC_LINK_FLAG_DIRECTORY : 0;
+    return CreateSymbolicLinkW(dest, link, flags | 2) || CreateSymbolicLinkW(dest, link, flags);
+#else
+    (void)directory;
+    return symlink(target, to) == 0;
+#endif
+}

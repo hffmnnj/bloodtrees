@@ -116,11 +116,18 @@ priv fn workspace(args: Vec<str>) -> u8 needs { Shell } fails { Problem, std.sys
         fail Problem { message: "invalid arguments; see bloodtrees --help" }
     }
     let repo = root()?
-    let admin = std.path.join(repo, ".git")
+    let admin = git_path(repo, ["rev-parse", "--absolute-git-dir"])?
     let state = std.path.join(admin, "bloodtrees")
     let marker = std.path.join(state, "created")
-    if !std.sys.Fs.exists(state)? { fail Problem { message: "not a bloodtrees checkout; start with bloodtrees add" } }
     directory(admin)?
+    // A native linked worktree has its own admin directory. Create state on
+    // explicit build only: Git commands alone must never leave our marker.
+    if args[0] == "run" && !std.sys.Fs.exists(state)? {
+        let oid = git(repo, ["rev-parse", "--verify", "HEAD"])?.trim()
+        std.sys.Fs.create_dir_mode(state, 0o700)?
+        std.sys.write_text(marker, "bloodtrees-v1\n$oid\nExisting Git checkout\n")?
+    }
+    if !std.sys.Fs.exists(state)? { fail Problem { message: "no managed builds; start with bloodtrees run" } }
     directory(state)?
     if std.sys.Fs.stat(marker)?.kind != .File { fail Problem { message: "not a bloodtrees checkout" } }
     let created = std.sys.Fs.read_text(marker) ?? ""

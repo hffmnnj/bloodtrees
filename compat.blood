@@ -1,0 +1,186 @@
+namespace bloodtrees
+
+// Git owns the entire command contract, including the registry, hooks,
+// user configuration, terminal behavior and the caller's raw path bytes.
+priv fn forward_git(start: u64, worktree: bool) -> u8 needs { Shell } fails { std.sys.IoError } {
+    let argv: Vec<std.bytes.Bytes> = []
+    let program = std.bytes.Bytes.new()
+    program.push_str("git")
+    argv.push(program)
+    if worktree {
+        let subcommand = std.bytes.Bytes.new()
+        subcommand.push_str("worktree")
+        argv.push(subcommand)
+    }
+    let i = start
+    while std.os.arg_bytes(i) is .Some(arg) {
+        argv.push(move arg)
+        i += 1
+    }
+    let cmd = std.sys.RawCommand { argv, cwd: "" }
+    let opts = std.sys.SpawnOptions {
+        stdin: .Inherit, stdout: .Inherit, stderr: .Inherit,
+        own_group: false, reset_sigpipe: true
+    }
+    match std.sys.run_raw_inherit(cmd, opts)? {
+        .Code(code) => code,
+        .Signal(number) => if number < 128 { 128 + number } else { 1 },
+        .Unknown => 1,
+    }
+}
+
+priv fn listed(cwd: str) -> Vec<str> needs { std.sys.Process } fails { Problem, std.sys.IoError } {
+    let paths: Vec<str> = []
+    for field in git(cwd, ["worktree", "list", "--porcelain", "-z"])?.split("\0") {
+        if field.starts_with("worktree ") { paths.push(field[9..field.len()].clone()) }
+    }
+    paths
+}
+
+priv fn share_file(from: str, to: str) -> i64 needs { Extents } {
+    provide { std.mem.Arena } {
+        let a = std.ffi.CStr.from_str(from) catch { std.Malformed { .. } => return -1 }
+        let b = std.ffi.CStr.from_str(to) catch { std.Malformed { .. } => return -1 }
+        Extents.dedupe(a, b)
+    }
+}
+
+@derive(Copy)
+priv struct Sharing {
+    candidates: u64 = 0
+    matched: u64 = 0
+    unavailable: u64 = 0
+}
+
+priv fn compare_pair(from: str, to: str, apply: bool, mut report: Sharing) needs { Extents } {
+    report.candidates += 1
+    if !apply { return }
+    let matched = share_file(from, to)
+    if matched < 0 { report.unavailable += 1 } else { report.matched += matched.to_u64() }
+}
+
+priv fn compact_tree(base: str, dest: str, apply: bool) -> Sharing
+    needs { Shell, Extents } fails { Problem, std.sys.IoError } {
+    let report = Sharing {}
+    let rows = git(dest, ["ls-files", "-stz"])?.split("\0")
+    for row in rows {
+        let .Some(e) = parse_entry(row, false) else { continue }
+        if regular_size(dest, e.path) < 4096 || regular_size(base, e.path) < 4096 { continue }
+        compare_pair(std.path.join(base, e.path), std.path.join(dest, e.path), apply, mut report)
+    }
+    report
+}
+
+priv fn build_state(repo: str) -> str needs { Shell } fails { Problem, std.sys.IoError } {
+    let admin = git_path(repo, ["rev-parse", "--absolute-git-dir"])?
+    let state = std.path.join(admin, "bloodtrees")
+    directory(admin)?
+    directory(state)?
+    directory(std.path.join(state, "build"))?
+    state
+}
+
+// Share only matching ranges; never reuse a possibly stale build result.
+// Nonblocking locks also make opposite-direction requests deadlock-free.
+priv fn compact_build(base: str, dest: str, apply: bool) -> Sharing
+    needs { Shell, Extents } fails { Problem, std.sys.IoError } {
+    let a = build_state(base)?
+    let b = build_state(dest)?
+    let first = std.sys.Fs.open(std.path.join(a, "busy"), .ReadWriteNoFollow)?
+    defer std.sys.Fs.close_quiet(move first)
+    std.sys.Fs.lock(first, .ExclusiveNonBlocking)?
+    let second = std.sys.Fs.open(std.path.join(b, "busy"), .ReadWriteNoFollow)?
+    defer std.sys.Fs.close_quiet(move second)
+    std.sys.Fs.lock(second, .ExclusiveNonBlocking)?
+    let from = std.path.join(a, "build")
+    let out = std.path.join(b, "build")
+    let report = Sharing {}
+    for file in inventory(out)? {
+        if file.size < 4096 { continue }
+        let name = std.path.relative(out, file.path)
+        if !relative_name(name) || regular_size(from, name) < 4096 { continue }
+        compare_pair(std.path.join(from, name), file.path, apply, mut report)
+    }
+    report
+}
+
+priv fn compact(args: Vec<str>) needs { Shell, Extents } fails { Problem, std.sys.IoError } {
+    let dest = root()?
+    let apply = false
+    let builds = false
+    let base = ""
+    let i: u64 = 1
+    while i < args.len() {
+        if args[i] == "--apply" {
+            apply = true
+        } else if args[i] == "--build" {
+            builds = true
+        } else if args[i] == "--against" && i + 1 < args.len() && base.is_empty() {
+            i += 1
+            base = std.sys.Fs.resolve(args[i])?
+        } else {
+            fail Problem { message: "usage: bloodtrees compact [--against PATH] [--build] [--apply]" }
+        }
+        i += 1
+    }
+    if base.is_empty() {
+        let paths = listed(dest)?
+        if paths.is_empty() { fail Problem { message: "no primary checkout; pass --against PATH" } }
+        base = std.sys.Fs.resolve(paths[0])?
+    }
+    directory(base)?
+    if std.sys.Fs.stat(base)?.file_id() == std.sys.Fs.stat(dest)?.file_id() {
+        fail Problem { message: "run compact from a linked checkout or specify a different --against PATH" }
+    }
+    if std.os.target() != .Linux {
+        fail Problem { message: "live comparison needs Linux FIDEDUPERANGE; use convert for a separate copy-on-write checkout" }
+    }
+    let report = if builds { compact_build(base, dest, apply)? } else { compact_tree(base, dest, apply)? }
+    std.sys.Stdio.write_out("${report.candidates} candidate files against $base\n")?
+    if !apply {
+        std.sys.Stdio.write_out("Preview only. Use --apply to share matching ranges in place.\n")?
+    } else {
+        std.sys.Stdio.write_out("${report.matched} matching bytes (includes previously shared data); ${report.unavailable} files unavailable\n")?
+        if report.candidates > 0 && report.unavailable == report.candidates {
+            fail Problem { message: "no supported file pairs on this filesystem" }
+        }
+    }
+}
+
+// This is a post-success storage optimization, not a second option parser.
+// Unknown global options, ambiguous concurrent adds and unsupported volumes
+// fall through to the exact native behavior without touching any file.
+priv fn compatible(args: Vec<str>, start: u64, worktree: bool) -> u8
+    needs { Shell, Extents } fails { std.sys.IoError } {
+    let cwd = "."
+    let at = start
+    if !worktree {
+        if at + 1 < args.len() && args[at] == "-C" {
+            cwd = args[at + 1].clone()
+            at += 2
+        }
+        if at == args.len() || args[at] != "worktree" { return forward_git(start, false)? }
+        at += 1
+    }
+    if std.os.target() != .Linux || at == args.len() || args[at] != "add" ||
+       std.sys.Env.var("GIT_DIR").is_some() || std.sys.Env.var("GIT_WORK_TREE").is_some() {
+        return forward_git(start, worktree)?
+    }
+    let before: Vec<str> = listed(cwd) ?? []
+    let code = forward_git(start, worktree)?
+    if code != 0 || before.is_empty() { return code }
+    let after: Vec<str> = listed(cwd) ?? []
+    if after.len() != before.len() + 1 { return code }
+    let added = ""
+    for path in after {
+        if !before.contains(path) {
+            if !added.is_empty() { return code }
+            added = path.clone()
+        }
+    }
+    if !added.is_empty() {
+        let base = git_path(cwd, ["rev-parse", "--show-toplevel"]) ?? before[0].clone()
+        let _ = compact_tree(base, added, true) ?? Sharing {}
+    }
+    code
+}

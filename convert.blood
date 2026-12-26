@@ -1,0 +1,249 @@
+namespace bloodtrees
+
+priv struct Conversion {
+    linked: bool
+    dest: str
+    repo: str = ""
+    branch: str = ""
+    detach: bool = false
+    apply: bool = false
+    ignored: bool = false
+}
+
+priv fn conversion(args: Vec<str>) -> Conversion fails { Problem } {
+    if args.len() < 4 || args[1] != "--to" || (args[2] != "standalone" && args[2] != "worktree") ||
+       args[3].is_empty() || args[3].starts_with("-") {
+        fail Problem { message: "usage: bloodtrees convert --to standalone|worktree NEW_PATH [--repo PRIMARY] [--branch NAME|--detach] [--include-ignored] [--apply]" }
+    }
+    let plan = Conversion { linked: args[2] == "worktree", dest: args[3].clone() }
+    let i: u64 = 4
+    while i < args.len() {
+        let flag = args[i]
+        if flag == "--apply" { plan.apply = true }
+        else if flag == "--include-ignored" { plan.ignored = true }
+        else if flag == "--detach" { plan.detach = true }
+        else if (flag == "--repo" || flag == "--branch") && i + 1 < args.len() {
+            i += 1
+            if args[i].is_empty() || args[i].starts_with("-") { fail Problem { message: "missing value for $flag" } }
+            if flag == "--repo" { plan.repo = args[i].clone() } else { plan.branch = args[i].clone() }
+        } else { fail Problem { message: "unexpected conversion option: $flag" } }
+        i += 1
+    }
+    if plan.linked == plan.repo.is_empty() {
+        fail Problem { message: "--repo PRIMARY is required only for conversion to a linked worktree" }
+    }
+    if plan.detach && !plan.branch.is_empty() { fail Problem { message: "use --branch or --detach, not both" } }
+    plan
+}
+
+priv fn check_index(source: str) needs { Shell } fails { Problem, std.sys.IoError } {
+    let admin = git_path(source, ["rev-parse", "--absolute-git-dir"])?
+    for file in ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply",
+                 "sequencer", "BISECT_START", "index.lock"] {
+        if std.sys.Fs.exists(std.path.join(admin, file))? {
+            fail Problem { message: "finish the active Git operation first ($file)" }
+        }
+    }
+    for row in git(source, ["ls-files", "-svz"])?.split("\0") {
+        if !row.is_empty() && (!row.starts_with("H ") || row.starts_with("H 160000 ")) {
+            fail Problem { message: "conversion requires a full, merged index without submodules or hidden entries" }
+        }
+    }
+    let visible = git(source, ["diff", "--cached", "--no-ext-diff", "--name-only", "-z", "--ita-visible-in-index"])?
+    let present = git(source, ["diff", "--cached", "--no-ext-diff", "--name-only", "-z", "--ita-invisible-in-index"])?
+    if visible != present { fail Problem { message: "stage intent-to-add entries before converting" } }
+    let alt = git_path(source, ["rev-parse", "--path-format=absolute", "--git-path", "objects/info/alternates"])?
+    if std.sys.Fs.exists(alt)? { fail Problem { message: "conversion requires self-contained Git objects" } }
+}
+
+priv fn changes(dir: str) -> str needs { std.sys.Process } fails { Problem, std.sys.IoError } {
+    git(dir, ["--no-optional-locks", "status", "--porcelain=v1", "-z", "--untracked-files=all"])?
+}
+
+// Evaluate the target's rules on the source files *before* copying any of
+// them. In particular, a local secret must not turn into an untracked file.
+priv fn ignored_paths(repo: str, source: str) -> str needs { std.sys.Process } fails { Problem, std.sys.IoError } {
+    git(repo, ["--no-optional-locks", "--work-tree=$source", "ls-files", "--others", "--ignored", "--exclude-standard", "-z"])?
+}
+
+priv fn copy_excludes(source: str, dest: str) needs { Shell } fails { Problem, std.sys.IoError } {
+    let path = git_path(source, ["rev-parse", "--path-format=absolute", "--git-path", "info/exclude"])?
+    if !std.sys.Fs.exists(path)? { return }
+    if std.sys.Fs.stat(path)?.kind != .File { fail Problem { message: "expected a regular file: $path" } }
+    let info = std.path.join(dest, ".git/info")
+    if !std.sys.Fs.exists(info)? { std.sys.Fs.create_dir_mode(info, 0o700)? }
+    directory(info)?
+    let _ = std.sys.Fs.copy_file_with(path, std.path.join(info, "exclude"), std.sys.CopyOptions { overwrite: .FailIfExists })?
+}
+
+// Do not walk the whole directory: use Git's view of tracked and untracked
+// paths. In particular, ignored dependency and build trees cost no copy.
+priv struct Snapshot {
+    name: str
+    info: std.sys.Stat
+}
+
+priv fn snapshot(source: str, ignored: bool) -> Vec<Snapshot> needs { Shell } fails { Problem, std.sys.IoError } {
+    let args: Vec<str> = ["ls-files", "--cached", "--others", "-z"]
+    if !ignored { args.push("--exclude-standard") }
+    let files: Vec<Snapshot> = []
+    for name in git(source, move args)?.split("\0") {
+        if name.is_empty() { continue }
+        if !relative_name(name) { fail Problem { message: "unsupported or nested path: $name" } }
+        let p = source.clone()
+        let parts = name.split("/")
+        for i in 0..parts.len() {
+            p = std.path.join(p, parts[i])
+            if !std.sys.Fs.exists(p)? { break }
+            let info = std.sys.Fs.stat(p)?
+            if i + 1 < parts.len() {
+                if info.kind != .Dir { fail Problem { message: "not a plain parent directory: $p" } }
+            } else if info.kind == .File || info.kind == .Symlink {
+                files.push(Snapshot { name: name.clone(), info })
+            } else {
+                fail Problem { message: "cannot safely snapshot a directory or device: $p" }
+            }
+        }
+    }
+    files
+}
+
+priv fn link_copy(from: str, to: str) needs { Extents, std.sys.Fs } fails { std.sys.IoError, Problem } {
+    let target = std.sys.Fs.read_link(from)?
+    let parent = std.path.parent(from) ?? "."
+    let abs = std.path.join_in(std.path.host_flavor(), parent, target)
+    let dir = try { std.sys.Fs.stat(abs)?.kind == .Dir } catch { std.sys.IoError { .. } => false }
+    provide { std.mem.Arena } {
+        let a = std.ffi.CStr.from_str(target) catch { std.Malformed { .. } => fail std.sys.io(.Invalid, from) }
+        let b = std.ffi.CStr.from_str(to) catch { std.Malformed { .. } => fail std.sys.io(.Invalid, to) }
+        if Extents.link(a, b, if dir { 1 } else { 0 }) != 1 {
+            fail Problem { message: "could not reproduce symlink: $to" }
+        }
+    }
+}
+
+priv fn materialize(source: str, dest: str, files: Vec<Snapshot>) -> Counts
+    needs { Shell, Extents } fails { Problem, std.sys.IoError } {
+    let totals = Counts { selected: files.len() }
+    for f in files {
+        let from = std.path.join(source, f.name)
+        let parts = f.name.split("/")
+        let to = dest.clone()
+        for i in 0..parts.len() {
+            to = std.path.join(to, parts[i])
+            if i + 1 == parts.len() { break }
+            if std.sys.Fs.exists(to)? { directory(to)? } else { std.sys.Fs.create_dir_mode(to, 0o700)? }
+        }
+        if std.sys.Fs.exists(to)? { fail Problem { message: "path collision: $to" } }
+        if f.info.kind == .Symlink {
+            link_copy(from, to)?
+        } else if duplicate(from, to, f.info.mode & 0o777)? {
+            totals.shared += 1
+            totals.bytes += f.info.len
+        } else {
+            let _ = std.sys.Fs.copy_file_with(from, to, std.sys.CopyOptions { overwrite: .FailIfExists })?
+        }
+    }
+    totals
+}
+
+priv fn unchanged(before: Vec<Snapshot>, after: Vec<Snapshot>) -> bool {
+    if before.len() != after.len() { return false }
+    for i in 0..before.len() {
+        let a = before[i]
+        let b = after[i]
+        if a.name != b.name || a.info.file_id() != b.info.file_id() || a.info.len != b.info.len ||
+           a.info.modified != b.info.modified || a.info.mode != b.info.mode || a.info.changed != b.info.changed {
+            return false
+        }
+    }
+    true
+}
+
+priv fn new_branch(primary: str, branch: str, oid: str) -> bool needs { Shell } fails { Problem, std.sys.IoError } {
+    if branch.is_empty() { return false }
+    let reference = "refs/heads/$branch"
+    for field in git(primary, ["worktree", "list", "--porcelain", "-z"])?.split("\0") {
+        if field == "branch $reference" { fail Problem { message: "$branch is checked out; choose --branch NEW or --detach" } }
+    }
+    let old = git(primary, ["for-each-ref", "--format=%(objectname)", reference.clone()])?.trim()
+    if old.is_empty() { return true }
+    if old != oid { fail Problem { message: "refusing to move $reference; choose --branch NEW or --detach" } }
+    false
+}
+
+priv fn convert(plan: Conversion) needs { Shell, Extents } fails { Problem, std.sys.IoError } {
+    let source = root()?
+    let dest = std.sys.Fs.resolve(plan.dest)?
+    if std.sys.Fs.exists(plan.dest)? || !outside(source, dest)? {
+        fail Problem { message: "choose a new destination outside the source" }
+    }
+    check_index(source)?
+    let oid = git(source, ["rev-parse", "--verify", "HEAD^{commit}"])?.trim()
+    let current = git(source, ["branch", "--show-current"])?.trim()
+    let branch = if plan.detach { "" } else if plan.branch.is_empty() { current.clone() } else { plan.branch.clone() }
+    if !branch.is_empty() {
+        let _ = git(source, ["check-ref-format", "refs/heads/$branch"])?
+        let _ = git(source, ["check-ref-format", "--branch", branch.clone()])?
+    }
+    let primary = if plan.linked { std.sys.Fs.resolve(plan.repo)? } else { source.clone() }
+    let fresh = false
+    if plan.linked {
+        let actual = git_path(primary, ["rev-parse", "--show-toplevel"])?
+        if std.sys.Fs.stat(actual)?.file_id() != std.sys.Fs.stat(primary)?.file_id() || !outside(primary, dest)? {
+            fail Problem { message: "use a Git root for --repo and a destination outside it" }
+        }
+        if git(primary, ["rev-parse", "--show-object-format"])? != git(source, ["rev-parse", "--show-object-format"])? {
+            fail Problem { message: "source and primary use different Git object formats" }
+        }
+        fresh = new_branch(primary, branch, oid)?
+    }
+    let ignored = if plan.ignored { ignored_paths(source, source)? } else { "" }
+    if plan.ignored && plan.linked && ignored_paths(primary, source)? != ignored {
+        fail Problem { message: "ignored paths differ under the primary repository's rules; omit --include-ignored" }
+    }
+    let status = changes(source)?
+    let files = snapshot(source, plan.ignored)?
+    let kind = if plan.linked { "linked worktree" } else { "standalone repository" }
+    let tip = if branch.is_empty() { "detached" } else { branch.clone() }
+    std.sys.Stdio.write_out("$source -> $dest\n$kind ($tip), ${files.len()} files at $oid\n")?
+    if !plan.apply {
+        std.sys.Stdio.write_out("Preview only. Use --apply to create the new checkout. The original stays in place.\n")?
+        return
+    }
+    // Record the real index as a tree, not a diff. This preserves partially
+    // staged files and binary blobs without committing or stashing anything.
+    let tree = git(source, ["write-tree"])?.trim()
+    let tip_ref = Tip { oid: oid.clone(), branch: branch.clone() }
+    std.sys.Fs.create_dir_mode(dest, 0o700)?
+    errdefer std.sys.Stdio.eprintln("bloodtrees: conversion incomplete; original kept. Inspect the destination and Git worktree list before retrying.")
+    if plan.linked {
+        // Import only the requested commit and staged tree. No remote or
+        // FETCH_HEAD update, tag import, branch reset, or automatic GC.
+        let _ = git(primary, ["fetch", "--quiet", "--no-write-fetch-head", "--no-tags", "--no-auto-maintenance",
+                              "--no-recurse-submodules", "--", source.clone(), oid.clone(), tree.clone()])?
+        register(primary, dest, tip_ref, fresh)?
+    } else {
+        independent(source, dest, tip_ref)?
+        if plan.ignored { copy_excludes(source, dest)? }
+    }
+    let _ = git(dest, ["read-tree", tree.clone()])?
+    if plan.ignored && ignored_paths(dest, source)? != ignored {
+        fail Problem { message: "ignored paths differ under the new checkout's rules; no working files copied" }
+    }
+    let totals = materialize(source, dest, files)?
+    if git(dest, ["rev-parse", "HEAD"])?.trim() != oid || git(dest, ["write-tree"])?.trim() != tree ||
+       git(dest, ["branch", "--show-current"])?.trim() != branch || changes(dest)? != status ||
+       (plan.ignored && ignored_paths(dest, dest)? != ignored) {
+        fail Problem { message: "HEAD, index or working status did not match; inspect both checkouts" }
+    }
+    if git(source, ["rev-parse", "HEAD"])?.trim() != oid || git(source, ["write-tree"])?.trim() != tree ||
+       changes(source)? != status || !unchanged(files, snapshot(source, plan.ignored)?) {
+        fail Problem { message: "the source changed during conversion" }
+    }
+    let admin = git_path(dest, ["rev-parse", "--absolute-git-dir"])?
+    let state = std.path.join(admin, "bloodtrees")
+    std.sys.Fs.create_dir_mode(state, 0o700)?
+    record_creation(state, oid, totals)?
+    std.sys.Stdio.write_out("Verified HEAD, index and working status. Original retained.\n")?
+}

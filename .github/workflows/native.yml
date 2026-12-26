@@ -12,12 +12,15 @@ jobs:
       matrix:
         include:
           - os: ubuntu-24.04
+            bundle: bloodtrees-linux-x64.tar.gz
             asset: blood-0.0.23-linux-x86_64.tar.gz
             sha256: 22bc7b4896607dfc0d69dab91db54416b94367b81646e77d12054f682866ec9a
           - os: macos-15
+            bundle: bloodtrees-macos-arm64.tar.gz
             asset: blood-0.0.23-macos-arm64.tar.gz
             sha256: f211878a859e2c230a952092a10b07979783afc18d68ab321f4ea927c3e34355
           - os: windows-2025
+            bundle: bloodtrees-windows-x64.zip
             asset: blood-0.0.23-windows-x86_64.zip
             sha256: 5db3eb5c56217271f373b0000e5e6f8943a2eb22bf043af9d9da8aa95a2869dc
     runs-on: ${{ matrix.os }}
@@ -25,6 +28,7 @@ jobs:
     env:
       ASSET: ${{ matrix.asset }}
       SHA256: ${{ matrix.sha256 }}
+      BUNDLE: ${{ matrix.bundle }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -44,6 +48,9 @@ jobs:
           "$root/blood" test
           "$root/blood" build -o ./bloodtrees
           python3 tests/journey.py ./bloodtrees
+          python3 tests/compat.py ./bloodtrees
+          python3 tests/convert.py ./bloodtrees
+          tar -czf "$BUNDLE" bloodtrees
 
       - name: Build and test (Windows)
         if: runner.os == 'Windows'
@@ -67,3 +74,14 @@ jobs:
           & "$root\bin\blood.exe" test
           & "$root\bin\blood.exe" build -o ./bloodtrees.exe
           python tests/journey.py ./bloodtrees.exe
+          python tests/compat.py ./bloodtrees.exe
+          python tests/convert.py ./bloodtrees.exe
+          Compress-Archive -Path bloodtrees.exe -DestinationPath $env:BUNDLE
+
+      - name: Save tested executable
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: ${{ matrix.bundle }}
+          archive: false
+          if-no-files-found: error
+          retention-days: 14

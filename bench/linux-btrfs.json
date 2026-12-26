@@ -9,14 +9,23 @@
   "edit_bytes": 65536,
   "metric": "Btrfs exclusive file extents, excluding source hardlinks",
   "median_add_ms": {
-    "git": 279.3365,
-    "bloodtrees": 715.6855
+    "git": 311.591,
+    "compatible": 800.194,
+    "linked": 1337.4595,
+    "standalone": 1324.959
+  },
+  "two_changed_files_exclusive_bytes": {
+    "changed_bytes": 266240,
+    "source_commit": "e19bb2a5d2f21482882a9695f3d5561f147f16d0",
+    "git": 2097152,
+    "linked": 266240,
+    "standalone": 266240
   },
   "samples": [
     {
       "round": 1,
       "tool": "git",
-      "add_ms": 266.221,
+      "add_ms": 273.088,
       "before": {
         "workfile_bytes": 67108864,
         "git_bytes": 8192,
@@ -24,14 +33,49 @@
       },
       "after": {
         "workfile_bytes": 67108864,
+        "git_bytes": 8192,
+        "shared_git_files": 0
+      },
+      "compacted": {
+        "workfile_bytes": 65536,
         "git_bytes": 8192,
         "shared_git_files": 0
       }
     },
     {
       "round": 1,
-      "tool": "bloodtrees",
-      "add_ms": 778.206,
+      "tool": "compatible",
+      "add_ms": 463.247,
+      "before": {
+        "workfile_bytes": 0,
+        "git_bytes": 8192,
+        "shared_git_files": 0
+      },
+      "after": {
+        "workfile_bytes": 65536,
+        "git_bytes": 8192,
+        "shared_git_files": 0
+      }
+    },
+    {
+      "round": 1,
+      "tool": "linked",
+      "add_ms": 677.199,
+      "before": {
+        "workfile_bytes": 0,
+        "git_bytes": 8192,
+        "shared_git_files": 0
+      },
+      "after": {
+        "workfile_bytes": 65536,
+        "git_bytes": 8192,
+        "shared_git_files": 0
+      }
+    },
+    {
+      "round": 1,
+      "tool": "standalone",
+      "add_ms": 974.96,
       "before": {
         "workfile_bytes": 0,
         "git_bytes": 8192,
@@ -45,8 +89,38 @@
     },
     {
       "round": 2,
-      "tool": "bloodtrees",
-      "add_ms": 569.794,
+      "tool": "compatible",
+      "add_ms": 525.894,
+      "before": {
+        "workfile_bytes": 0,
+        "git_bytes": 8192,
+        "shared_git_files": 0
+      },
+      "after": {
+        "workfile_bytes": 65536,
+        "git_bytes": 8192,
+        "shared_git_files": 0
+      }
+    },
+    {
+      "round": 2,
+      "tool": "linked",
+      "add_ms": 981.577,
+      "before": {
+        "workfile_bytes": 0,
+        "git_bytes": 8192,
+        "shared_git_files": 0
+      },
+      "after": {
+        "workfile_bytes": 65536,
+        "git_bytes": 8192,
+        "shared_git_files": 0
+      }
+    },
+    {
+      "round": 2,
+      "tool": "standalone",
+      "add_ms": 1437.534,
       "before": {
         "workfile_bytes": 0,
         "git_bytes": 8192,
@@ -61,7 +135,7 @@
     {
       "round": 2,
       "tool": "git",
-      "add_ms": 288.201,
+      "add_ms": 316.208,
       "before": {
         "workfile_bytes": 67108864,
         "git_bytes": 8192,
@@ -71,12 +145,47 @@
         "workfile_bytes": 67108864,
         "git_bytes": 8192,
         "shared_git_files": 0
+      },
+      "compacted": {
+        "workfile_bytes": 65536,
+        "git_bytes": 8192,
+        "shared_git_files": 0
+      }
+    },
+    {
+      "round": 3,
+      "tool": "linked",
+      "add_ms": 1693.342,
+      "before": {
+        "workfile_bytes": 0,
+        "git_bytes": 8192,
+        "shared_git_files": 0
+      },
+      "after": {
+        "workfile_bytes": 65536,
+        "git_bytes": 8192,
+        "shared_git_files": 0
+      }
+    },
+    {
+      "round": 3,
+      "tool": "standalone",
+      "add_ms": 1212.384,
+      "before": {
+        "workfile_bytes": 0,
+        "git_bytes": 8192,
+        "shared_git_files": 101
+      },
+      "after": {
+        "workfile_bytes": 65536,
+        "git_bytes": 8192,
+        "shared_git_files": 101
       }
     },
     {
       "round": 3,
       "tool": "git",
-      "add_ms": 294.873,
+      "add_ms": 343.732,
       "before": {
         "workfile_bytes": 67108864,
         "git_bytes": 8192,
@@ -86,12 +195,32 @@
         "workfile_bytes": 67108864,
         "git_bytes": 8192,
         "shared_git_files": 0
+      },
+      "compacted": {
+        "workfile_bytes": 65536,
+        "git_bytes": 8192,
+        "shared_git_files": 0
       }
     },
     {
       "round": 3,
-      "tool": "bloodtrees",
-      "add_ms": 761.825,
+      "tool": "compatible",
+      "add_ms": 1074.494,
+      "before": {
+        "workfile_bytes": 0,
+        "git_bytes": 8192,
+        "shared_git_files": 0
+      },
+      "after": {
+        "workfile_bytes": 65536,
+        "git_bytes": 8192,
+        "shared_git_files": 0
+      }
+    },
+    {
+      "round": 4,
+      "tool": "standalone",
+      "add_ms": 2395.417,
       "before": {
         "workfile_bytes": 0,
         "git_bytes": 8192,
@@ -105,23 +234,8 @@
     },
     {
       "round": 4,
-      "tool": "bloodtrees",
-      "add_ms": 669.546,
-      "before": {
-        "workfile_bytes": 0,
-        "git_bytes": 8192,
-        "shared_git_files": 101
-      },
-      "after": {
-        "workfile_bytes": 65536,
-        "git_bytes": 8192,
-        "shared_git_files": 101
-      }
-    },
-    {
-      "round": 4,
       "tool": "git",
-      "add_ms": 270.472,
+      "add_ms": 306.974,
       "before": {
         "workfile_bytes": 67108864,
         "git_bytes": 8192,
@@ -129,6 +243,41 @@
       },
       "after": {
         "workfile_bytes": 67108864,
+        "git_bytes": 8192,
+        "shared_git_files": 0
+      },
+      "compacted": {
+        "workfile_bytes": 65536,
+        "git_bytes": 8192,
+        "shared_git_files": 0
+      }
+    },
+    {
+      "round": 4,
+      "tool": "compatible",
+      "add_ms": 1103.706,
+      "before": {
+        "workfile_bytes": 0,
+        "git_bytes": 8192,
+        "shared_git_files": 0
+      },
+      "after": {
+        "workfile_bytes": 65536,
+        "git_bytes": 8192,
+        "shared_git_files": 0
+      }
+    },
+    {
+      "round": 4,
+      "tool": "linked",
+      "add_ms": 3673.366,
+      "before": {
+        "workfile_bytes": 0,
+        "git_bytes": 8192,
+        "shared_git_files": 0
+      },
+      "after": {
+        "workfile_bytes": 65536,
         "git_bytes": 8192,
         "shared_git_files": 0
       }
