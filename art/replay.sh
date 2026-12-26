@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Replay the stored measurements. No synthesized timing or fixed winner.
-# Run from the repository root with LDC, librsvg and FFmpeg installed.
+# Run from the repository root with LDC, librsvg, FFmpeg and the cover fonts.
 set -euo pipefail
 
 frames=$(mktemp -d "${TMPDIR:-/tmp}/bloodtrees-art.XXXXXXXX")

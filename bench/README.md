@@ -171,6 +171,8 @@ The reported total sums creation, first `git status --porcelain`, the same 16 in
 
 ## Two complete runs
 
+![Time saved versus the fastest rival. The grouped build won eight comparisons. The pipelined build won seven.](../art/repeat.svg)
+
 The [previous run](confirmation.json) used [bc3932a](https://github.com/hffmnnj/bloodtrees/tree/bc3932a05382941d6ff50655cf5f3483e577b7d0), binary `b86a2aed99ba…`. We repeated all ten comparisons and four storage profiles with early private cloning on the same host, using the same fixture commits, tools, execution orders and edit plans. The GIF replays the latest large-file race against Git and git twig.
 
 | Six cycles, milliseconds | Grouped btree | Best rival then | Pipelined btree | Best rival now |
@@ -349,4 +351,11 @@ This caught an intermittent failure when Git read another registration's still-e
 
 The empty coordination files stay in place. A busy caller waits up to 15 seconds. Branch syntax checks can run alongside revision lookup. A linked add holds the registry lock through branch availability checks and Git registration, then releases it on success or rejection, even if Git is still listing the pinned tree. [Registration tests](../tests/journey.py) make the listing acquire the same lock in both cases and confirm that `read-tree` runs outside it. [Conversion tests](../tests/convert.py) mix simultaneous adds and conversions from the same staged source.
 
-`ldc2 -run art/draw.d` rebuilds the static illustrations. `ldc2 -run art/pages.d` checks the five-way storage results and draws the [scattered edits chart](../art/pages.svg). `ldc2 -run art/field.d` draws the [field test](../art/field.svg) and [tuned Git comparison](../art/parallel.svg) from the eight Btrfs races. `ldc2 -run art/repeat.d` draws the [two-run comparison](../art/repeat.svg) from both sets of timings. Its bars show (fastest rival time − btree time) / fastest rival time. `bash art/replay.sh` renders the recorded race with LDC, librsvg and FFmpeg. It reads `bench/race.json`, writes `art/race.gif` and prints the location of the individual frames.
+Run these from the repository root. The cover and replay use Instrument Serif Regular and Liberation Sans at render time. You don't need them to read the README.
+
+- `ldc2 -run art/draw.d` draws the cover lettering, block diagram and storage plates. The tree sections use one outline scaled by the square root of each byte count in [pool.json](pool.json). The grid checks the four Git and four linked measurements in [linux-btrfs.json](linux-btrfs.json).
+- `bash art/cover.sh` uses fontconfig, librsvg and ImageMagick to lay the lettering over the [original maple illustration](../art/grove.webp).
+- `bash art/replay.sh` renders [race.json](race.json) with LDC, librsvg and FFmpeg. Each frame advances 100 ms until the last measured removal, then holds the final result. Each segment fills over the measured time for one cycle. The edited count advances when the whole batch finishes. The script writes `art/race.gif` and prints the location of the individual SVG frames.
+- `ldc2 -run art/pages.d` checks the five-way storage results and draws the [scattered edits chart](../art/pages.svg).
+- `ldc2 -run art/field.d` draws the [field test](../art/field.svg) and [tuned Git comparison](../art/parallel.svg) from the eight Btrfs races.
+- `ldc2 -run art/repeat.d` draws the [two-run comparison](../art/repeat.svg). Its bars show (fastest rival time − btree time) / fastest rival time.
