@@ -75,7 +75,8 @@ void draw(bool tuned) {
                 svg.put(format(`<rect x="%d" y="%.2f" width="13" height="%.2f" rx="3" fill="%s"/>`,
                         x + 17 * cast(int)cycle, y + 70 - height, height, first ? accent : "#a58470"));
             }
-            text(x + 113, y + 56, 28, format("%.2f s", totals[name] / 1000), first ? accent : paper, first ? 700 : 400);
+            text(x + 113, y + 56, 28, format(tuned ? "%.3f s" : "%.2f s", totals[name] / 1000),
+                 first ? accent : paper, first ? 700 : 400);
         }
     }
     text(42, 520, 20, "Total seconds include creation, first status, edits, restores and clean removal. Each tree also has 33 small files.", muted);

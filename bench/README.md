@@ -6,6 +6,9 @@ Run from the project root with Python 3.11+, Git 2.37+ and a built `./bloodtrees
 # Exclusive extents: requires Linux Btrfs and btrfs-progs
 python3 bench/run.py ./bloodtrees --parent /path/on/btrfs > storage.json
 
+# Space instead of time: same files and edits as the medium race
+python3 bench/race.py ./bloodtrees --profile medium --parallel-git --space-only --parent /path/on/btrfs > medium-space.json
+
 # Optional: add a paired comparison against a previously built executable
 python3 bench/run.py ./bloodtrees --parent /path/on/btrfs --baseline /path/to/old/bloodtrees > paired.json
 
@@ -43,7 +46,7 @@ The [native workflow](../.github/workflows/native.yml) runs the four profiles wi
 
 ![Latest Btrfs results. Each row compares six full cycles of btree, stock Git and Git with four checkout workers.](../art/parallel.svg)
 
-The [previous matrix](https://github.com/hffmnnj/bloodtrees/tree/3f4c45a722f31f2fb0c22cbb5df21fd75f4254fd/bench) tested four-worker Git only on the large fixture. Its other comparisons used stock Git and git twig. Extending the test on that same executable exposed three losses. Below are all six-cycle totals in milliseconds from those additional runs, before further optimization.
+The [first matrix](https://github.com/hffmnnj/bloodtrees/tree/3f4c45a722f31f2fb0c22cbb5df21fd75f4254fd/bench) tested four-worker Git only on the large fixture. Its other comparisons used stock Git and git twig. Extending the test on that same executable exposed three losses. Below are all six-cycle totals in milliseconds from those additional runs, before further optimization.
 
 | Previous build | Git | Git, four workers | btree |
 | --- | ---: | ---: | ---: |
@@ -55,7 +58,9 @@ The [previous matrix](https://github.com/hffmnnj/bloodtrees/tree/3f4c45a722f31f2
 
 [Raw data](linux-btrfs.json) · [Harness](run.py)
 
-Each of four rounds rotates the order of Git, native-compatible `worktree add`, clone-first `add --linked` and independent `add`. The paired run alternates which binary goes first for the two clone-first modes. The baseline is the Linux build of [`3f4c45a`](https://github.com/hffmnnj/bloodtrees/commit/3f4c45a722f31f2fb0c22cbb5df21fd75f4254fd). The report includes both executable hashes. [Earlier storage results](https://github.com/hffmnnj/bloodtrees/blob/3f4c45a722f31f2fb0c22cbb5df21fd75f4254fd/bench/linux-btrfs.json) used `94a0ba1` as the baseline.
+For any of the four race fixtures, add `--space-only` to measure exclusive working-file extents instead of timing the commands. This creates one separate checkout per tool and leaves the 16 edits in place for inspection. It flushes files before each measurement, checks content and verifies the source is unchanged. [Medium results](medium-space.json): the two Git configurations each used 4 MiB before and after the edits. The same btree checkout went from 0 B to 64 KiB.
+
+Each of four rounds rotates the order of Git, native-compatible `worktree add`, clone-first `add --linked` and independent `add`. The paired run alternates which binary goes first for the two clone-first modes. The baseline is the Linux build of [`9d06084`](https://github.com/hffmnnj/bloodtrees/commit/9d06084cd0b98407b77d716b1020630139cc1245). The report includes both executable hashes. The [previous run](https://github.com/hffmnnj/bloodtrees/blob/9d06084cd0b98407b77d716b1020630139cc1245/bench/linux-btrfs.json) used `3f4c45a` as the baseline.
 
 Creation time ends at command exit. This is distinct from the usable-checkout measurement below. Each checkout must have the requested commit, correct file set and hashes, no writable hard links, no ignored build output and clean Git status.
 
@@ -83,6 +88,12 @@ The reported total sums creation, first `git status --porcelain`, the same 16 in
 
 ## Finding the bottleneck
 
+In the [previous ten races](https://github.com/hffmnnj/bloodtrees/tree/9d06084cd0b98407b77d716b1020630139cc1245/bench), four-worker Git beat btree on the small and medium fixtures. Eight traced medium checkouts per tool put most of the difference in creation: 27.5 ms for btree and 19.2 ms for tuned Git. Median first status was 18.0 vs 18.3 ms and removal was 28.6 vs 27.0 ms. Tracing adds overhead. These diagnostics are separate from the leaderboard.
+
+On Linux, a linked checkout can ask Git about attributes in the pinned commit while Git builds the index. Only a successful, empty result for the entire list lets btree skip the per-batch queries. It checks again before reporting success because local attributes can change during checkout. Older Git versions and long lists use the index instead.
+
+For batches with no transforms, at least 64 candidates and at least 1 MiB of source data, workers divide the files by byte count. Each worker clones and hashes its own range. All must finish before the batch can publish any clones. A new file in the private staging directory, a changed candidate or a failing hash worker stops publication.
+
 Use a separate diagnostic run for Git tracing. The harness strips inherited `GIT_*` variables, so run the individual commands in a disposable source checkout. Use fresh paths and put the trace file outside the checkout.
 
 ```sh
@@ -105,6 +116,8 @@ For removal, trace `btree wt remove PATH` only after verifying the identity and 
 Preserving an old modification time made Git recheck fewer files at removal. On this host it also made Git report a clean checkout after a same-size edit that restored the previous timestamp. We discarded both that change and an experimental index cache. The [regression test](../tests/journey.py) checks for edits before and after the first status. Only Git writes the index.
 
 The [discarded prototype's results](rejected-mtime.json) include all ten races and the paired storage run. It won eight totals, but lost the large and mixed races against tuned Git, including a 1.25 s creation outlier. Those timings are separate from the current results.
+
+The [first pipelined build](pre-recheck.json) won 7 of 10 totals and 47 of 60 rounds. A fault-injection test then made it report success after an attribute changed or an unexpected file appeared in staging. Both cases now have regression tests. The current results include the extra checks; the intermediate timings are kept separately.
 
 ## Dogfooding and artwork
 
