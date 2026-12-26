@@ -1,5 +1,27 @@
 namespace bloodtrees
 
+test "verification lanes cover every clone once without rounding whole blobs into one lane" {
+    let jobs: Vec<CloneJob> = []
+    for i in 0..97 {
+        let bytes: u64 = if i == 0 || i > 64 { 11 } else { 1048576 }
+        jobs.push(CloneJob { index: i, from: "", temp: "", name: "", bytes, mode: 0o666, moved: false })
+    }
+    let seen: Set<u64> = Set.new()
+    for lane in verification_lanes(jobs, 8) {
+        let large: u64 = 0
+        for i in lane.indices {
+            assert i < jobs.len() && !seen.contains(i)
+            let _ = seen.insert(i)
+            if jobs[i].bytes >= 1048576 { large += 1 }
+        }
+        assert large == 8
+        assert lane.indices.len() == 12 || lane.indices.len() == 13
+    }
+    assert seen.len() == jobs.len()
+    let single = verification_lanes(jobs, 1)
+    assert single.len() == 1 && single[0].indices.len() == jobs.len()
+}
+
 test "index parser preserves whitespace and accepts both Git object formats" {
     let short = "abcdef0123456789abcdef0123456789abcdef01"
     let long = "${short}abcdef0123456789abcdef01"

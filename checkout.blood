@@ -295,12 +295,12 @@ priv struct Verified {
 
 // Keep the clone and hash work for one run together. An early run can
 // already be in Git while another worker finishes its last reflink.
-priv fn verify_run(state: str, jobs: Vec<CloneJob>, first: u64, end: u64) -> Verified
+priv fn verify_run(state: str, jobs: Vec<CloneJob>, indices: Vec<u64>) -> Verified
     needs { Extents, std.sys.Fs, std.sys.Process } fails { Problem, std.sys.IoError } {
     let args: Vec<str> = ["hash-object", "--no-filters", "--"]
     let files: Vec<Candidate> = []
     let raw = true
-    for j in first..end {
+    for j in indices {
         let job = jobs[j]
         if !duplicate(job.from, job.temp, job.mode, true)? { continue }
         let info = std.sys.Fs.stat(job.temp)?
@@ -314,23 +314,33 @@ priv fn verify_run(state: str, jobs: Vec<CloneJob>, first: u64, end: u64) -> Ver
     Verified { files, hashes, raw }
 }
 
+priv struct Lane {
+    indices: Vec<u64> = []
+    cost: u64 = 0
+}
+
+// A few small files can push a byte threshold just past a whole
+// number of large blobs. Assign the next clone to the lightest lane
+// instead, accounting for the fixed cost of opening even a tiny file.
+priv fn verification_lanes(jobs: Vec<CloneJob>, width: u64) -> Vec<Lane> {
+    let lanes: Vec<Lane> = []
+    for _ in 0..width { lanes.push(Lane {}) }
+    for j in 0..jobs.len() {
+        let pick: u64 = 0
+        for i in 1..width { if lanes[i].cost < lanes[pick].cost { pick = i } }
+        lanes[pick].indices.push(j)
+        lanes[pick].cost += std.num.max(jobs[j].bytes, 8192u64)
+    }
+    lanes
+}
+
 priv fn verify_runs(state: str, jobs: Vec<CloneJob>, bytes: u64) -> Verified
     needs { Extents, std.sys.Fs, std.sys.Process, std.tasks.Tasks } fails { Problem } {
-    let width = std.num.min(8u64, std.tasks.Tasks.width())
-    let target = std.num.max((bytes + width - 1) / width, 524288u64)
-    let cuts: Vec<u64> = [0]
-    let sum: u64 = 0
-    for j in 0..jobs.len() {
-        sum += jobs[j].bytes
-        if sum >= target && j + 1 < jobs.len() && cuts.len() < width {
-            cuts.push(j + 1)
-            sum = 0
-        }
-    }
-    cuts.push(jobs.len())
-    let results = std.tasks.for_n_bounded(cuts.len() - 1, width, |n: u64| -> Result<Verified, Problem> {
+    let width = std.num.min(std.num.min(8u64, std.tasks.Tasks.width()), (bytes + 524287) / 524288)
+    let lanes = verification_lanes(jobs, width)
+    let results = std.tasks.for_n_bounded(width, width, |n: u64| -> Result<Verified, Problem> {
         try {
-            .Ok(verify_run(state, jobs, cuts[n], cuts[n + 1])?)
+            .Ok(verify_run(state, jobs, lanes[n].indices)?)
         } catch {
             Problem { message } => .Err(Problem { message }),
             std.sys.IoError { path, kind } => .Err(Problem { message: "$path ($kind)" }),
@@ -392,7 +402,9 @@ priv fn clone_batch(source: str, dest: str, state: str, batch: Vec<Entry>, last:
         if size == .Some(0) { continue }
         if size.is_none() {
             path = other_path(source, e.oid, mut seed)
-            if path.is_empty() || path == e.path || regular_size(source, path) == 0 { continue }
+            if path.is_empty() || path == e.path { continue }
+            size = file_size(source, path)
+            if (size ?? 0) == 0 { continue }
         }
         let name = "candidate-$i"
         let temp = std.path.join(state, name)
@@ -781,7 +793,7 @@ priv fn outside(source: str, dest: str) -> bool needs { std.sys.Fs } fails { std
 
 priv struct SourceInfo { path: str, common: str, alternates: str, oid: str }
 
-priv fn source_info(rev: str) -> SourceInfo needs { Shell } fails { Problem, std.sys.IoError } {
+priv fn source_info(rev: str) -> SourceInfo needs { std.sys.Fs, std.sys.Process } fails { Problem, std.sys.IoError } {
     let info = git(".", ["rev-parse", "--show-toplevel", "--path-format=absolute", "--git-common-dir", "--git-path",
                          "objects/info/alternates", "--verify", "--end-of-options", "$rev^{commit}"])?.split("\n")
     if info.len() == 5 && info[4].is_empty() {
@@ -803,25 +815,44 @@ priv fn volume_type(path: str) -> i32 needs { Extents } {
     }
 }
 
-priv fn start_checkout(source: str, dest: str, tip: Tip, opt: Add, fresh: bool) -> (u64, i32, Option<str>)
-    needs { Shell, Extents, std.tasks.Tasks } fails { Problem, std.sys.IoError } {
+priv fn claim_destination(source: str, dest: str, copy: bool) -> (u64, i32)
+    needs { std.sys.Fs, Extents } fails { std.sys.IoError } {
     std.sys.Fs.create_dir_mode(dest, 0o700)?
-    errdefer std.sys.Stdio.eprintln("bloodtrees: checkout setup failed; inspect the unfinished destination before retrying")
     let dev = std.sys.Fs.stat(dest)?.dev
-    let volume = if opt.copy || std.sys.Fs.stat(source)?.dev != dev { 0 } else { volume_type(dest) }
-    if !opt.linked {
-        independent(source, dest, tip)?
-        return (dev, volume, .None)
+    let volume = if copy || std.sys.Fs.stat(source)?.dev != dev { 0 } else { volume_type(dest) }
+    (dev, volume)
+}
+
+priv fn register_locked(source: str, dest: str, tip: Tip, fresh: bool, lock: std.os.Fd)
+    needs { std.sys.Process, std.sys.Fs } fails { Problem, std.sys.IoError } {
+    // The pinned tree listing can outlast registration. Do not keep
+    // other callers waiting on that read. Closing still covers errors.
+    register_empty(source, dest, tip, fresh)?
+    std.sys.Fs.lock(lock, .Unlock)?
+}
+
+// Validate the literal ref as well as Git's branch shorthand. Neither
+// check depends on the requested commit or modifies the registry.
+priv fn check_branch(cwd: str, branch: str) needs { std.sys.Process, std.tasks.Tasks } fails { Problem, std.sys.IoError } {
+    if branch.is_empty() { return }
+    let _ = all {
+        git(cwd, ["check-ref-format", "refs/heads/$branch"])?,
+        git(cwd, ["check-ref-format", "--branch", branch.clone()])?
     }
-    let (_, tree) = all {
-        register_empty(source, dest, tip, fresh)?,
-        list_tree(source, tip.oid, volume, !opt.cones.is_empty())?
+}
+
+priv fn checked_source(opt: Add) -> SourceInfo
+    needs { std.sys.Fs, std.sys.Process, std.tasks.Tasks } fails { Problem, std.sys.IoError } {
+    if opt.branch.is_empty() { return source_info(opt.rev)? }
+    let (info, _) = all {
+        source_info(opt.rev)?,
+        check_branch(".", opt.branch)?
     }
-    (dev, volume, tree)
+    info
 }
 
 priv fn add(opt: Add) needs { Shell, Extents, std.tasks.Tasks } fails { Problem, std.sys.IoError } {
-    let info = source_info(opt.rev)?
+    let info = checked_source(opt)?
     let source = info.path.clone()
     let dest = std.sys.Fs.resolve(opt.path)?
     if std.sys.Fs.exists(opt.path)? { fail Problem { message: "destination already exists: ${opt.path}" } }
@@ -829,19 +860,26 @@ priv fn add(opt: Add) needs { Shell, Extents, std.tasks.Tasks } fails { Problem,
         fail Problem { message: "choose a destination outside $source" }
     }
     let oid = info.oid.clone()
-    if !opt.branch.is_empty() {
-        let _ = git(source, ["check-ref-format", "refs/heads/${opt.branch}"])?
-        let _ = git(source, ["check-ref-format", "--branch", opt.branch.clone()])?
-    }
     if std.sys.Fs.exists(info.alternates)? { fail Problem { message: "source borrows its Git objects; use a self-contained clone" } }
     let tip = Tip { oid: oid.clone(), branch: opt.branch.clone() }
-    let (dev, initial, listing) = if opt.linked {
+    let listing: Option<str> = .None
+    let (dev, initial) = if opt.linked {
         let lock = registration_lock(info.common)?
         defer std.sys.Fs.close_quiet(move lock)
         let fresh = new_branch(source, opt.branch, oid)?
-        start_checkout(source, dest, tip, opt, fresh)?
+        let setup = claim_destination(source, dest, opt.copy)?
+        errdefer std.sys.Stdio.eprintln("bloodtrees: checkout setup failed; inspect the unfinished destination before retrying")
+        let (_, tree) = all {
+            register_locked(source, dest, tip, fresh, lock)?,
+            list_tree(source, tip.oid, setup.1, !opt.cones.is_empty())?
+        }
+        listing = tree
+        setup
     } else {
-        start_checkout(source, dest, tip, opt, false)?
+        let setup = claim_destination(source, dest, opt.copy)?
+        errdefer std.sys.Stdio.eprintln("bloodtrees: checkout setup failed; inspect the unfinished destination before retrying")
+        independent(source, dest, tip)?
+        setup
     }
     errdefer std.sys.Stdio.eprintln("bloodtrees: creation failed; inspect the unfinished destination before retrying")
     let volume = initial

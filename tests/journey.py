@@ -447,6 +447,39 @@ exec "$REAL_GIT" "$@"
         self.assertEqual(probe.read_text().splitlines(), ["add", "read", "add", "read"])
         self.assertEqual(guard.stat().st_size, 0)
 
+    @unittest.skipUnless(sys.platform.startswith("linux") and shutil.which("flock") and shutil.which("timeout")
+                         and len(os.sched_getaffinity(0)) > 1, "concurrent Linux registration")
+    def test_listing_does_not_hold_registration_lock(self):
+        # The real registration must finish before ls-tree tries the same
+        # lock. A join inside the critical section would deadlock here.
+        fifo = self.scratch / "registered"
+        os.mkfifo(fifo)
+        wrapper = self.scratch / "bin/git"
+        write_file(wrapper, b"""#!/bin/sh
+set -eu
+if [ "$1" = worktree ] && [ "$2" = add ]; then
+    "$REAL_GIT" "$@"
+    echo done > "$FIFO"
+    exit 0
+fi
+if [ "$1" = ls-tree ]; then
+    timeout 10 head -n1 "$FIFO" >/dev/null
+    flock -w 3 "$GUARD" true || { echo "listing blocked by registration" >&2; exit 74; }
+    printf acquired > "$PROBE"
+fi
+exec "$REAL_GIT" "$@"
+""")
+        wrapper.chmod(0o755)
+        probe = self.scratch / "acquired"
+        env = dict(self.env, REAL_GIT=self.git_bin, FIFO=str(fifo), PROBE=str(probe),
+                   GUARD=str(self.source / ".git/bloodtrees-register"), PATH=f"{wrapper.parent}:{self.env['PATH']}")
+        dest = self.scratch / "registered checkout"
+        with os.fdopen(os.open(fifo, os.O_RDWR), "rb", buffering=0):
+            result = self._bt_proc(self.source, "add", dest, "--linked", "--copy", env=env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(probe.read_text(), "acquired")
+        self.assertEqual(self._git(dest, "status", "--porcelain"), "")
+
     @unittest.skipUnless(sys.platform.startswith("linux"), "Linux grouped clones")
     def test_verified_index_keeps_git_objects_and_detects_edits(self):
         import struct

@@ -160,13 +160,18 @@ priv fn unchanged(before: Vec<Snapshot>, after: Vec<Snapshot>) -> bool {
     true
 }
 
-priv fn new_branch(primary: str, branch: str, oid: str) -> bool needs { Shell } fails { Problem, std.sys.IoError } {
+priv fn new_branch(primary: str, branch: str, oid: str) -> bool
+    needs { std.sys.Process, std.tasks.Tasks } fails { Problem, std.sys.IoError } {
     if branch.is_empty() { return false }
     let reference = "refs/heads/$branch"
-    for field in git(primary, ["worktree", "list", "--porcelain", "-z"])?.split("\0") {
+    let (registry, refs) = all {
+        git(primary, ["worktree", "list", "--porcelain", "-z"])?,
+        git(primary, ["for-each-ref", "--format=%(objectname)", reference.clone()])?
+    }
+    for field in registry.split("\0") {
         if field == "branch $reference" { fail Problem { message: "$branch is checked out; choose --branch NEW or --detach" } }
     }
-    let old = git(primary, ["for-each-ref", "--format=%(objectname)", reference.clone()])?.trim()
+    let old = refs.trim()
     if old.is_empty() { return true }
     if old != oid { fail Problem { message: "refusing to move $reference; choose --branch NEW or --detach" } }
     false
@@ -181,7 +186,7 @@ priv fn staged_tree(source: str, admin: str) -> str needs { Shell } fails { Prob
     git(source, ["write-tree"])?.trim()
 }
 
-priv fn convert(plan: Conversion) needs { Shell, Extents } fails { Problem, std.sys.IoError } {
+priv fn convert(plan: Conversion) needs { Shell, Extents, std.tasks.Tasks } fails { Problem, std.sys.IoError } {
     let source = root()?
     let dest = std.sys.Fs.resolve(plan.dest)?
     if std.sys.Fs.exists(plan.dest)? || !outside(source, dest)? {
@@ -191,10 +196,7 @@ priv fn convert(plan: Conversion) needs { Shell, Extents } fails { Problem, std.
     let oid = git(source, ["rev-parse", "--verify", "HEAD^{commit}"])?.trim()
     let current = git(source, ["branch", "--show-current"])?.trim()
     let branch = if plan.detach { "" } else if plan.branch.is_empty() { current.clone() } else { plan.branch.clone() }
-    if !branch.is_empty() {
-        let _ = git(source, ["check-ref-format", "refs/heads/$branch"])?
-        let _ = git(source, ["check-ref-format", "--branch", branch.clone()])?
-    }
+    check_branch(source, branch)?
     let primary = if plan.linked { std.sys.Fs.resolve(plan.repo)? } else { source.clone() }
     if plan.linked {
         let actual = git_path(primary, ["rev-parse", "--show-toplevel"])?

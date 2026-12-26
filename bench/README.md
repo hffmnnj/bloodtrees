@@ -122,11 +122,24 @@ The reported total sums creation, first `git status --porcelain`, the same 16 in
 
 ## Finding the bottleneck
 
-In the [previous ten races](https://github.com/hffmnnj/bloodtrees/tree/9d06084cd0b98407b77d716b1020630139cc1245/bench), four-worker Git beat btree on the small and medium fixtures. Eight traced medium checkouts per tool put most of the difference in creation: 27.5 ms for btree and 19.2 ms for tuned Git. Median first status was 18.0 vs 18.3 ms and removal was 28.6 vs 27.0 ms. Tracing adds overhead. These diagnostics are separate from the leaderboard.
+We traced 72 detached adds, rotating the [previous build](https://github.com/hffmnnj/bloodtrees/tree/9999c617bd0ae035e3bc4648a71208ff2524b7e1), the new build and four-worker Git through all six orders on each fixture. These are **median creation times**, not full lifecycle results. [Recorded samples](guarded.json) include the first status, child CPU time for creation, and Git Trace2 event offsets from launch. Tracing adds overhead.
+
+| Detached add | Previous btree | New btree | Git, four workers |
+| --- | ---: | ---: | ---: |
+| Large | 78.97 ms | **66.84 ms** | 108.34 ms |
+| Small | 30.42 ms | 30.49 ms | **29.80 ms** |
+| Medium | 26.26 ms | 26.18 ms | **19.05 ms** |
+| Mixed | 35.00 ms | **34.71 ms** | 37.85 ms |
+
+On large files, the last Git hashing process finished at 62.34 ms instead of 74.80 ms. This reduced elapsed time but used more CPU: 363 vs 324 ms across processes. On medium files the first status was nearly identical for btree and four-worker Git (17.42 vs 17.44 ms). Creation still cost btree about 7 ms more.
+
+For new branches we alternated the builds on the medium fixture, 12 adds each. The median start of Git registration moved from 11.50 to 6.44 ms and the entire add fell from 39.71 to 34.30 ms. The test checked the requested branch, commit, all file hashes, registry and clean status before each removal.
 
 On Linux, a linked checkout can ask Git about attributes in the pinned commit while Git builds the index. Only a successful, empty result for the entire list lets btree skip the per-batch queries. It checks again before reporting success because local attributes can change during checkout. Older Git versions and long lists use the index instead.
 
-For batches with no transforms, at least 64 candidates and at least 1 MiB of source data, workers divide the files by byte count. Each worker clones and hashes its own range. All must finish before the batch can publish any clones. A new file in the private staging directory, a changed candidate or a failing hash worker stops publication.
+The large fixture exposed a scheduling problem. The previous splitter aimed for one eighth of the bytes per worker. Those 33 tiny files pushed the target just above 8 MiB. Seven workers got nine large files each, leaving the eighth with just one. The new splitter assigns each clone to the least loaded worker, charging at least 8 KiB per file for the cost of opening it. Each worker now gets eight large files in the [regression test](../checkout_tests.blood).
+
+This path requires no transforms, at least 64 candidates and at least 1 MiB of source data. Up to eight workers clone and hash their own files. Each hash stays paired with its candidate, including when a clone fails or a renamed file comes from another path. All workers must finish before the batch can publish any clones. A new file in the private staging directory, a changed candidate or a failing hash worker stops publication.
 
 Use a separate diagnostic run for Git tracing. The harness strips inherited `GIT_*` variables, so run the individual commands in a disposable source checkout. Use fresh paths and put the trace file outside the checkout.
 
@@ -159,6 +172,6 @@ Run the CLI against a fresh clone of the current commit with `python3 tests/dogf
 
 This caught an intermittent failure when Git read another registration's still-empty `commondir`. Linked adds and conversions now take an advisory lock on `bloodtrees-register` in the common Git directory. Conversions use a separate `bloodtrees-stage` lock in the source Git admin directory because `write-tree` can take `index.lock` even when the staged files haven't changed.
 
-The empty coordination files stay in place; the open handles hold the locks. A busy caller waits up to 15 seconds. [Registration checks](../tests/journey.py) verify that a failed registration releases the lock before the next add and that `read-tree` runs outside it. [Conversion tests](../tests/convert.py) mix simultaneous adds and conversions from the same staged source.
+The empty coordination files stay in place. A busy caller waits up to 15 seconds. Branch syntax checks can run alongside revision lookup. A linked add holds the registry lock through the branch availability checks and Git registration, then releases it even if Git is still listing the pinned tree. [Registration tests](../tests/journey.py) make that listing acquire the same lock, check release after failure and confirm that `read-tree` runs outside it. [Conversion tests](../tests/convert.py) mix simultaneous adds and conversions from the same staged source.
 
 `ldc2 -run art/draw.d` rebuilds the static illustrations. `ldc2 -run art/field.d` draws the [field test](../art/field.svg) and [tuned Git comparison](../art/parallel.svg) from the eight Btrfs races. `bash art/replay.sh` renders the recorded race with LDC, librsvg and FFmpeg. It reads `bench/race.json`, writes `art/race.gif` and prints the location of the individual frames.
