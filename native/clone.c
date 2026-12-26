@@ -9,19 +9,30 @@ static int wide(const char *s, wchar_t *w) {
     return MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, s, -1, w, 32768);
 }
 
-// 64 KiB aligns to both ReFS allocation unit sizes. Clone the aligned
-// prefix in bounded requests, then copy at most one partial unit.
-static int duplicate(HANDLE in, HANDLE out) {
+// ReFS uses 4 KiB or 64 KiB clusters. If the volume can't be queried,
+// a 64 KiB boundary is conservative for both.
+static DWORD cluster_size(const wchar_t *path) {
+    wchar_t root[32768];
+    DWORD sectors, bytes, available, total;
+    if (GetVolumePathNameW(path, root, 32768) &&
+        GetDiskFreeSpaceW(root, &sectors, &bytes, &available, &total) &&
+        (ULONGLONG)sectors * bytes == 4096)
+        return 4096;
+    return 65536;
+}
+
+// Clone the aligned prefix in bounded requests, then copy any partial unit.
+static int duplicate(HANDLE in, HANDLE out, DWORD cluster) {
     LARGE_INTEGER size;
-    if (!GetFileSizeEx(in, &size) || size.QuadPart < 65536 ||
+    if (!GetFileSizeEx(in, &size) || size.QuadPart < cluster ||
         !SetFilePointerEx(out, size, NULL, FILE_BEGIN) || !SetEndOfFile(out))
         return 0;
     DUPLICATE_EXTENTS_DATA part = {0};
     part.FileHandle = in;
     LONGLONG left = size.QuadPart;
     DWORD returned;
-    while (left >= 65536) {
-        part.ByteCount.QuadPart = left > (1LL << 30) ? (1LL << 30) : left & ~65535LL;
+    while (left >= cluster) {
+        part.ByteCount.QuadPart = left > (1LL << 30) ? (1LL << 30) : left - left % cluster;
         if (!DeviceIoControl(out, FSCTL_DUPLICATE_EXTENTS_TO_FILE, &part,
                              sizeof part, NULL, 0, &returned, NULL))
             return 0;
@@ -52,7 +63,7 @@ int bt_clone(const char *from, const char *to, int executable) {
         HANDLE out = CreateFileW(dst, GENERIC_READ | GENERIC_WRITE, 0, NULL, CREATE_NEW,
                                  FILE_ATTRIBUTE_NORMAL, NULL);
         if (out != INVALID_HANDLE_VALUE) {
-            ok = duplicate(in, out);
+            ok = duplicate(in, out, cluster_size(src));
             if (!CloseHandle(out)) ok = 0;
             if (!ok && !DeleteFileW(dst)) ok = -1;
         }
@@ -79,12 +90,13 @@ int bt_clone(const char *from, const char *to, int executable) {
         close(in);
         return 0;
     }
-    mode_t mode = executable ? 0755 : 0644;
 #ifdef __APPLE__
     int created = fclonefileat(in, AT_FDCWD, to, 0) == 0;
-    int ok = created && chmod(to, mode) == 0;
+    // chmod ignores the umask. Keep clones private rather than widening
+    // access or briefly changing the process-wide umask.
+    int ok = created && chmod(to, executable ? 0700 : 0600) == 0;
 #else
-    int out = open(to, O_CREAT | O_EXCL | O_WRONLY | O_CLOEXEC, mode);
+    int out = open(to, O_CREAT | O_EXCL | O_WRONLY | O_CLOEXEC, executable ? 0777 : 0666);
     int created = out >= 0;
     int ok = created && ioctl(out, FICLONE, in) == 0;
     if (created && close(out)) ok = 0;

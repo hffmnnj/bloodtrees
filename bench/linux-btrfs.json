@@ -9,14 +9,14 @@
   "edit_bytes": 65536,
   "metric": "Btrfs exclusive file extents, excluding source hardlinks",
   "median_add_ms": {
-    "git": 321.1385,
-    "bloodtrees": 1361.801
+    "git": 279.3365,
+    "bloodtrees": 715.6855
   },
   "samples": [
     {
       "round": 1,
       "tool": "git",
-      "add_ms": 357.568,
+      "add_ms": 266.221,
       "before": {
         "workfile_bytes": 67108864,
         "git_bytes": 8192,
@@ -31,7 +31,7 @@
     {
       "round": 1,
       "tool": "bloodtrees",
-      "add_ms": 2013.103,
+      "add_ms": 778.206,
       "before": {
         "workfile_bytes": 0,
         "git_bytes": 8192,
@@ -46,7 +46,7 @@
     {
       "round": 2,
       "tool": "bloodtrees",
-      "add_ms": 1516.365,
+      "add_ms": 569.794,
       "before": {
         "workfile_bytes": 0,
         "git_bytes": 8192,
@@ -61,7 +61,7 @@
     {
       "round": 2,
       "tool": "git",
-      "add_ms": 287.289,
+      "add_ms": 288.201,
       "before": {
         "workfile_bytes": 67108864,
         "git_bytes": 8192,
@@ -76,7 +76,7 @@
     {
       "round": 3,
       "tool": "git",
-      "add_ms": 308.966,
+      "add_ms": 294.873,
       "before": {
         "workfile_bytes": 67108864,
         "git_bytes": 8192,
@@ -91,7 +91,7 @@
     {
       "round": 3,
       "tool": "bloodtrees",
-      "add_ms": 1020.872,
+      "add_ms": 761.825,
       "before": {
         "workfile_bytes": 0,
         "git_bytes": 8192,
@@ -106,7 +106,7 @@
     {
       "round": 4,
       "tool": "bloodtrees",
-      "add_ms": 1207.237,
+      "add_ms": 669.546,
       "before": {
         "workfile_bytes": 0,
         "git_bytes": 8192,
@@ -121,7 +121,7 @@
     {
       "round": 4,
       "tool": "git",
-      "add_ms": 333.311,
+      "add_ms": 270.472,
       "before": {
         "workfile_bytes": 67108864,
         "git_bytes": 8192,

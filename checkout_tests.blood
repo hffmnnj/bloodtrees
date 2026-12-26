@@ -6,7 +6,7 @@ test "index parser preserves whitespace and accepts both Git object formats" {
     for oid in [short, long] {
         let path = "sub/-a file\twith\nspaces"
         let row = "H 100755 $oid 0\t$path"
-        let .Some(e) = parse_entry(row) else { fail std.Malformed { at: 0 } }
+        let .Some(e) = parse_entry(row, false) else { fail std.Malformed { at: 0 } }
         assert e.executable && e.oid == oid && e.path == path
     }
 }
@@ -14,7 +14,7 @@ test "index parser preserves whitespace and accepts both Git object formats" {
 test "skip-worktree, symlinks and gitlinks are never clone candidates" {
     let suffix = "abcdef0123456789abcdef0123456789abcdef01 0\tfile"
     for mode in ["S 100644", "H 120000", "H 160000"] {
-        assert parse_entry("$mode $suffix").is_none()
+        assert parse_entry("$mode $suffix", false).is_none()
     }
 }
 

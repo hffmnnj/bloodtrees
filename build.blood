@@ -51,7 +51,9 @@ priv fn inventory(out: str) -> Vec<Artifact> needs { std.sys.Fs } fails { Proble
         if item.is_dir { continue }
         let info = std.sys.Fs.stat(item.path)?
         if info.kind != .File { continue }
-        let stamp = "${info.dev}:${info.inode_hi}:${info.inode}:${info.len}:${info.modified.ns}:${info.changed.ns}:${item.path}"
+        // A checkout can be renamed without changing any of its artifacts.
+        let name = std.path.relative_in(std.path.host_flavor(), out, item.path)
+        let stamp = "${info.dev}:${info.inode_hi}:${info.inode}:${info.len}:${info.modified.ns}:${info.changed.ns}:$name"
         files.push(Artifact { path: item.path.clone(), stamp, size: info.len })
     }
     files

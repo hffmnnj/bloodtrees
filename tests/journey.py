@@ -343,6 +343,10 @@ class JourneyTests(unittest.TestCase):
         self._assert_failed(self._bt_proc(self.source, "add", dest, env=env))
         self.assertFalse(dest.exists())
         self._assert_failed(self._bt_proc(self.source, "add", self.source / "nested"))
+        alias = self.source.with_name(self.source.name.upper())
+        if alias.exists() and alias.samefile(self.source):
+            self._assert_failed(self._bt_proc(self.source, "add", alias / "case-nested"))
+            self.assertFalse((self.source / "case-nested").exists())
         self.assertEqual(self._source_snapshot(), before)
 
     def test_repeatable_only_builds_cone_sparse_checkout(self):
@@ -518,6 +522,41 @@ if busy.returncode == 0:
         self.assertFalse((out / "discard").exists())
         self.assertEqual((out / "edited").read_bytes(), b"my edits")
         self.assertEqual((self.source / "tracked.txt").read_bytes(), DIRTY_TRACKED)
+
+    def test_build_ownership_survives_a_directory_rename(self):
+        dest = self.scratch / "before"
+        self._bt(self.source, "add", dest)
+        self._bt(dest, "run", "--", sys.executable, "-c",
+                 'import os,pathlib; (pathlib.Path(os.environ["BLOODTREES_OUT"])/"out").write_text("build")')
+        moved = dest.rename(self.scratch / "after")
+        artifact = moved / ".git/bloodtrees/build/out"
+        self.assertEqual(artifact.read_text(), "build")
+        self._bt(moved, "clean", "--apply")
+        self.assertFalse(artifact.exists())
+
+    def test_windows_newlines_do_not_corrupt_binary_or_force_text_to_lf(self):
+        binary = b"\x00\n\xff" * 32768
+        write_file(self.source / "binary.dat", binary)
+        write_file(self.source / ".gitattributes", b"binary.dat text=auto\n")
+        self._git(self.source, "add", "--", ".gitattributes", "binary.dat")
+        self._git(self.source, "commit", "-qm", "binary", env=self.commit_env)
+        cfg = self.scratch / "auto.gitconfig"
+        cfg.write_text("[core]\n    autocrlf = true\n")
+        env = dict(self.env, GIT_CONFIG_GLOBAL=str(cfg))
+        dest = self.scratch / "auto"
+        self._bt(self.source, "add", dest, env=env)
+        self.assertEqual((dest / "binary.dat").read_bytes(), binary)
+        self.assertEqual((dest / "root.txt").read_bytes(), b"root data\r\n")
+        self.assertEqual(self._git(dest, "status", "--porcelain", env=env), "")
+        # Probe the same filesystem, not just the OS name.
+        if sys.platform.startswith("linux"):
+            import fcntl
+            with (self.source / "binary.dat").open("rb") as src, (self.scratch / "clone").open("wb") as out:
+                try:
+                    fcntl.ioctl(out, 0x40049409, src.fileno())  # Linux FICLONE
+                except OSError:
+                    return
+            self.assertRegex(self._bt(dest, "status"), r"At creation: [1-9]\d*/")
 
 
 def main(argv: list[str] | None = None) -> int:

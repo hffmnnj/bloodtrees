@@ -32,7 +32,7 @@ On Windows use `blood build -o .\bloodtrees.exe` in a Developer PowerShell with 
 | --- | --- |
 | Linux | `FICLONE` on Btrfs, reflink-enabled XFS and compatible filesystems |
 | macOS | `fclonefileat` on APFS |
-| Windows | ReFS block cloning for aligned 64 KiB ranges, with a private tail |
+| Windows | ReFS block cloning for whole clusters, with a private tail |
 
 Use the **same volume** for both directories. When sharing isn’t available, including on typical ext4 or NTFS volumes, Git writes ordinary files. `--only` still saves space on those filesystems. Across volumes Git may also need to copy its object database. Blood’s Windows toolchain is experimental.
 
@@ -59,7 +59,7 @@ bloodtrees clean --apply  # discard recorded build files
 
 `run` points Cargo’s target directory, Go’s build cache and Python bytecode at `.git/bloodtrees/build`. Other tools can use `BLOODTREES_OUT`. It forwards arguments, standard streams and the child’s exit code. It isn’t a sandbox: tools that ignore those settings still write to their usual locations.
 
-Cleanup checks file identity, size and timestamps against a manifest. It leaves unrelated files, subsequently modified outputs, symlinks and empty directories alone. A per-checkout lock keeps `run` and `clean` from colliding.
+Cleanup checks file identity, size and timestamps against a manifest that moves with the checkout. It leaves unrelated files, subsequently modified outputs, symlinks and empty directories alone. A per-checkout lock keeps `run` and `clean` from colliding.
 
 ## Disk benchmark
 
@@ -70,7 +70,7 @@ Cleanup checks file identity, size and timestamps against a manifest. It leaves 
 | Exclusive working-file extents at creation | 64 MiB | 0 B |
 | After 16 in-place writes of 4 KiB | 64 MiB | 64 KiB |
 | Exclusive Git file extents | 8 KiB | 8 KiB |
-| Median time to create | 321 ms | 1,362 ms |
+| Median time to create | 279 ms | 716 ms |
 
 The tradeoff here was slower creation. Bloodtrees verifies cloned bytes against Git before using them. **0 B does not mean a free checkout**: Btrfs can store small files inline, and these measurements exclude filesystem metadata.
 

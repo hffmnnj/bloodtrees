@@ -56,6 +56,7 @@ priv struct Entry {
     path: str
     oid: str
     executable: bool
+    binary: bool
 }
 
 @derive(Copy)
@@ -68,13 +69,20 @@ priv struct Counts {
 
 // Git validates the index before this point. A tab, newline, or leading
 // dash in a file name is data, never a command or a record delimiter.
-priv fn parse_entry(row: str) -> Option<Entry> {
+priv fn parse_entry(row: str, with_eol: bool) -> Option<Entry> {
     if !row.starts_with("H 100644 ") && !row.starts_with("H 100755 ") { return .None }
     let tab = row.find("\t") ?? 0
     if tab != 51 && tab != 75 { return .None }
-    let name = row[tab + 1..row.len()].clone()
+    let rest = row[tab + 1..row.len()]
+    let start: u64 = 0
+    if with_eol {
+        let delimiter = rest.find("\t") catch { NotFound { .. } => return .None }
+        start = delimiter + 1
+    }
+    let name = rest[start..rest.len()].clone()
     if !relative_name(name) { return .None }
-    .Some(Entry { path: name, oid: row[9..tab - 2].clone(), executable: row.starts_with("H 100755") })
+    .Some(Entry { path: name, oid: row[9..tab - 2].clone(), executable: row.starts_with("H 100755"),
+                  binary: with_eol && rest.starts_with("i/-text ") })
 }
 
 priv fn regular_source(source: str, name: str) -> bool needs { std.sys.Fs } {
@@ -107,7 +115,8 @@ priv fn transform_flags(dest: str, batch: Vec<Entry>, auto: bool, native_crlf: b
         }
         let eol = fields[start + 11]
         let text = fields[start + 14]
-        let convert = auto || (native_crlf && text != "unspecified")
+        let binary = batch[i].binary && (text == "auto" || text == "unspecified")
+        let convert = !binary && (auto || (native_crlf && text != "unspecified"))
         flags.push(changed || eol == "crlf" || (convert && eol != "lf" && text != "unset"))
     }
     flags
@@ -157,9 +166,15 @@ priv fn populate(source: str, dest: str, copy: bool) -> Counts
     let totals = Counts {}
     let autocrlf = git(dest, ["config", "--default", "false", "--get", "core.autocrlf"])?.trim()
     let eol = git(dest, ["config", "--default", "native", "--get", "core.eol"])?.trim()
-    let auto = std.text.ascii_lower_str(autocrlf) != "false"
-    let native_crlf = eol == "crlf" || (eol == "native" && std.os.target() is .Windows)
-    let rows = git(dest, ["ls-files", "-stz"])?.split("\0")
+    // "input" only converts at check-in. When checkout conversion is
+    // active, ask Git itself which index blobs are binary.
+    let setting = std.text.ascii_lower_str(autocrlf)
+    let auto = setting != "false" && setting != "input"
+    let native_crlf = setting != "input" && (eol == "crlf" || (eol == "native" && std.os.target() is .Windows))
+    let with_eol = !copy && (auto || native_crlf)
+    let listing: Vec<str> = ["ls-files", "-stz"]
+    if with_eol { listing.push("--eol") }
+    let rows = git(dest, move listing)?.split("\0")
     let batch: Vec<Entry> = []
     let length: u64 = 0
     for row in rows {
@@ -167,7 +182,7 @@ priv fn populate(source: str, dest: str, copy: bool) -> Counts
         if row.starts_with("S ") { totals.skipped += 1; continue }
         totals.selected += 1
         if copy { continue }
-        let .Some(e) = parse_entry(row) else { continue }
+        let .Some(e) = parse_entry(row, with_eol) else { continue }
         if e.path.len() > 4096 { continue }
         length += e.path.len() + 3
         batch.push(e)
@@ -188,11 +203,28 @@ priv fn populate(source: str, dest: str, copy: bool) -> Counts
     totals
 }
 
+// Case variants, Unicode normalization and Windows short names can give
+// the same directory different spellings. Compare existing ancestors by ID.
+priv fn outside(source: str, dest: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    let flavor = std.path.host_flavor()
+    if std.path.is_under_in(flavor, dest, source) { return false }
+    let src = std.sys.Fs.stat(source)?.file_id()
+    if src.is_none() { return false }
+    let cursor = dest.clone()
+    while !std.path.is_root_in(flavor, cursor) {
+        let parent = std.path.parent_in(flavor, cursor) catch { NotFound { .. } => return false }
+        if parent == cursor { return false }
+        if std.sys.Fs.stat(parent)?.file_id() == src { return false }
+        cursor = parent
+    }
+    true
+}
+
 priv fn add(opt: Add) needs { Shell, Extents } fails { Problem, std.sys.IoError } {
     let source = root()?
     let dest = std.sys.Fs.resolve(opt.path)?
     if std.sys.Fs.exists(opt.path)? { fail Problem { message: "destination already exists: ${opt.path}" } }
-    if std.path.is_under_in(std.path.host_flavor(), dest, source) {
+    if !outside(source, dest)? {
         fail Problem { message: "choose a destination outside $source" }
     }
     let oid = git(source, ["rev-parse", "--verify", "--end-of-options", "${opt.rev}^{commit}"])?.trim()
