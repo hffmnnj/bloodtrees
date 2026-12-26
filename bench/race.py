@@ -195,9 +195,15 @@ if __name__ == "__main__":
     opponents.add_argument("--git-only", action="store_true", help="alternate Git and btree, without git twig")
     opponents.add_argument("--parallel-git", action="store_true",
                            help="compare against Git with four checkout workers instead of git twig")
+    opponents.add_argument("--all-tools", action="store_true",
+                           help="include both git twig and four-worker Git in a --space-only run")
     args = parser.parse_args()
+    if args.all_tools and not args.space_only:
+        parser.error("--all-tools requires --space-only")
     root = Path(tempfile.mkdtemp(dir=args.parent.resolve(strict=True), prefix="bloodtrees-race-"))
     print(f"Retained source: {root}", file=sys.stderr)
     ENV["XDG_CONFIG_HOME"] = str(root / "isolated-config")
     tools = ["Git", "btree"] if args.git_only else ["Git", "Git (4 workers)" if args.parallel_git else "git twig", "btree"]
+    if args.all_tools:
+        tools = ["Git", "Git (4 workers)", "git twig", "btree"]
     print(json.dumps(trial(root, args.binary.absolute(), tools, args.profile, args.copy, args.space_only), indent=2))

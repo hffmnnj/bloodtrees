@@ -9,8 +9,10 @@ python3 bench/run.py ./bloodtrees --parent /path/on/btrfs > storage.json
 # Verify incremental savings on top of primary-only compaction
 python3 bench/pool.py ./bloodtrees --parent /path/on/btrfs > pool.json
 
-# Space instead of time: same files and edits as the medium race
-python3 bench/race.py ./bloodtrees --profile medium --parallel-git --space-only --parent /path/on/btrfs > medium-space.json
+# Space instead of time: include stock Git, tuned Git, git twig and btree
+for profile in large small medium mixed; do
+  python3 bench/race.py ./bloodtrees --profile "$profile" --all-tools --space-only --parent /path/on/btrfs > "$profile-space.json"
+done
 
 # Optional: add a paired comparison against a previously built executable
 python3 bench/run.py ./bloodtrees --parent /path/on/btrfs --baseline /path/to/old/bloodtrees > paired.json
@@ -61,7 +63,16 @@ The [first matrix](https://github.com/hffmnnj/bloodtrees/tree/3f4c45a722f31f2fb0
 
 [Raw data](linux-btrfs.json) · [Harness](run.py)
 
-For any of the four race fixtures, add `--space-only` to measure exclusive working-file extents instead of timing the commands. This creates one separate checkout per tool and leaves the 16 edits in place for inspection. It flushes files before each measurement, checks content and verifies the source is unchanged. [Medium results](medium-space.json): the two Git configurations each used 4 MiB before and after the edits. The same btree checkout went from 0 B to 64 KiB.
+For any of the four race fixtures, add `--space-only` to measure exclusive working-file extents instead of timing the commands. This creates one separate checkout per tool and leaves the 16 edits in place for inspection. It flushes files before each measurement, checks content and verifies the source is unchanged. [Four-way results](space.json) are grouped by profile. [Earlier medium run](medium-space.json).
+
+| After 16 edits | Git | Git, four workers | git twig | btree |
+| --- | ---: | ---: | ---: | ---: |
+| Large | 64 MiB | 64 MiB | 64 KiB | 64 KiB |
+| Medium | 4 MiB | 4 MiB | 64 KiB | 64 KiB |
+| Mixed | 8 MiB | 8 MiB | 32 KiB | 32 KiB |
+| Small | Inline | Inline | Inline | Inline |
+
+Before editing, both copy-on-write tools used zero exclusive non-inline bytes on all four fixtures. Git's measurements were unchanged by the edits. The small files fit in Btrfs metadata, so the counter reports zero for all four tools. It cannot tell us which used less metadata.
 
 Each of four rounds rotates the order of Git, native-compatible `worktree add`, clone-first `add --linked` and independent `add`. The paired run alternates which binary goes first for the two clone-first modes. The baseline is the Linux build of [`9d06084`](https://github.com/hffmnnj/bloodtrees/commit/9d06084cd0b98407b77d716b1020630139cc1245). The report includes both executable hashes. The [previous run](https://github.com/hffmnnj/bloodtrees/blob/9d06084cd0b98407b77d716b1020630139cc1245/bench/linux-btrfs.json) used `3f4c45a` as the baseline.
 
@@ -91,7 +102,7 @@ The `--artifacts` pass uses the same rules below `target`, except that it skips 
 
 [Raw data](race.json) · [Harness](race.py) · [Animation source](../art/race.d)
 
-The ten timed comparisons and primary-only storage results use the [pre-pool build](https://github.com/hffmnnj/bloodtrees/tree/d771dd1356388307927c19deff67b0892b5e64c2/bench). Pooling has a separate correctness and storage benchmark above. [Earlier measurements](https://github.com/hffmnnj/bloodtrees/tree/94a0ba1f66d0a2e9967dbe6c399a91ce35310e9d/bench) and a [pre-lock-fix run](race-before-lock-fix.json) are also available. Timing varies with host and filesystem load.
+The ten timed comparisons and four-way storage results use [build 1fa17a9](https://github.com/hffmnnj/bloodtrees/tree/1fa17a9c421b8bef35e920223d42ec7ab6ed4a03). The separate paired storage test uses the [pre-pool build](https://github.com/hffmnnj/bloodtrees/tree/d771dd1356388307927c19deff67b0892b5e64c2/bench), which won 6 of 10 totals and 36 of 60 rounds. The rerun won 5 totals and 34 rounds. The old results include a 5.59 s tuned Git outlier; the rerun includes a 640 ms forced-copy outlier for btree. These are measurements on a busy host, not a controlled comparison of releases. [Earlier measurements](https://github.com/hffmnnj/bloodtrees/tree/94a0ba1f66d0a2e9967dbe6c399a91ce35310e9d/bench) and a [pre-lock-fix run](race-before-lock-fix.json) are also available.
 
 All three tools create a full, detached, registered worktree at the same HEAD. The six rounds use every permutation of execution order. Git, git twig and btree each run six cycles. The commands are:
 
