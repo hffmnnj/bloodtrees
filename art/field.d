@@ -11,6 +11,11 @@ import std.json : parseJSON;
 import std.math : abs;
 
 void main() {
+    draw(false);
+    draw(true);
+}
+
+void draw(bool tuned) {
     enum paper = "#f3e9d7";
     enum ink = "#171210";
     enum muted = "#c7a28c";
@@ -25,12 +30,14 @@ void main() {
 <desc id="desc">Labels show total elapsed seconds. Six bars show individual cycles, with a common zero and scale within each row. The fastest total in each row is highlighted.</desc>
 <rect width="1184" height="548" rx="24" fill="#171210"/>
 <g font-family="Helvetica Neue, Arial, sans-serif">`);
-    text(42, 58, 36, "The field test", paper, 700);
+    text(42, 58, 36, tuned ? "Tuned checkout" : "The field test", paper, 700);
     text(338, 55, 22, "Six cycles per cell. Shorter bars are faster. Compare within a row.", muted);
-    string[] names = ["btree", "Git", "git twig"];
-    foreach (i, name; names) text(338 + cast(int)i * 277, 111, 24, name, paper, 700);
+    string[] names = ["btree", "Git", tuned ? "Git (4 workers)" : "git twig"];
+    foreach (i, name; names) text(338 + cast(int)i * 277, 111, 24,
+                                  tuned && name == "Git" ? "Stock Git" : name, paper, 700);
     text(42, 111, 20, "TRACKED PAYLOAD", muted, 700);
     string[] files = ["race", "small", "medium", "mixed"];
+    if (tuned) files = ["parallel", "parallel-small", "parallel-medium", "parallel-mixed"];
     string[] profiles = ["large", "small", "medium", "mixed"];
     string[] labels = ["64 × 1 MiB", "1,024 × 500 B", "128 × 32 KiB", "Small + 8 × 1 MiB"];
     string build;
@@ -73,5 +80,5 @@ void main() {
     }
     text(42, 520, 20, "Total seconds include creation, first status, edits, restores and clean removal. Each tree also has 33 small files.", muted);
     svg.put("</g></svg>\n");
-    write("art/field.svg", svg.data);
+    write(tuned ? "art/parallel.svg" : "art/field.svg", svg.data);
 }

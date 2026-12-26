@@ -15,8 +15,10 @@ for profile in small medium mixed; do
   python3 bench/race.py ./bloodtrees --parent /path/on/btrfs --profile "$profile" > "$profile.json"
 done
 
-# Tune Git, force copies, or exercise a real non-cloning volume
-python3 bench/race.py ./bloodtrees --parent /path/on/btrfs --parallel-git > parallel.json
+# Tune Git on each profile, force copies, or use a non-cloning volume
+for profile in large small medium mixed; do
+  python3 bench/race.py ./bloodtrees --parent /path/on/btrfs --parallel-git --profile "$profile" > "parallel-$profile.json"
+done
 python3 bench/race.py ./bloodtrees --parent /path/on/btrfs --profile medium --copy > medium-copy.json
 python3 bench/race.py ./bloodtrees --parent /dev/shm --profile medium > tmpfs.json
 
@@ -33,13 +35,27 @@ The default race and storage test use the same deterministic commit. Each profil
 | [Medium](medium.json) | 128 × 32 KiB | 16 × 4 KiB |
 | [Mixed](mixed.json) | Small plus 8 × 1 MiB | 8 × 500 B + 8 × 4 KiB |
 
-[Tuned Git](parallel.json) replaces git twig with `git -c checkout.workers=4 -c checkout.thresholdForParallelism=16 worktree add --detach`. The default parallelism threshold of 100 would exclude the 97-path fixture. [Forced copies](medium-copy.json) add `--copy` only to btree. [tmpfs](tmpfs.json) runs the medium workload without forcing copies. These are separate races, not extra rounds pooled into the main results. The native workflow uses `--git-only` to alternate the two commands three times in each order, saving the OS, filesystem, executable hash and all samples.
+The tuned races replace git twig with `git -c checkout.workers=4 -c checkout.thresholdForParallelism=16 worktree add --detach`. The default parallelism threshold of 100 would exclude the 97-path fixture. See [large](parallel.json), [small](parallel-small.json), [medium](parallel-medium.json) and [mixed](parallel-mixed.json). [Forced copies](medium-copy.json) add `--copy` only to btree. [tmpfs](tmpfs.json) runs the medium workload without forcing copies. These are separate races, not extra rounds pooled into the main results.
+
+The [native workflow](../.github/workflows/native.yml) runs the four profiles with stock Git, four-worker Git and btree. Each report includes the OS, filesystem, executable hash and every timing. For a native test, put the fixture parent on the volume you want to measure. Check the reported filesystem and `clone_report` before attributing a result to APFS, ReFS or any other sharing mechanism. A Windows run on NTFS is not evidence for ReFS.
+
+### Why test tuned Git on every profile?
+
+![Latest Btrfs results. Each row compares six full cycles of btree, stock Git and Git with four checkout workers.](../art/parallel.svg)
+
+The [previous matrix](https://github.com/hffmnnj/bloodtrees/tree/3f4c45a722f31f2fb0c22cbb5df21fd75f4254fd/bench) tested four-worker Git only on the large fixture. Its other comparisons used stock Git and git twig. Extending the test on that same executable exposed three losses. Below are all six-cycle totals in milliseconds from those additional runs, before further optimization.
+
+| Previous build | Git | Git, four workers | btree |
+| --- | ---: | ---: | ---: |
+| [Small](tuned-3f4c45a/small.json) | 728 | **640** | 678 |
+| [Medium](tuned-3f4c45a/medium.json) | 437 | **373** | 479 |
+| [Mixed](tuned-3f4c45a/mixed.json) | 1,125 | **912** | 1,048 |
 
 ## Disk and creation time
 
 [Raw data](linux-btrfs.json) · [Harness](run.py)
 
-Each of four rounds rotates the order of Git, native-compatible `worktree add`, clone-first `add --linked` and independent `add`. The paired run alternates which binary goes first for the two clone-first modes. The baseline is the Linux build of [`94a0ba1`](https://github.com/hffmnnj/bloodtrees/commit/94a0ba1f66d0a2e9967dbe6c399a91ce35310e9d). The report includes both executable hashes. [Earlier storage results](https://github.com/hffmnnj/bloodtrees/blob/94a0ba1f66d0a2e9967dbe6c399a91ce35310e9d/bench/linux-btrfs.json) used `1eaa4df` as the baseline.
+Each of four rounds rotates the order of Git, native-compatible `worktree add`, clone-first `add --linked` and independent `add`. The paired run alternates which binary goes first for the two clone-first modes. The baseline is the Linux build of [`3f4c45a`](https://github.com/hffmnnj/bloodtrees/commit/3f4c45a722f31f2fb0c22cbb5df21fd75f4254fd). The report includes both executable hashes. [Earlier storage results](https://github.com/hffmnnj/bloodtrees/blob/3f4c45a722f31f2fb0c22cbb5df21fd75f4254fd/bench/linux-btrfs.json) used `94a0ba1` as the baseline.
 
 Creation time ends at command exit. This is distinct from the usable-checkout measurement below. Each checkout must have the requested commit, correct file set and hashes, no writable hard links, no ignored build output and clean Git status.
 
@@ -78,12 +94,20 @@ git -C ../trace-parallel status --porcelain
 unset GIT_TRACE2_EVENT
 ```
 
-Look at `start` and `exit` events for `read-tree`, `ls-tree`, `check-attr`, `hash-object` and `diff`. The gap between hashing and the final comparison includes publication. On Linux, verified files with a common parent can move into place as one directory. `checkout--worker` events confirm that tuned Git actually went parallel.
+Look at `start` and `exit` events for `read-tree`, `ls-tree`, `check-attr`, `hash-object` and `diff`. On Linux, verified files with a common parent can move into place as one directory. Detached checkouts can compare the index with HEAD while workers prepare the files. If either changes during that window, the comparison runs again after the workers finish.
 
-For removal, trace `btree wt remove PATH` only after verifying the identity and cleanliness of the disposable checkout. Look inside `worktree remove` for the `status` child and its `index` refresh. Git may reread recently modified files to detect edits that landed within the filesystem timestamp window. These checks stay enabled, and the benchmark does not delay retirement to wait out that window.
+`checkout--worker` events confirm that tuned Git actually went parallel. For large lists of small files, look for simultaneous `checkout-index` processes instead. Each handles a contiguous range of paths, after btree creates the parents the workers would otherwise race to create. Batches with attributes go through a single Git command so a filter never has to coordinate between workers.
+
+For removal, trace `btree wt remove PATH` only after verifying the identity and cleanliness of the disposable checkout. Look inside `worktree remove` for the `status` child and its `index` refresh. Git may reread recently modified files to detect edits within the filesystem timestamp window. The benchmark does not backdate the source or delay retirement to wait out that window.
+
+### An optimization we rejected
+
+Preserving an old modification time made Git recheck fewer files at removal. On this host it also made Git report a clean checkout after a same-size edit that restored the previous timestamp. We discarded both that change and an experimental index cache. The [regression test](../tests/journey.py) checks for edits before and after the first status. Only Git writes the index.
+
+The [discarded prototype's results](rejected-mtime.json) include all ten races and the paired storage run. It won eight totals, but lost the large and mixed races against tuned Git, including a 1.25 s creation outlier. Those timings are separate from the current results.
 
 ## Dogfooding and artwork
 
 Run the CLI against a fresh clone of the current commit with `python3 tests/dogfood.py ./bloodtrees /path/to/blood`. The test creates eight checkouts concurrently from a dirty source, checks independent edits to the same file, builds a new CLI inside a worktree, executes it, and checks cleanup against its preview. It retains the test clone and edits for inspection.
 
-`ldc2 -run art/draw.d` rebuilds the static illustrations. `ldc2 -run art/field.d` draws the [field test](../art/field.svg) from the four Btrfs races. `bash art/replay.sh` renders the recorded race with LDC, librsvg and FFmpeg. It reads `bench/race.json`, writes `art/race.gif` and prints the location of the individual frames.
+`ldc2 -run art/draw.d` rebuilds the static illustrations. `ldc2 -run art/field.d` draws the [field test](../art/field.svg) and [tuned Git comparison](../art/parallel.svg) from the eight Btrfs races. `bash art/replay.sh` renders the recorded race with LDC, librsvg and FFmpeg. It reads `bench/race.json`, writes `art/race.gif` and prints the location of the individual frames.
