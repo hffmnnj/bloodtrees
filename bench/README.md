@@ -39,7 +39,7 @@ The default race and storage test use the same deterministic commit. Each profil
 
 [Raw data](linux-btrfs.json) · [Harness](run.py)
 
-Each of four rounds rotates the order of Git, native-compatible `worktree add`, clone-first `add --linked` and independent `add`. The paired run alternates which binary goes first for the two clone-first modes. The baseline is the Linux build of [`1eaa4df`](https://github.com/hffmnnj/bloodtrees/commit/1eaa4df21bce141516513c0ceca57df6f3d0c3ba). The report includes both executable hashes. [Earlier storage results](https://github.com/hffmnnj/bloodtrees/blob/1eaa4df21bce141516513c0ceca57df6f3d0c3ba/bench/linux-btrfs.json) used `12b57a9` as the baseline.
+Each of four rounds rotates the order of Git, native-compatible `worktree add`, clone-first `add --linked` and independent `add`. The paired run alternates which binary goes first for the two clone-first modes. The baseline is the Linux build of [`94a0ba1`](https://github.com/hffmnnj/bloodtrees/commit/94a0ba1f66d0a2e9967dbe6c399a91ce35310e9d). The report includes both executable hashes. [Earlier storage results](https://github.com/hffmnnj/bloodtrees/blob/94a0ba1f66d0a2e9967dbe6c399a91ce35310e9d/bench/linux-btrfs.json) used `1eaa4df` as the baseline.
 
 Creation time ends at command exit. This is distinct from the usable-checkout measurement below. Each checkout must have the requested commit, correct file set and hashes, no writable hard links, no ignored build output and clean Git status.
 
@@ -51,7 +51,7 @@ The edit pass changes one aligned 4 KiB block in each of 16 files. It checks the
 
 [Raw data](race.json) · [Harness](race.py) · [Animation source](../art/race.d)
 
-The README shows the packaged Linux binary. [Earlier measurements](https://github.com/hffmnnj/bloodtrees/blob/1eaa4df21bce141516513c0ceca57df6f3d0c3ba/bench/race.json) and a [pre-lock-fix run](race-before-lock-fix.json) are available for comparison. Timing varies with host and filesystem load.
+The README shows the packaged Linux binary. [Earlier measurements](https://github.com/hffmnnj/bloodtrees/tree/94a0ba1f66d0a2e9967dbe6c399a91ce35310e9d/bench) and a [pre-lock-fix run](race-before-lock-fix.json) are available for comparison. Timing varies with host and filesystem load.
 
 All three tools create a full, detached, registered worktree at the same HEAD. The six rounds use every permutation of execution order. Git, git twig and btree each run six cycles. The commands are:
 
@@ -64,6 +64,23 @@ All three tools create a full, detached, registered worktree at the same HEAD. T
 A diagnostic with `TWIG_TRACE=1` in the isolated fixture confirmed native Linux reflink mode, 97 verified clones and zero Git-written paths. Avoid `-q` on `git twig new`: that option selects its stock Git fallback.
 
 The reported total sums creation, first `git status --porcelain`, the same 16 in-place edits, restoring those bytes and removing the clean checkout. The first status includes filling Git's stat cache when needed. Edit and restore are buffered writes, not durability measurements. Validation is outside the timers: it checks hashes, source isolation, registry ownership and cleanliness before removal and verifies the directory and registration are gone. Git always performs removal; no force flags. Times in the replay concatenate the measured phases in order, omitting the validation gaps. Compare the totals, not sums of column medians.
+
+## Finding the bottleneck
+
+Use a separate diagnostic run for Git tracing. The harness strips inherited `GIT_*` variables, so run the individual commands in a disposable source checkout. Use fresh paths and put the trace file outside the checkout.
+
+```sh
+export GIT_TRACE2_EVENT=/absolute/path/to/trace.jsonl
+btree add ../trace-linked HEAD --linked
+git -C ../trace-linked status --porcelain
+git -c checkout.workers=4 -c checkout.thresholdForParallelism=16 worktree add --detach ../trace-parallel HEAD
+git -C ../trace-parallel status --porcelain
+unset GIT_TRACE2_EVENT
+```
+
+Look at `start` and `exit` events for `read-tree`, `ls-tree`, `check-attr`, `hash-object` and `diff`. The gap between hashing and the final comparison includes publication. On Linux, verified files with a common parent can move into place as one directory. `checkout--worker` events confirm that tuned Git actually went parallel.
+
+For removal, trace `btree wt remove PATH` only after verifying the identity and cleanliness of the disposable checkout. Look inside `worktree remove` for the `status` child and its `index` refresh. Git may reread recently modified files to detect edits that landed within the filesystem timestamp window. These checks stay enabled, and the benchmark does not delay retirement to wait out that window.
 
 ## Dogfooding and artwork
 
