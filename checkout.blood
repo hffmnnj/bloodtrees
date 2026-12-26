@@ -77,6 +77,7 @@ priv struct Seed {
     auto: bool
     native_crlf: bool
     raw: bool
+    attr_free: bool = false
     indexed: bool = false
     by_oid: Map<str, str> = Map.new()
     mismatches: Vec<str> = []
@@ -194,6 +195,7 @@ priv struct CloneJob {
     from: str
     temp: str
     name: str
+    bytes: u64
     folder: Option<u64> = .None
     mode: u16
     moved: bool
@@ -291,10 +293,68 @@ priv struct Verified {
     raw: bool
 }
 
-priv fn stage_verified(dest: str, state: str, batch: Vec<Entry>, jobs: Vec<CloneJob>, auto: bool, crlf: bool) -> Verified
+// Keep the clone and hash work for one run together. An early run can
+// already be in Git while another worker finishes its last reflink.
+priv fn verify_run(state: str, jobs: Vec<CloneJob>, first: u64, end: u64) -> Verified
+    needs { Extents, std.sys.Fs, std.sys.Process } fails { Problem, std.sys.IoError } {
+    let args: Vec<str> = ["hash-object", "--no-filters", "--"]
+    let files: Vec<Candidate> = []
+    let raw = true
+    for j in first..end {
+        let job = jobs[j]
+        if !duplicate(job.from, job.temp, job.mode, true)? { continue }
+        let info = std.sys.Fs.stat(job.temp)?
+        if info.kind != .File || info.nlink != 1 { fail Problem { message: "unsafe clone: ${job.temp}" } }
+        if (info.mode & 0o100) != (job.mode & 0o100) { raw = false }
+        files.push(Candidate { job: j, info })
+        args.push(job.name.clone())
+    }
+    let hashes = if files.is_empty() { [] } else { git(state, move args)?.lines() }
+    if files.len() != hashes.len() { fail Problem { message: "incomplete Git hash list" } }
+    Verified { files, hashes, raw }
+}
+
+priv fn verify_runs(state: str, jobs: Vec<CloneJob>, bytes: u64) -> Verified
+    needs { Extents, std.sys.Fs, std.sys.Process, std.tasks.Tasks } fails { Problem } {
+    let width = std.num.min(8u64, std.tasks.Tasks.width())
+    let target = std.num.max((bytes + width - 1) / width, 524288u64)
+    let cuts: Vec<u64> = [0]
+    let sum: u64 = 0
+    for j in 0..jobs.len() {
+        sum += jobs[j].bytes
+        if sum >= target && j + 1 < jobs.len() && cuts.len() < width {
+            cuts.push(j + 1)
+            sum = 0
+        }
+    }
+    cuts.push(jobs.len())
+    let results = std.tasks.for_n_bounded(cuts.len() - 1, width, |n: u64| -> Result<Verified, Problem> {
+        try {
+            .Ok(verify_run(state, jobs, cuts[n], cuts[n + 1])?)
+        } catch {
+            Problem { message } => .Err(Problem { message }),
+            std.sys.IoError { path, kind } => .Err(Problem { message: "$path ($kind)" }),
+        }
+    })
+    let result = Verified { files: [], hashes: [], raw: true }
+    for part in results {
+        let run = part.clone()?
+        for f in run.files { result.files.push(f.clone()) }
+        for hash in run.hashes { result.hashes.push(hash.clone()) }
+        if !run.raw { result.raw = false }
+    }
+    result
+}
+
+priv fn stage_verified(dest: str, state: str, batch: Vec<Entry>, jobs: Vec<CloneJob>, auto: bool, crlf: bool, attr_free: bool) -> Verified
     needs { std.sys.Process, std.sys.Fs, Extents, std.tasks.Tasks } fails { Problem, std.sys.IoError } {
+    if attr_free && !auto && !crlf && jobs.len() >= 64 {
+        let bytes: u64 = 0
+        for job in jobs { bytes += job.bytes }
+        if bytes >= 1048576 { return verify_runs(state, jobs, bytes)? }
+    }
     let seed = Seed { auto, native_crlf: crlf, raw: true }
-    let attrs = attributes(dest, batch)?
+    let attrs = if attr_free { "" } else { attributes(dest, batch)? }
     let flags = transform_flags(attrs, batch, mut seed)?
     let width: u64 = if jobs.len() < 8 { 1 } else { 4 }
     let results = std.tasks.for_n_bounded(jobs.len(), width, |j: u64| -> Result<bool, std.sys.IoError> {
@@ -337,7 +397,7 @@ priv fn clone_batch(source: str, dest: str, state: str, batch: Vec<Entry>, last:
         let name = "candidate-$i"
         let temp = std.path.join(state, name)
         let mode: u16 = if e.executable { 0o777 } else { 0o666 }
-        jobs.push(CloneJob { index: i, from: std.path.join(source, path), temp, name, mode, moved: path != e.path })
+        jobs.push(CloneJob { index: i, from: std.path.join(source, path), temp, name, bytes: size ?? 0, mode, moved: path != e.path })
     }
     let folders = group_jobs(state, dest, batch, mut jobs)?
     // Git writes only disjoint inline paths while we stage and hash
@@ -345,12 +405,15 @@ priv fn clone_batch(source: str, dest: str, state: str, batch: Vec<Entry>, last:
     let names = if last { seed.git_paths.clone() } else { [] }
     let auto = seed.auto
     let crlf = seed.native_crlf
+    let attr_free = seed.attr_free
     let (verified, raw) = all {
-        stage_verified(dest, state, batch, jobs, auto, crlf)?, checkout_paths(dest, names, false)?
+        stage_verified(dest, state, batch, jobs, auto, crlf, attr_free)?,
+        checkout_paths(dest, names, false, attr_free)?
     }
     if !names.is_empty() { seed.wrote_paths = true }
     if !raw || !verified.raw { seed.raw = false }
     let files = verified.files
+    let expected = folders.len()
     for j in 0..files.len() {
         let file = files[j]
         let job = jobs[file.job]
@@ -365,9 +428,20 @@ priv fn clone_batch(source: str, dest: str, state: str, batch: Vec<Entry>, last:
             continue
         }
         if job.folder is .Some(k) { folders[k].verified += 1 }
+        else { expected += 1 }
         seed.totals.bytes += file.info.len
         if job.moved { seed.totals.moved += 1 }
         seed.totals.shared += 1
+    }
+    // A racing creator can occupy an ungrouped slot before the worker
+    // opens it. Don't mistake that failed clone for a normal miss.
+    if std.os.target() == .Linux {
+        provide { std.mem.Arena } {
+            let dir = std.ffi.CStr.from_str(state) catch { std.Malformed { .. } => fail Problem { message: "invalid stage" } }
+            if Extents.exact_count(dir, expected.to_i32()) != 1 {
+                fail Problem { message: "unexpected files in private stage: $state" }
+            }
+        }
     }
     for folder in mut folders {
         folder.published = publish_linux(folder.temp, dest, folder.target, folder.verified.to_i32())?
@@ -395,11 +469,9 @@ priv fn clone_batch(source: str, dest: str, state: str, batch: Vec<Entry>, last:
 // Each checkout-index process can read the index without taking a write
 // lock. Split a large list into contiguous runs to keep siblings together
 // and overlap Git's path checks as well as the actual file writes.
-priv fn checkout_runs(dest: str, paths: Vec<str>, first: u64, end: u64, entire: bool)
+priv fn checkout_runs(dest: str, paths: Vec<str>, first: u64, end: u64)
     needs { std.sys.Process, std.tasks.Tasks, Extents } fails { Problem, std.sys.IoError } {
-    // Leave room for the simultaneous hashing pool in mixed trees.
-    let cap: u64 = if entire { 12 } else { 8 }
-    let width = std.num.min(cap, std.tasks.Tasks.width())
+    let width = std.num.min(8u64, std.tasks.Tasks.width())
     let count = std.num.max(64u64, (end - first + width - 1) / width)
     let jobs: Vec<std.sys.Command> = []
     let i = first
@@ -423,12 +495,18 @@ priv fn checkout_runs(dest: str, paths: Vec<str>, first: u64, end: u64, entire: 
 // Let Git handle inline-sized files and copy-only volumes in parallel.
 // Don't populate the stat cache here: a non-invertible filter must still
 // fail the final comparison, even across a filesystem timestamp boundary.
-priv fn checkout_paths(dest: str, names: Vec<str>, entire: bool) -> bool
+priv fn checkout_paths(dest: str, names: Vec<str>, entire: bool, attr_free: bool) -> bool
     needs { std.sys.Process, std.tasks.Tasks, Extents } fails { Problem, std.sys.IoError } {
     let raw = true
     let i: u64 = 0
     let limit: u64 = if std.os.target() == .Linux { 65536 } else { 12000 }
     let parallel = std.os.target() == .Linux && names.len() >= 256
+    // The preflight already bounded the complete listing (not just
+    // this subset) to 64 KiB of paths and fewer than 4096 arguments.
+    if parallel && attr_free {
+        checkout_runs(dest, names, 0, names.len())?
+        return true
+    }
     while i < names.len() {
         let args: Vec<str> = ["-c", "checkout.workers=4", "-c", "checkout.thresholdForParallelism=16", "checkout-index"]
         args.push(if entire && !parallel { "-a" } else { "--" })
@@ -441,11 +519,13 @@ priv fn checkout_paths(dest: str, names: Vec<str>, entire: bool) -> bool
             length += names[i].len() + 1
             i += 1
         }
-        if parallel {
+        if attr_free {
+            let _ = git(dest, move args)?
+        } else if parallel {
             // Never split a filter protocol across Git processes. Use
             // the ordinary checkout for any batch with attributes.
             if git(dest, move attrs)?.is_empty() {
-                checkout_runs(dest, names, first, i, entire)?
+                checkout_runs(dest, names, first, i)?
             } else {
                 raw = false
                 let _ = git(dest, move args)?
@@ -497,11 +577,36 @@ priv struct Prepared {
     admin: str
     cfg: Settings
     tree: Option<str>
+    attr_free: bool
 }
 
-// The immutable tree can be inspected while Git registers a linked
-// checkout. Don't read sizes on a copy-only volume, or enumerate blobs
-// outside explicitly requested sparse cones.
+// Query the pinned tree in the *destination's* configuration while Git
+// initializes the index. Only an empty answer for the entire listing can
+// replace the per-batch checks. Old Git and longer lists use --cached.
+priv fn no_attributes(dest: str, oid: str, tree: Option<str>) -> bool needs { std.sys.Process } {
+    if std.os.target() != .Linux { return false }
+    let .Some(listing) = tree else { return false }
+    if listing.is_empty() || listing.len() > 524288 { return false }
+    let args: Vec<str> = ["check-attr"]
+    if !oid.is_empty() { args.push("--source=$oid") }
+    args.push("--all")
+    args.push("-z")
+    args.push("--")
+    let length: u64 = 0
+    for row in listing.split("\0") {
+        if row.is_empty() { continue }
+        let tab = row.find("\t") catch { NotFound { .. } => return false }
+        let name = row[tab + 1..row.len()].clone()
+        length += name.len() + 1
+        if length > 65536 || args.len() >= 4096 { return false }
+        args.push(name)
+    }
+    let answer: Option<str> = try git(dest, move args)
+    answer == .Some("")
+}
+
+// Inspect the pinned tree while registering a linked checkout. Avoid
+// size lookups on copy-only volumes and prefer the index for sparse cones.
 priv fn list_tree(repo: str, oid: str, volume: i32, sparse: bool) -> Option<str>
     needs { std.sys.Process } fails { Problem, std.sys.IoError } {
     if sparse || volume == 1 { return .None }
@@ -527,14 +632,15 @@ priv fn prepare(source: str, dest: str, tip: Tip, fresh: bool, opt: Add, volume:
     // read-tree uses the pinned object, never a possibly moving branch.
     // It only initializes this new checkout's index. No working files
     // are published until registration, HEAD and settings are confirmed.
-    let (admin, _, cfg, independent_tree) = all {
+    let (admin, _, cfg, independent_tree, attr_free) = all {
         checked_admin(dest, tip.oid)?,
         git(dest, ["read-tree", tip.oid.clone()])?,
         settings(dest)?,
-        list_tree(dest, tip.oid, volume, opt.linked || !opt.cones.is_empty())?
+        list_tree(dest, tip.oid, volume, opt.linked || !opt.cones.is_empty())?,
+        no_attributes(dest, tip.oid, tree)
     }
     if !opt.linked { tree = independent_tree }
-    Prepared { admin, cfg, tree }
+    Prepared { admin, cfg, tree, attr_free }
 }
 
 priv fn populate(source: str, dest: str, state: str, volume: i32, plan: Prepared, cones: Vec<str>, oid_len: u64, checking: bool) -> Counts
@@ -549,9 +655,10 @@ priv fn populate(source: str, dest: str, state: str, volume: i32, plan: Prepared
     let seed = Seed { auto: cfg.auto, native_crlf: cfg.native_crlf, raw: cfg.raw }
     let with_eol = !copy && (cfg.auto || cfg.native_crlf)
     let use_tree = plan.tree.is_some() && !cfg.sparse && !with_eol
+    seed.attr_free = use_tree && plan.attr_free
     let listing: Vec<str> = ["ls-files", "-stz"]
     if with_eol { listing.push("--eol") }
-    let rows = if use_tree { (plan.tree ?? "").split("\0") } else { git(dest, move listing)?.split("\0") }
+    let rows = if use_tree { (plan.tree.clone() ?? "").split("\0") } else { git(dest, move listing)?.split("\0") }
     let batch: Vec<Entry> = []
     let length: u64 = 0
     for row in rows {
@@ -577,9 +684,14 @@ priv fn populate(source: str, dest: str, state: str, volume: i32, plan: Prepared
     let totals = seed.totals
     let covered = totals.shared + seed.git_paths.len()
     if !seed.git_paths.is_empty() && !seed.wrote_paths && covered == totals.selected && totals.skipped == 0 {
-        let raw = checkout_paths(dest, seed.git_paths, totals.shared == 0)?
+        let raw = checkout_paths(dest, seed.git_paths, totals.shared == 0, seed.attr_free)?
         seed.wrote_paths = true
         if !raw { seed.raw = false }
+    }
+    // The commit is immutable, but info/attributes, the global
+    // attributes file and the destination's own files are not.
+    if seed.attr_free && !no_attributes(dest, "", plan.tree) {
+        fail Problem { message: "checkout attributes changed during creation" }
     }
     // Every path was either hash-verified or written by Git from the
     // index. Only untransformed trees can skip the working-file scan.

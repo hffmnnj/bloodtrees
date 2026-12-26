@@ -123,10 +123,10 @@ int bt_clone(const char *from, const char *to, int mode, int verify) {
 }
 #endif
 
-#if defined(__linux__)
 // readdir includes names that a UTF-8-only listing might omit. Blood
 // already rechecked the identity of each expected file after hashing.
-static int exact_count(const char *from, int expected) {
+int bt_exact_count(const char *from, int expected) {
+#if defined(__linux__)
     int fd = open(from, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
     if (fd < 0) return 0;
     DIR *dir = fdopendir(fd);
@@ -138,14 +138,18 @@ static int exact_count(const char *from, int expected) {
     }
     int error = errno;
     return !closedir(dir) && !error && count == expected;
-}
+#else
+    (void)from;
+    (void)expected;
+    return 0;
 #endif
+}
 
 // -2 just prepares a parent, -1 publishes one file. A directory collision
 // may fall back to single-file moves, but no move replaces an existing name.
 int bt_publish(const char *from, const char *root, const char *name, int expected) {
 #if defined(__linux__)
-    if (expected >= 0 && !exact_count(from, expected)) return -1;
+    if (expected >= 0 && !bt_exact_count(from, expected)) return -1;
     if (!expected) return rmdir(from) == 0 ? 1 : -1;
     int flags = O_PATH | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC;
     int parent = open(root, flags);

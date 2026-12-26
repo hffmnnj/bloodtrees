@@ -548,6 +548,172 @@ fi
             self.assertIn("user:1234:r-x", file)
 
     @unittest.skipUnless(sys.platform.startswith("linux"), "Linux checkout runs")
+    def test_parallel_clone_batches_check_each_blob_and_reject_hash_errors(self):
+        repo = self.scratch / "striped"
+        repo.mkdir()
+        self._git(repo, "init", "-q", "-b", "main")
+        expected = {f"data/f {i:03}": bytes([i]) * 32768 for i in range(129)}
+        for name, contents in expected.items():
+            write_file(repo / name, contents)
+        self._commit(repo, "one hundred twenty-nine different blobs")
+        # Cover adjacent workers, both ends, and a missing candidate.
+        for i in (0, 1, 7, 8, 31, 128):
+            write_file(repo / f"data/f {i:03}", b"x" * 32768)
+        (repo / "data/f 090").unlink()
+        dirty = self._git(repo, "status", "--porcelain")
+        dest = self.scratch / "verified"
+        report = self._bt(repo, "add", dest, "--linked")
+        self.assertEqual(self._git(dest, "status", "--porcelain"), "")
+        for name, contents in expected.items():
+            self.assertEqual((dest / name).read_bytes(), contents)
+            self.assertEqual((dest / name).stat().st_nlink, 1)
+        if report.splitlines()[-1].startswith("0/129 paths cloned"):
+            self.skipTest("requires file cloning")
+        self.assertIn("122/129 paths cloned", report)
+        wrapper = self.scratch / "bin/git"
+        write_file(wrapper, b"""#!/bin/sh
+set -eu
+if [ "$1" = hash-object ]; then
+    for arg in "$@"; do
+        case "$arg" in
+            */"f 037") printf yes > "$TRIGGER"; exit 3 ;;
+        esac
+    done
+fi
+exec "$REAL_GIT" "$@"
+""")
+        wrapper.chmod(0o755)
+        trigger = self.scratch / "failed worker"
+        env = dict(self.env, REAL_GIT=self.git_bin, TRIGGER=str(trigger),
+                   PATH=f"{wrapper.parent}:{self.env['PATH']}")
+        failed = self.scratch / "failed"
+        result = self._bt_proc(repo, "add", failed, "--linked", env=env)
+        self.assertTrue(trigger.is_file(), self._diag("bloodtrees", result))
+        self._assert_failed(result)
+        self.assertFalse((failed / "data").exists())
+        self.assertEqual(dirty, self._git(repo, "status", "--porcelain"))
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux checkout runs")
+    def test_attribute_probe_uses_target_tree_and_falls_back_on_older_git(self):
+        repo = self.scratch / "attribute source"
+        repo.mkdir()
+        self._git(repo, "init", "-q", "-b", "main")
+        for i in range(280):
+            write_file(repo / f"nested/f {i}", b"line\n")
+        write_file(repo / "notice", b"notice\n")
+        write_file(repo / "nested/.gitattributes", b"* text eol=crlf\n")
+        revision = self._commit(repo, "crlf in the target only")
+        (repo / "nested/.gitattributes").unlink()
+        self._commit(repo, "no attributes in source")
+        wrapper = self.scratch / "bin/git"
+        write_file(wrapper, b"""#!/bin/sh
+set -eu
+if [ "$1" = check-attr ]; then
+    printf '%s\\n' "$2" >> "$PROBES"
+    case "$2" in
+        --source=*) if [ "$LEGACY" = yes ]; then exit 129; fi ;;
+    esac
+fi
+exec "$REAL_GIT" "$@"
+""")
+        wrapper.chmod(0o755)
+        for legacy in ("no", "yes"):
+            with self.subTest(legacy=legacy):
+                if legacy == "yes":
+                    write_file(repo / ".git/info/attributes", b"notice text eol=crlf\n")
+                dest = self.scratch / ("target-" + legacy)
+                probes = self.scratch / ("probes-" + legacy)
+                env = dict(self.env, REAL_GIT=self.git_bin, LEGACY=legacy, PROBES=str(probes),
+                           PATH=f"{wrapper.parent}:{self.env['PATH']}")
+                self._bt(repo, "add", dest, revision, "--linked", "--copy", env=env)
+                calls = probes.read_text().splitlines()
+                self.assertIn("--source=" + revision, calls)
+                self.assertIn("--cached", calls)
+                self.assertEqual((dest / "nested/f 23").read_bytes(), b"line\r\n")
+                self.assertEqual((dest / "notice").read_bytes(), b"notice\r\n" if legacy == "yes" else b"notice\n")
+                self.assertEqual(self._git(dest, "status", "--porcelain"), "")
+                self.assertEqual((repo / "nested/f 23").read_bytes(), b"line\n")
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux checkout runs")
+    def test_long_names_use_bounded_cached_attribute_batches(self):
+        repo = self.scratch / "long paths"
+        repo.mkdir()
+        self._git(repo, "init", "-q", "-b", "main")
+        names = [f"dir/{'n' * 215}-{i:03}" for i in range(320)]
+        self.assertGreater(sum(len(n) + 1 for n in names), 65536)
+        for name in names:
+            write_file(repo / name, name.encode())
+        self._commit(repo, "more than one argument batch")
+        wrapper = self.scratch / "bin/git"
+        write_file(wrapper, b"""#!/bin/sh
+set -eu
+if [ "$1" = check-attr ]; then
+    printf '%s\\n' "$2" >> "$PROBES"
+fi
+exec "$REAL_GIT" "$@"
+""")
+        wrapper.chmod(0o755)
+        probes = self.scratch / "calls"
+        env = dict(self.env, REAL_GIT=self.git_bin, PROBES=str(probes),
+                   PATH=f"{wrapper.parent}:{self.env['PATH']}")
+        dest = self.scratch / "bounded"
+        self._bt(repo, "add", dest, "--linked", "--copy", env=env)
+        calls = probes.read_text().splitlines()
+        self.assertGreaterEqual(len(calls), 2)
+        self.assertEqual(set(calls), {"--cached"})
+        self.assertEqual(self._git(dest, "status", "--porcelain"), "")
+        for name in names:
+            self.assertEqual((dest / name).read_bytes(), name.encode())
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux checkout runs")
+    def test_checkout_rejects_late_attributes_and_unexpected_private_candidates(self):
+        repo = self.scratch / "root blobs"
+        repo.mkdir()
+        self._git(repo, "init", "-q", "-b", "main")
+        for i in range(80):
+            write_file(repo / f"f{i:03}", b"hello\n" * 4096)
+        self._commit(repo, "ungrouped files")
+        wrapper = self.scratch / "bin/git"
+        write_file(wrapper, b"""#!/bin/sh
+set -eu
+if [ "$1" = check-attr ]; then
+    case "$2" in
+        --source=*) "$REAL_GIT" "$@"; printf yes > "$PROBE"; exit 0 ;;
+    esac
+fi
+if [ "$1" != hash-object ]; then exec "$REAL_GIT" "$@"; fi
+"$REAL_GIT" "$@"
+if mkdir "$TRIGGER" 2>/dev/null; then
+    case "$INJECT" in
+        extra) printf keep > candidate-999 ;;
+        edit) printf changed > "$4" ;;
+        attrs) printf 'f010 text eol=crlf\n' > "$ATTR" ;;
+    esac
+fi
+""")
+        wrapper.chmod(0o755)
+        for case in ("extra", "edit", "attrs"):
+            with self.subTest(case=case):
+                dest = self.scratch / case
+                trigger = self.scratch / (case + "-trigger")
+                probe = self.scratch / (case + "-probe")
+                env = dict(self.env, REAL_GIT=self.git_bin, TRIGGER=str(trigger), PROBE=str(probe),
+                           ATTR=str(repo / ".git/info/attributes"), INJECT=case,
+                           PATH=f"{wrapper.parent}:{self.env['PATH']}")
+                result = self._bt_proc(repo, "add", dest, "--linked", env=env)
+                if not probe.exists() or not trigger.exists():
+                    if result.returncode:
+                        self.fail(self._diag("bloodtrees", result))
+                    self.skipTest("requires Btrfs cloning and Git check-attr --source")
+                self._assert_failed(result)
+                state = Path(self._git(dest, "rev-parse", "--absolute-git-dir").strip()) / "bloodtrees"
+                self.assertFalse((state / "created").exists())
+                if case == "extra":
+                    self.assertEqual((state / "candidate-999").read_bytes(), b"keep")
+                    self.assertFalse((dest / "f000").exists())
+                self.assertEqual((repo / "f010").read_bytes(), b"hello\n" * 4096)
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux checkout runs")
     def test_parallel_writes_share_parents_and_recheck_detached_head(self):
         repo = self.scratch / "many"
         repo.mkdir()
