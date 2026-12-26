@@ -11,7 +11,7 @@ import sys
 import tempfile
 import time
 
-from run import ENV, digest, payload, require, run, seed, verify
+from run import ENV, digest, exclusive, payload, require, run, seed, verify
 
 
 def timed(fn, *args):
@@ -79,7 +79,7 @@ def planned_edits(profile, sizes):
     return edits
 
 
-def trial(root, binary, tools, profile="large", copy=False):
+def trial(root, binary, tools, profile="large", copy=False, space_only=False):
     source = seed_profile(root, profile)
     rev = run(source, "git", "rev-parse", "HEAD")
     original = {p: digest((source / p).read_bytes()) for p in run(source, "git", "ls-files").splitlines()}
@@ -105,18 +105,49 @@ def trial(root, binary, tools, profile="large", copy=False):
         "git twig": (["git", "twig", "new", "--detach"], ["git", "twig", "remove"]),
         "btree": ([binary, "add"], [binary, "wt", "remove"]),
     }
+
+    def creation(tool, path):
+        args = [*commands[tool][0], path, "HEAD"]
+        if tool == "btree":
+            args.append("--linked")
+            if copy:
+                args.append("--copy")
+        return args
+
+    def report(**results):
+        return dict(host=platform.platform(), filesystem=filesystem(root), git=run(root, "git", "--version"),
+                    twig=run(root, "git", "twig", "--version") if "git twig" in tools else None,
+                    btree=run(root, binary, "--version"), binary_sha256=digest(binary.read_bytes()).hex(),
+                    fixture=rev, mib=mib, profile=profile, bytes=tracked_bytes,
+                    data_bytes=data_bytes, edit_bytes=edit_bytes, copy=copy,
+                    edits=len(after), files=len(original), **results)
+
+    if space_only:
+        # Flushing for extent accounting changes the workload. Never mix
+        # this pass into a timing sample or let it warm a timed checkout.
+        require(filesystem(root) == "btrfs", "--space-only needs Btrfs")
+        measurements = []
+        for i, tool in enumerate(tools):
+            path = root / f"space-{i}"
+            run(source, *creation(tool, path))
+            require((path / ".git").is_file() and not path.is_symlink(), "not a linked checkout")
+            verify(path, rev, original)
+            files = [path / name for name in original]
+            initial = exclusive(files)
+            apply_blocks(path, after)
+            verify(path, rev, changed, clean=False)
+            verify(source, rev, original)
+            edited = exclusive(files)
+            measurements.append(dict(name=tool, before_bytes=initial, after_bytes=edited))
+        return report(exclusive_workfiles=measurements)
+
     results = {tool: [] for tool in tools}
     orders = list(permutations(tools)) * (3 if len(tools) == 2 else 1)
     for n, order in enumerate(orders):
         for tool in order:
-            create, remove = commands[tool]
+            _, remove = commands[tool]
             path = root / f"cycle-{n}-{tools.index(tool)}"
-            args = [*create, path, "HEAD"]
-            if tool == "btree":
-                args.append("--linked")
-                if copy:
-                    args.append("--copy")
-            created, add = timed(run, source, *args)
+            created, add = timed(run, source, *creation(tool, path))
             status, ready = timed(run, path, "git", "status", "--porcelain")
             require(not status, f"dirty checkout: {status}")
             require(path.is_dir() and not path.is_symlink() and (path / ".git").is_file(), "not linked")
@@ -144,16 +175,11 @@ def trial(root, binary, tools, profile="large", copy=False):
             results[tool].append(sample)
             print(n+1, tool, sample, file=sys.stderr)
     verify(source, rev, original)
-    return dict(host=platform.platform(), filesystem=filesystem(root), git=run(root, "git", "--version"),
-                twig=run(root, "git", "twig", "--version") if "git twig" in tools else None,
-                btree=run(root, binary, "--version"), binary_sha256=digest(binary.read_bytes()).hex(),
-                fixture=rev, mib=mib, profile=profile, bytes=tracked_bytes,
-                data_bytes=data_bytes, edit_bytes=edit_bytes, copy=copy,
-                edits=len(after), files=len(original), order=orders,
-                results=[dict(name=t, cycles=s, elapsed_ms=round(sum(x['total_ms'] for x in s), 3),
-                              medians={k: round(statistics.median(x[k] for x in s), 3)
-                                       for k in s[0] if k.endswith('_ms')})
-                         for t, s in results.items()])
+    return report(order=orders,
+                  results=[dict(name=t, cycles=s, elapsed_ms=round(sum(x['total_ms'] for x in s), 3),
+                                medians={k: round(statistics.median(x[k] for x in s), 3)
+                                         for k in s[0] if k.endswith('_ms')})
+                           for t, s in results.items()])
 
 
 if __name__ == "__main__":
@@ -163,6 +189,8 @@ if __name__ == "__main__":
     parser.add_argument("--profile", choices=["large", "small", "medium", "mixed"], default="large")
     parser.add_argument("--copy", action="store_true",
                         help="pass --copy to btree --linked (fallback measurement)")
+    parser.add_argument("--space-only", action="store_true",
+                        help="measure exclusive Btrfs working-file bytes instead of timing; retain edited trees")
     opponents = parser.add_mutually_exclusive_group()
     opponents.add_argument("--git-only", action="store_true", help="alternate Git and btree, without git twig")
     opponents.add_argument("--parallel-git", action="store_true",
@@ -172,4 +200,4 @@ if __name__ == "__main__":
     print(f"Retained source: {root}", file=sys.stderr)
     ENV["XDG_CONFIG_HOME"] = str(root / "isolated-config")
     tools = ["Git", "btree"] if args.git_only else ["Git", "Git (4 workers)" if args.parallel_git else "git twig", "btree"]
-    print(json.dumps(trial(root, args.binary.absolute(), tools, args.profile, args.copy), indent=2))
+    print(json.dumps(trial(root, args.binary.absolute(), tools, args.profile, args.copy, args.space_only), indent=2))
