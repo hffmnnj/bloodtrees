@@ -85,10 +85,13 @@ int bt_clone(const char *from, const char *to, int mode, int verify) {
 #include <dirent.h>
 #include <errno.h>
 #include <linux/fs.h>
+#include <linux/fiemap.h>
 #include <linux/magic.h>
+#include <linux/openat2.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/ioctl.h>
+#include <sys/syscall.h>
 #include <sys/vfs.h>
 #include <sys/xattr.h>
 #endif
@@ -245,6 +248,169 @@ static int64_t compare_range(int src, int dst, uint64_t off, uint64_t len) {
         return -1;
     return q->info[0].status == FILE_DEDUPE_RANGE_SAME ? (int64_t)q->info[0].bytes_deduped : 0;
 }
+
+// A pool may span many registered worktrees. Never follow a symlink,
+// including in an ancestor, even if the tree changes after enumeration.
+static int pool_open(const char *path, int write_access, struct stat *st) {
+    if (!*path) return -1;
+    struct open_how how = {
+        .flags = O_CLOEXEC | O_NONBLOCK | O_NOATIME | (write_access ? O_RDWR : O_RDONLY),
+        .resolve = RESOLVE_NO_SYMLINKS
+    };
+    int fd = syscall(SYS_openat2, AT_FDCWD, path, &how, sizeof(how));
+    // A group member can have normal file access without permission
+    // to suppress access-time updates. Never relax path resolution.
+    if (fd < 0 && errno == EPERM) {
+        how.flags &= ~O_NOATIME;
+        fd = syscall(SYS_openat2, AT_FDCWD, path, &how, sizeof(how));
+    }
+    if (fd >= 0 && (fstat(fd, st) || !S_ISREG(st->st_mode) || st->st_nlink != 1)) {
+        close(fd);
+        return -1;
+    }
+    return fd;
+}
+
+enum { pool_block = 4096 };
+
+struct donor {
+    int fd;
+    struct stat st;
+};
+
+static int same_block(struct donor *source, const struct stat *target, off_t off,
+                      const unsigned char *bytes, size_t n) {
+    if (source->fd < 0 || source->st.st_dev != target->st_dev ||
+        source->st.st_ino == target->st_ino || off + (off_t)n > source->st.st_size ||
+        (n < pool_block && source->st.st_size != target->st_size)) return 0;
+    unsigned char block[pool_block];
+    return pread(source->fd, block, n, off) == (ssize_t)n && !memcmp(block, bytes, n);
+}
+
+// Use each private allocation at most once, preferring the primary.
+// Matching runs are hints: the kernel compares again at the actual remap.
+static int64_t pool_extent(struct donor donors[2], int dst, const struct stat *st,
+                           off_t start, off_t end, int apply) {
+    unsigned char bytes[pool_block];
+    int donor = -1;
+    int64_t total = 0;
+    off_t run = start;
+    for (off_t at = start; ; ) {
+        size_t n = end - at < pool_block ? (size_t)(end - at) : pool_block;
+        int next = -1;
+        if (n) {
+            if (pread(dst, bytes, n, at) != (ssize_t)n) return -1;
+            for (int i = 0; i < 2; i++) {
+                if (same_block(&donors[i], st, at, bytes, n)) { next = donors[i].fd; break; }
+            }
+        }
+        if (next != donor || at - run >= 16 * 1024 * 1024) {
+            if (donor >= 0) {
+                int64_t len = at - run;
+                if (apply && compare_range(donor, dst, run, len) != len) return -1;
+                total += (len + pool_block - 1) & ~(int64_t)(pool_block - 1);
+            }
+            donor = next;
+            run = at;
+        }
+        if (!n) break;
+        at += n;
+    }
+    return total;
+}
+
+// Do not request FIEMAP_FLAG_SYNC on a preview. Inline, compressed,
+// shared, pending and unknown mappings never count toward savings.
+static int64_t pool_private(struct donor donors[2], int dst, const struct stat *st, int apply) {
+    enum { page = 64 };
+    _Alignas(struct fiemap) unsigned char buf[sizeof(struct fiemap) + page * sizeof(struct fiemap_extent)];
+    struct fiemap *map = (void *)buf;
+    uint64_t cursor = 0, size = st->st_size;
+    int64_t total = 0;
+    while (cursor < size) {
+        memset(buf, 0, sizeof(buf));
+        map->fm_start = cursor;
+        map->fm_length = size - cursor;
+        map->fm_extent_count = page;
+        if (ioctl(dst, FS_IOC_FIEMAP, map) < 0) return -1;
+        if (!map->fm_mapped_extents) break;
+        for (unsigned i = 0; i < map->fm_mapped_extents; i++) {
+            const struct fiemap_extent *e = &map->fm_extents[i];
+            uint64_t off = e->fe_logical, end = off + e->fe_length;
+            if (off < cursor || end <= off) return -1;
+            cursor = end;
+            if (off >= size || off % pool_block || end % pool_block ||
+                (e->fe_flags & ~FIEMAP_EXTENT_LAST)) continue;
+            int64_t matched = pool_extent(donors, dst, st, off, end < size ? end : size, apply);
+            if (matched < 0) return -1;
+            total += matched;
+        }
+        if (map->fm_extents[map->fm_mapped_extents - 1].fe_flags & FIEMAP_EXTENT_LAST) break;
+    }
+    return total;
+}
+#endif
+
+// A streaming FNV-1a hint partitions dependency versions, even when
+// filenames change. A collision cannot authorize a remap: pool_extent
+// still checks real blocks before the kernel's independent comparison.
+int64_t bt_pool_hint(const char *path, uint64_t dev, uint64_t inode) {
+#if defined(__linux__)
+    struct stat st;
+    int fd = pool_open(path, 0, &st);
+    if (fd < 0) return -1;
+    int64_t result = -1;
+    if (st.st_dev == dev && st.st_ino == inode) {
+        unsigned char buf[32768];
+        uint64_t hash = UINT64_C(14695981039346656037);
+        off_t off = 0;
+        while (off < st.st_size) {
+            ssize_t n = pread(fd, buf, sizeof(buf), off);
+            if (n <= 0) break;
+            for (ssize_t i = 0; i < n; i++)
+                hash = (hash ^ buf[i]) * UINT64_C(1099511628211);
+            off += n;
+        }
+        if (off == st.st_size) result = (int64_t)(hash & INT64_MAX);
+    }
+    close(fd);
+    return result;
+#else
+    (void)path; (void)dev; (void)inode;
+    return -1;
+#endif
+}
+
+int64_t bt_pool(const char *primary, const char *peer, const char *to,
+                uint64_t dev, uint64_t inode, int apply) {
+#if defined(__linux__)
+    struct stat st, after;
+    struct statfs fs;
+    int dst = pool_open(to, apply, &st);
+    if (dst < 0) return -1;
+    int64_t total = -1;
+    if (inode && st.st_dev == dev && st.st_ino == inode && !fstatfs(dst, &fs) &&
+        fs.f_type == BTRFS_SUPER_MAGIC && fs.f_bsize == pool_block) {
+        struct donor donors[2];
+        donors[0].fd = pool_open(primary, 0, &donors[0].st);
+        donors[1].fd = pool_open(peer, 0, &donors[1].st);
+        if (donors[0].fd >= 0 || donors[1].fd >= 0) {
+            total = pool_private(donors, dst, &st, apply);
+            if (fstat(dst, &after) || after.st_nlink != 1 || after.st_size != st.st_size ||
+                after.st_mtim.tv_sec != st.st_mtim.tv_sec ||
+                after.st_mtim.tv_nsec != st.st_mtim.tv_nsec) total = -1;
+        }
+        for (int i = 0; i < 2; i++) if (donors[i].fd >= 0) close(donors[i].fd);
+    }
+    close(dst);
+    return total;
+#else
+    (void)primary; (void)peer; (void)to; (void)dev; (void)inode; (void)apply;
+    return -1;
+#endif
+}
+
+#if defined(__linux__)
 
 // Compare large regions first. A dense patch near the start must not spend
 // the entire budget before we even try the rest of the file. Each window

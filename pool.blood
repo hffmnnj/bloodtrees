@@ -1,0 +1,273 @@
+namespace bloodtrees
+
+// Only named, registered worktrees can be destinations. Check both ends
+// of each registration before any file in the group is eligible to change.
+priv fn pool_member(path: str, common: str) needs { Shell } fails { Problem, std.sys.IoError } {
+    directory(path)?
+    let marker = std.path.join(path, ".git")
+    if std.sys.Fs.stat(marker)?.kind != .File {
+        fail Problem { message: "not a linked checkout: $path" }
+    }
+    let info = git(path, ["rev-parse", "--path-format=absolute", "--git-common-dir",
+                          "--absolute-git-dir", "--show-toplevel"])?.split("\n")
+    if info.len() != 4 || info[0] != common || info[2] != path ||
+       (std.path.parent(info[1]) ?? "") != std.path.join(common, "worktrees") {
+        fail Problem { message: "worktree registration mismatch: $path" }
+    }
+    directory(info[1])?
+    let back = std.sys.Fs.read_text(std.path.join(info[1], "gitdir")) ?? ""
+    if !back.ends_with("\n") || back.len() <= 1 {
+        fail Problem { message: "missing registration link for $path" }
+    }
+    let link = back[0..back.len() - 1].clone()
+    let target = if link.starts_with("/") { link.clone() } else { std.path.join(info[1], link) }
+    if std.sys.Fs.resolve(target)? != marker { fail Problem { message: "wrong registration link for $path" } }
+}
+
+priv struct PoolFile {
+    primary: str
+    peer: str
+    dest: str
+    dev: u64
+    inode: u64
+}
+
+priv fn pool_file(file: PoolFile, apply: bool) -> i64 needs { Extents } {
+    provide { std.mem.Arena } {
+        let primary = std.ffi.CStr.from_str(file.primary) catch { std.Malformed { .. } => return -1 }
+        let peer = std.ffi.CStr.from_str(file.peer) catch { std.Malformed { .. } => return -1 }
+        let dest = std.ffi.CStr.from_str(file.dest) catch { std.Malformed { .. } => return -1 }
+        Extents.pool(primary, peer, dest, file.dev, file.inode, if apply { 1 } else { 0 })
+    }
+}
+
+priv fn pool_batch(files: Vec<PoolFile>, apply: bool, mut result: Sharing)
+    needs { Extents, std.tasks.Tasks } {
+    let sizes = std.tasks.for_n_bounded(files.len(), 4, |i: u64| -> i64 {
+        pool_file(files[i], apply)
+    })
+    for n in sizes {
+        result.candidates += 1
+        if n < 0 { result.unavailable += 1 } else { result.matched += n.to_u64() }
+    }
+}
+
+priv fn pool_index(path: str) -> Vec<Entry> needs { std.sys.Process } fails { Problem, std.sys.IoError } {
+    let entries: Vec<Entry> = []
+    let rows = git(path, ["--no-optional-locks", "-c", "core.fsmonitor=false", "ls-files", "-stz"])?.split("\0")
+    for row in rows {
+        if parse_entry(row, false) is .Some(e) { entries.push(e) }
+    }
+    entries
+}
+
+priv struct Donors {
+    by_oid: Map<str, str> = Map.new()
+    by_path: Map<str, str> = Map.new()
+}
+
+priv struct InstalledFile {
+    path: str
+    dev: u64
+    inode: u64
+    size: u64
+}
+
+priv struct Versions {
+    by_contents: Map<str, str> = Map.new()
+    by_name: Map<str, str> = Map.new()
+    sessions: Map<str, str> = Map.new()
+}
+
+priv fn content_hint(file: InstalledFile) -> i64 needs { Extents } {
+    provide { std.mem.Arena } {
+        let path = std.ffi.CStr.from_str(file.path) catch { std.Malformed { .. } => return -1 }
+        Extents.pool_hint(path, file.dev, file.inode)
+    }
+}
+
+priv fn version_batch(batch: Vec<InstalledFile>, mut sources: Versions, apply: bool, mut result: Sharing)
+    needs { Extents, std.tasks.Tasks } {
+    let hints = std.tasks.for_n_bounded(batch.len(), 4, |i: u64| -> i64 { content_hint(batch[i]) })
+    let matches: Vec<PoolFile> = []
+    for i in 0..batch.len() {
+        let file = batch[i]
+        let hint = hints[i]
+        if hint < 0 { result.candidates += 1; result.unavailable += 1; continue }
+        let leaf = std.path.file_name(file.path) ?? ""
+        let key = "${file.dev}:${file.size}:$hint"
+        let name = "${file.dev}:${file.size}:$leaf"
+        let exact = sources.by_contents.get(key) ?? ""
+        let original = sources.by_name.get(name) ?? ""
+        if !exact.is_empty() {
+            matches.push(PoolFile { primary: exact.clone(), peer: "", dest: file.path.clone(),
+                                    dev: file.dev, inode: file.inode })
+            if original.is_empty() { let _ = sources.by_name.insert(name, exact) }
+            continue
+        }
+        // A new version may still match some blocks by name. Complete
+        // that comparison before exposing it as a donor to the batch.
+        if !original.is_empty() {
+            let n = pool_file(PoolFile { primary: original, peer: "", dest: file.path.clone(),
+                                         dev: file.dev, inode: file.inode }, apply)
+            result.candidates += 1
+            if n < 0 { result.unavailable += 1; continue }
+            result.matched += n.to_u64()
+        } else {
+            let _ = sources.by_name.insert(name, file.path.clone())
+        }
+        let _ = sources.by_contents.insert(key, file.path.clone())
+    }
+    if !matches.is_empty() { pool_batch(matches, apply, mut result) }
+}
+
+// Rust incremental caches grow between sessions. Compare consecutive
+// versions of the same cache within its crate instead of hashing every
+// large, different-length file. Finish a remap before using that donor.
+priv fn incremental(file: InstalledFile, mut sources: Versions, apply: bool, mut result: Sharing)
+    needs { Extents } {
+    let leaf = std.path.file_name(file.path) ?? ""
+    let session = std.path.parent(file.path) ?? ""
+    let crate = std.path.parent(session) ?? ""
+    let key = "${file.dev}:$crate/$leaf"
+    let previous = sources.sessions.get(key) ?? ""
+    if !previous.is_empty() {
+        let n = pool_file(PoolFile { primary: previous, peer: "", dest: file.path.clone(),
+                                     dev: file.dev, inode: file.inode }, apply)
+        result.candidates += 1
+        if n < 0 { result.unavailable += 1; return }
+        result.matched += n.to_u64()
+    }
+    let _ = sources.sessions.insert(key, file.path.clone())
+}
+
+// Git must classify the path as untracked and ignored. Give node_modules
+// priority over target so even nested installs belong to just one pass.
+priv fn pool_ignored(path: str, scope: str, mut sources: Versions, apply: bool) -> Sharing
+    needs { Shell, Extents, std.tasks.Tasks } fails { Problem, std.sys.IoError } {
+    let rows = git(path, ["--no-optional-locks", "-c", "core.fsmonitor=false", "ls-files",
+                          "-z", "--others", "--ignored", "--exclude-standard", "--",
+                          ":(glob)**/$scope/**"])?.split("\0")
+    let files: Vec<InstalledFile> = []
+    let result = Sharing {}
+    for name in rows {
+        if !name.starts_with("$scope/") && !name.contains("/$scope/") { continue }
+        if scope == "target" && (name.starts_with("node_modules/") || name.contains("/node_modules/") ||
+                                 name.ends_with(".lock") || name.ends_with(".part.bin")) { continue }
+        if !relative_name(name) { continue }
+        let dest = std.path.join(path, name)
+        let st = std.sys.Fs.stat(dest) catch { std.sys.IoError { .. } => continue }
+        if st.kind != .File || st.len < 2048 || st.nlink != 1 || st.inode == 0 { continue }
+        let file = InstalledFile { path: dest, dev: st.dev, inode: st.inode, size: st.len }
+        if scope == "target" && name.contains("/incremental/") &&
+           (name.ends_with("/query-cache.bin") || name.ends_with("/dep-graph.bin")) {
+            incremental(file, mut sources, apply, mut result)
+            continue
+        }
+        files.push(move file)
+        if files.len() == 128 {
+            version_batch(files, mut sources, apply, mut result)
+            files.clear()
+        }
+    }
+    if !files.is_empty() { version_batch(files, mut sources, apply, mut result) }
+    result
+}
+
+// An OID only selects a possible donor. A dirty or staged file can
+// disagree with it, so compare real blocks and let the kernel verify
+// them again. Finish a checkout before adding it to the donor table.
+priv fn pool_tree(base: str, path: str, names: Set<str>, originals: Map<str, str>,
+                  mut donors: Donors, apply: bool) -> Sharing
+    needs { Shell, Extents, std.tasks.Tasks } fails { Problem, std.sys.IoError } {
+    let entries = pool_index(path)?
+    let files: Vec<PoolFile> = []
+    let result = Sharing {}
+    let available: Vec<u64> = []
+    for i in 0..entries.len() {
+        let e = entries[i]
+        let dest = std.path.join(path, e.path)
+        let st = std.sys.Fs.stat(dest) catch { std.sys.IoError { .. } => continue }
+        if st.kind != .File || st.len == 0 || st.nlink != 1 || st.inode == 0 { continue }
+        available.push(i)
+        let primary = if names.contains(e.path) { std.path.join(base, e.path) } else { "" }
+        // Keep a sibling even when the primary index names the same
+        // blob. The primary's actual bytes could have local edits.
+        let peer = donors.by_oid.get(e.oid) ?? (originals.get(e.oid) ?? "")
+        if peer == primary { peer = "" }
+        // Independent branches can still have matching blocks in a
+        // file that never existed in the primary checkout.
+        if peer.is_empty() { peer = donors.by_path.get(e.path) ?? "" }
+        if primary.is_empty() && peer.is_empty() { continue }
+        files.push(PoolFile { primary, peer, dest, dev: st.dev, inode: st.inode })
+        if files.len() == 128 {
+            pool_batch(files, apply, mut result)
+            files.clear()
+        }
+    }
+    if !files.is_empty() { pool_batch(files, apply, mut result) }
+    for i in available {
+        let e = entries[i]
+        if !donors.by_oid.contains(e.oid) { let _ = donors.by_oid.insert(e.oid.clone(), std.path.join(path, e.path)) }
+        if !donors.by_path.contains(e.path) { let _ = donors.by_path.insert(e.path.clone(), std.path.join(path, e.path)) }
+    }
+    result
+}
+
+priv fn compact_pool(args: Vec<str>) needs { Shell, Extents, std.tasks.Tasks } fails { Problem, std.sys.IoError } {
+    if std.os.target() != .Linux { fail Problem { message: "pool compaction needs Linux Btrfs" } }
+    let base = root()?
+    let paths = listed(base)?
+    if paths.is_empty() || paths[0] != base { fail Problem { message: "run --pool from the primary checkout" } }
+    let common = git_path(base, ["rev-parse", "--path-format=absolute", "--git-common-dir"])?
+    let targets: Vec<str> = []
+    let apply = false
+    let scope = ""
+    for i in 2..args.len() {
+        let arg = args[i]
+        if arg == "--apply" && !apply { apply = true; continue }
+        if arg == "--dependencies" && scope.is_empty() { scope = "node_modules"; continue }
+        if arg == "--artifacts" && scope.is_empty() { scope = "target"; continue }
+        if arg.starts_with("-") || arg.is_empty() {
+            fail Problem { message: "usage: bloodtrees compact --pool PATH [PATH...] [--dependencies|--artifacts] [--apply]" }
+        }
+        let path = std.sys.Fs.resolve(arg)?
+        if path == base || !paths.contains(path) || targets.contains(path) {
+            fail Problem { message: "expected a distinct linked checkout of $base: $path" }
+        }
+        pool_member(path, common)?
+        targets.push(path)
+    }
+    if targets.is_empty() { fail Problem { message: "--pool needs at least one linked checkout path" } }
+    let names: Set<str> = Set.new()
+    let originals: Map<str, str> = Map.new()
+    let donors = Donors {}
+    let versions = Versions {}
+    if scope.is_empty() {
+        for e in pool_index(base)? {
+            let source = std.path.join(base, e.path)
+            let st = std.sys.Fs.stat(source) catch { std.sys.IoError { .. } => continue }
+            if st.kind != .File || st.len == 0 || st.nlink != 1 { continue }
+            let _ = names.insert(e.path.clone())
+            if !originals.contains(e.oid) { let _ = originals.insert(e.oid.clone(), source) }
+        }
+    }
+    let total: u64 = 0
+    let unavailable: u64 = 0
+    for path in targets {
+        if apply { pool_member(path, common)? }
+        let result = if scope.is_empty() {
+            pool_tree(base, path, names, originals, mut donors, apply)?
+        } else {
+            pool_ignored(path, scope, mut versions, apply)?
+        }
+        total += result.matched
+        unavailable += result.unavailable
+        std.sys.Stdio.write_out("${result.matched} private bytes; ${result.candidates} candidates; ${result.unavailable} unavailable: $path\n")?
+    }
+    let action = if apply { "Remapped" } else { "Preview only:" }
+    std.sys.Stdio.write_out("$action $total matching private bytes across ${targets.len()} worktrees\n")?
+    if unavailable > 0 {
+        fail Problem { message: "$unavailable files unavailable; pool results are partial" }
+    }
+}
