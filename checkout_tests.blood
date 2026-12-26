@@ -1,0 +1,35 @@
+namespace bloodtrees
+
+test "index parser preserves whitespace and accepts both Git object formats" {
+    let short = "abcdef0123456789abcdef0123456789abcdef01"
+    let long = "${short}abcdef0123456789abcdef01"
+    for oid in [short, long] {
+        let path = "sub/-a file\twith\nspaces"
+        let row = "H 100755 $oid 0\t$path"
+        let .Some(e) = parse_entry(row) else { fail std.Malformed { at: 0 } }
+        assert e.executable && e.oid == oid && e.path == path
+    }
+}
+
+test "skip-worktree, symlinks and gitlinks are never clone candidates" {
+    let suffix = "abcdef0123456789abcdef0123456789abcdef01 0\tfile"
+    for mode in ["S 100644", "H 120000", "H 160000"] {
+        assert parse_entry("$mode $suffix").is_none()
+    }
+}
+
+test "clone and cone paths exclude traversal and Git administration" {
+    for path in ["", ".", "../a", "a/../b", "/absolute", "x//y", "D:relative", "a\\.git",
+                 "a/.GiT/config", "a/.git./objects", "git~1/HEAD", "name:stream"] {
+        assert !relative_name(path)
+    }
+    assert relative_name("dir/.github/workflows/native.yml")
+}
+
+test "an option never becomes a revision or missing directory argument" {
+    assert (try parse_add(["add", "dir", "--invalid"])).is_err()
+    assert (try parse_add(["add", "dir", "--only", "--copy"])).is_err()
+    assert (try parse_add(["add", "dir", "a", "b"])).is_err()
+    let opt = parse_add(["add", "dir", "HEAD~2", "--only", "a", "--only", "b/c", "--copy"])?
+    assert opt.copy && opt.rev == "HEAD~2" && opt.cones.len() == 2 && opt.cones[1] == "b/c"
+}

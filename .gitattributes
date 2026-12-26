@@ -1,0 +1,4 @@
+*.blood text eol=lf
+*.c text eol=lf
+art/*.svg text eol=lf linguist-generated=true
+*.d text eol=lf

@@ -1,0 +1,135 @@
+namespace bloodtrees
+
+priv fn directory(path: str) needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
+    if std.sys.Fs.stat(path)?.kind != .Dir {
+        fail Problem { message: "expected a real directory: $path" }
+    }
+}
+
+priv fn execute_build(args: Vec<str>, out: str) -> u8 needs { Shell } fails { std.sys.IoError } {
+    let env = try {
+        std.sys.Env.snapshot().set("BLOODTREES_OUT", out)?
+            .set("CARGO_TARGET_DIR", "$out/cargo")?
+            .set("GOCACHE", "$out/go")?
+            .set("PYTHONPYCACHEPREFIX", "$out/python")?
+    } catch {
+        std.Malformed { .. } => fail std.sys.io(.Invalid, out)
+    }
+    let argv: Vec<std.bytes.Bytes> = []
+    for i in 2..args.len() {
+        let arg = std.bytes.Bytes.new()
+        arg.push_str(args[i])
+        argv.push(arg)
+    }
+    let cmd = std.sys.RawCommand { argv, cwd: "", env: .Some(env) }
+    let opts = std.sys.SpawnOptions {
+        stdin: .Inherit, stdout: .Inherit, stderr: .Inherit,
+        own_group: false, reset_sigpipe: true
+    }
+    match std.sys.run_raw_inherit(cmd, opts)? {
+        .Code(code) => code,
+        .Signal(number) => if number < 128 { 128 + number } else { 1 },
+        .Unknown => 1,
+    }
+}
+
+// A manifest entry is a comparison key, never a path to operate on.
+// Only paths discovered by a fresh no-symlink walk can be removed.
+priv struct Artifact {
+    path: str
+    stamp: str
+    size: u64
+}
+
+priv fn inventory(out: str) -> Vec<Artifact> needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
+    let files: Vec<Artifact> = []
+    if !std.sys.Fs.exists(out)? { return files }
+    directory(out)?
+    let tree = std.fs_ops.walk_dir_report(out)?
+    if !tree.skipped.is_empty() { fail Problem { message: "could not inspect ${tree.skipped[0]}" } }
+    for item in tree.entries {
+        if item.is_dir { continue }
+        let info = std.sys.Fs.stat(item.path)?
+        if info.kind != .File { continue }
+        let stamp = "${info.dev}:${info.inode_hi}:${info.inode}:${info.len}:${info.modified.ns}:${info.changed.ns}:${item.path}"
+        files.push(Artifact { path: item.path.clone(), stamp, size: info.len })
+    }
+    files
+}
+
+priv fn managed(args: Vec<str>, state: str, created: str) -> u8 needs { Shell } fails { Problem, std.sys.IoError } {
+    let out = std.path.join(state, "build")
+    let record = std.path.join(state, "outputs.json")
+    let known: Set<str> = Set.new()
+    if std.sys.Fs.exists(record)? {
+        if std.sys.Fs.stat(record)?.kind != .File { fail Problem { message: "invalid build manifest" } }
+        let data = std.sys.Fs.read_text(record) catch {
+            std.Malformed { .. } => fail Problem { message: "expected UTF-8 in build manifest" },
+            _ => ?,
+        }
+        let stamps = std.json.decode<Vec<str>>(data) catch {
+            std.json.Bad { .. } => fail Problem { message: "invalid build manifest" }
+        }
+        for stamp in stamps { let _ = known.insert(stamp.clone()) }
+    }
+    let before = inventory(out)?
+    if args[0] == "run" {
+        if !std.sys.Fs.exists(out)? { std.sys.Fs.create_dir_mode(out, 0o700)? }
+        let old: Set<str> = Set.new()
+        for f in before { let _ = old.insert(f.stamp.clone()) }
+        let code = execute_build(args, out)?
+        // A tool may have produced useful or disposable files even on error.
+        directory(state)?
+        let current: Vec<str> = []
+        for file in inventory(out)? {
+            if !old.contains(file.stamp) || known.contains(file.stamp) { current.push(file.stamp.clone()) }
+        }
+        std.sys.write_text(record, std.json.encode(current))?
+        return code
+    }
+    let apply = args[0] == "clean" && args.len() == 2
+    let count: u64 = 0
+    let bytes: u64 = 0
+    for f in before {
+        if !known.contains(f.stamp) { continue }
+        if apply { std.sys.Fs.remove(f.path)? }
+        count += 1
+        bytes += f.size
+    }
+    if apply { std.sys.write_text(record, "[]")? }
+    if args[0] == "status" {
+        let lines = created.lines()
+        std.sys.Stdio.write_out("Base: ${lines[1]}\nAt creation: ${lines[2]}\n")?
+    }
+    let label = if apply { "Removed" } else { "Reclaimable" }
+    std.sys.Stdio.write_out("$label: $count files, $bytes logical bytes in $out\n")?
+    if args[0] == "clean" && !apply { std.sys.Stdio.write_out("Preview only. Run bloodtrees clean --apply to discard these outputs.\n")? }
+    0
+}
+
+priv fn workspace(args: Vec<str>) -> u8 needs { Shell } fails { Problem, std.sys.IoError } {
+    if !((args[0] == "run" && args.len() >= 3 && args[1] == "--") ||
+         (args[0] == "clean" && (args.len() == 1 || (args.len() == 2 && args[1] == "--apply"))) ||
+         (args[0] == "status" && args.len() == 1)) {
+        fail Problem { message: "invalid arguments; see bloodtrees --help" }
+    }
+    let repo = root()?
+    let admin = std.path.join(repo, ".git")
+    let state = std.path.join(admin, "bloodtrees")
+    let marker = std.path.join(state, "created")
+    if !std.sys.Fs.exists(state)? { fail Problem { message: "not a bloodtrees checkout; start with bloodtrees add" } }
+    directory(admin)?
+    directory(state)?
+    if std.sys.Fs.stat(marker)?.kind != .File { fail Problem { message: "not a bloodtrees checkout" } }
+    let created = std.sys.Fs.read_text(marker) ?? ""
+    if !created.starts_with("bloodtrees-v1\n") || created.lines().len() != 3 {
+        fail Problem { message: "invalid bloodtrees creation record" }
+    }
+    let lock = std.sys.Fs.open(std.path.join(state, "busy"), .ReadWriteCreateNoFollow)?
+    defer std.sys.Fs.close_quiet(move lock)
+    std.sys.Fs.lock(lock, .ExclusiveNonBlocking) catch {
+        std.sys.IoError { kind: .WouldBlock, .. } => fail Problem { message: "another operation is using this checkout" },
+        _ => ?,
+    }
+    managed(args, state, created)?
+}

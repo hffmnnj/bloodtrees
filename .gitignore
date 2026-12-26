@@ -1,0 +1,9 @@
+.blood/
+/bloodtrees
+/bloodtrees.exe
+/dist/
+*.pdb
+*.obj
+*.o
+__pycache__/
+/bloodtrees-bench-*/

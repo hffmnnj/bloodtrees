@@ -1,0 +1,137 @@
+{
+  "host": "Linux-7.2.6-arch2-1-x86_64-with-glibc2.44",
+  "git": "git version 2.55.0",
+  "btrfs": "btrfs-progs v7.3",
+  "bloodtrees": "bloodtrees 0.1.0",
+  "fixture_commit": "40b6ff22ffa2a5c5d1a2878d541635467e078f7b",
+  "tracked_files": 97,
+  "fixture_data_bytes": 67108864,
+  "edit_bytes": 65536,
+  "metric": "Btrfs exclusive file extents, excluding source hardlinks",
+  "median_add_ms": {
+    "git": 321.1385,
+    "bloodtrees": 1361.801
+  },
+  "samples": [
+    {
+      "round": 1,
+      "tool": "git",
+      "add_ms": 357.568,
+      "before": {
+        "workfile_bytes": 67108864,
+        "git_bytes": 8192,
+        "shared_git_files": 0
+      },
+      "after": {
+        "workfile_bytes": 67108864,
+        "git_bytes": 8192,
+        "shared_git_files": 0
+      }
+    },
+    {
+      "round": 1,
+      "tool": "bloodtrees",
+      "add_ms": 2013.103,
+      "before": {
+        "workfile_bytes": 0,
+        "git_bytes": 8192,
+        "shared_git_files": 101
+      },
+      "after": {
+        "workfile_bytes": 65536,
+        "git_bytes": 8192,
+        "shared_git_files": 101
+      }
+    },
+    {
+      "round": 2,
+      "tool": "bloodtrees",
+      "add_ms": 1516.365,
+      "before": {
+        "workfile_bytes": 0,
+        "git_bytes": 8192,
+        "shared_git_files": 101
+      },
+      "after": {
+        "workfile_bytes": 65536,
+        "git_bytes": 8192,
+        "shared_git_files": 101
+      }
+    },
+    {
+      "round": 2,
+      "tool": "git",
+      "add_ms": 287.289,
+      "before": {
+        "workfile_bytes": 67108864,
+        "git_bytes": 8192,
+        "shared_git_files": 0
+      },
+      "after": {
+        "workfile_bytes": 67108864,
+        "git_bytes": 8192,
+        "shared_git_files": 0
+      }
+    },
+    {
+      "round": 3,
+      "tool": "git",
+      "add_ms": 308.966,
+      "before": {
+        "workfile_bytes": 67108864,
+        "git_bytes": 8192,
+        "shared_git_files": 0
+      },
+      "after": {
+        "workfile_bytes": 67108864,
+        "git_bytes": 8192,
+        "shared_git_files": 0
+      }
+    },
+    {
+      "round": 3,
+      "tool": "bloodtrees",
+      "add_ms": 1020.872,
+      "before": {
+        "workfile_bytes": 0,
+        "git_bytes": 8192,
+        "shared_git_files": 101
+      },
+      "after": {
+        "workfile_bytes": 65536,
+        "git_bytes": 8192,
+        "shared_git_files": 101
+      }
+    },
+    {
+      "round": 4,
+      "tool": "bloodtrees",
+      "add_ms": 1207.237,
+      "before": {
+        "workfile_bytes": 0,
+        "git_bytes": 8192,
+        "shared_git_files": 101
+      },
+      "after": {
+        "workfile_bytes": 65536,
+        "git_bytes": 8192,
+        "shared_git_files": 101
+      }
+    },
+    {
+      "round": 4,
+      "tool": "git",
+      "add_ms": 333.311,
+      "before": {
+        "workfile_bytes": 67108864,
+        "git_bytes": 8192,
+        "shared_git_files": 0
+      },
+      "after": {
+        "workfile_bytes": 67108864,
+        "git_bytes": 8192,
+        "shared_git_files": 0
+      }
+    }
+  ]
+}

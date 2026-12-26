@@ -1,0 +1,547 @@
+#!/usr/bin/env python3
+"""Black-box journey tests for the native bloodtrees executable."""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+TIMEOUT = 60
+POSIX = os.name == "posix"
+BINARY: Path | None = None
+GIT_BIN: str | None = None
+SCRATCH_ROOT: Path | None = None
+
+GIT_CONTEXT_VARS = (
+    "GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE",
+    "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_NAMESPACE",
+    "GIT_SHALLOW_FILE", "GIT_QUARANTINE_PATH", "GIT_CONFIG_COUNT",
+    "GIT_CONFIG_PARAMETERS",
+)
+EXEC_PATH = "bin/tool.sh"
+EXEC_CONTENT = b"#!/bin/sh\necho tool\n"
+SYMLINK_PATH = "doc-link"
+SYMLINK_TARGET = "tracked.txt"
+DIRTY_TRACKED = b"DIRTY tampered data\n"
+STAGED_CHANGED = b"STAGED dirty!!!\n"
+
+OLD_FILES = {
+    "tracked.txt": b"old tracked data\n",
+    "changed.txt": b"old changed data\n",
+    "old-only.txt": b"old only data\n",
+    "path with spaces/file name.txt": b"old spaced data\n",
+}
+HEAD_FILES = {
+    "tracked.txt": b"HEAD committed data\n",
+    "changed.txt": b"changed at HEAD\n",
+    "path with spaces/file name.txt": b"new spaced data\n",
+    ".gitignore": b"ignored.txt\nignored_dir/\n",
+    "alpha/one.txt": b"alpha one\n",
+    "alpha/deep/two.txt": b"alpha deep two\n",
+    "docs/guide.txt": b"docs guide\n",
+    "other/three.txt": b"other three\n",
+    "root.txt": b"root data\n",
+}
+RUN_PROBE = """\
+import json, os, pathlib, sys
+result, code, args = pathlib.Path(sys.argv[1]), int(sys.argv[2]), sys.argv[3:]
+result.write_text(json.dumps({"out": os.environ.get("BLOODTREES_OUT"), "args": args}), encoding="utf-8")
+raise SystemExit(code)
+"""
+CLEAN_PROBE = """\
+import json, os, pathlib, sys
+out = pathlib.Path(os.environ["BLOODTREES_OUT"])
+for rel, data in {
+    "artifact.bin": b"generated artifact\\n",
+    "nested/cache.bin": b"generated cache\\n",
+}.items():
+    target = out / rel
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(data)
+pathlib.Path(sys.argv[1]).write_text(json.dumps({"out": str(out)}), encoding="utf-8")
+"""
+
+
+def write_file(path: Path, data: bytes) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data)
+
+
+def entries(root: Path, *, skip_git: bool = False):
+    """Non-directory lstat entries, including symlinks, sorted by path."""
+    found, stack = [], [(root, ())]
+    while stack:
+        base, prefix = stack.pop()
+        with os.scandir(base) as scan:
+            for item in scan:
+                if skip_git and not prefix and item.name == ".git":
+                    continue
+                path = Path(item.path)
+                info = path.lstat()
+                rel = prefix + (item.name,)
+                if stat.S_ISDIR(info.st_mode):
+                    stack.append((path, rel))
+                else:
+                    found.append(("/".join(rel), path, info))
+    return sorted(found, key=lambda row: row[0])
+
+
+def base_env() -> dict[str, str]:
+    env = os.environ.copy()
+    for key in list(env):
+        if (key in GIT_CONTEXT_VARS or key.startswith("GIT_CONFIG_KEY_")
+                or key.startswith("GIT_CONFIG_VALUE_")):
+            env.pop(key, None)
+    env.pop("BLOODTREES_OUT", None)
+    env.update({"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1",
+                "GIT_ATTR_NOSYSTEM": "1", "GIT_TERMINAL_PROMPT": "0"})
+    return env
+
+
+class JourneyTests(unittest.TestCase):
+    maxDiff = None
+
+    def setUp(self) -> None:
+        if BINARY is None or GIT_BIN is None or SCRATCH_ROOT is None:
+            raise RuntimeError("run this suite through the journey.py CLI")
+        self.binary, self.git_bin = BINARY, GIT_BIN
+        self.scratch = Path(tempfile.mkdtemp(dir=SCRATCH_ROOT))
+        self.env = base_env()
+        self.commit_env = dict(self.env)
+        self.commit_env.update({
+            "GIT_AUTHOR_NAME": "Bloodtrees Journey",
+            "GIT_AUTHOR_EMAIL": "journey@example.invalid",
+            "GIT_COMMITTER_NAME": "Bloodtrees Journey",
+            "GIT_COMMITTER_EMAIL": "journey@example.invalid",
+        })
+        self.source = self.scratch / "source repo with spaces"
+        self.source.mkdir()
+        self.symlinks = {}
+        self.old_files = dict(OLD_FILES)
+        self.head_files = dict(HEAD_FILES)
+        if POSIX:
+            for files in (self.old_files, self.head_files):
+                files[EXEC_PATH] = EXEC_CONTENT
+                files[SYMLINK_PATH] = SYMLINK_TARGET.encode()
+            self.symlinks[SYMLINK_PATH] = SYMLINK_TARGET
+        self._create_source()
+
+    def _create_source(self) -> None:
+        self._git(self.source, "init", "-q", "-b", "main")
+        for key, value in (
+            ("user.name", "Bloodtrees Journey"), ("user.email", "journey@example.invalid"),
+            ("commit.gpgsign", "false"), ("core.autocrlf", "false"),
+            ("core.filemode", "true" if POSIX else "false"),
+            ("core.symlinks", "true" if POSIX else "false"),
+        ):
+            self._git(self.source, "config", "--local", key, value)
+        for rel, data in OLD_FILES.items():
+            write_file(self.source / rel, data)
+        if POSIX:
+            write_file(self.source / EXEC_PATH, EXEC_CONTENT)
+            os.chmod(self.source / EXEC_PATH, 0o755)
+            os.symlink(SYMLINK_TARGET, self.source / SYMLINK_PATH)
+        self.old = self._commit(self.source, "old revision")
+        for rel, data in HEAD_FILES.items():
+            write_file(self.source / rel, data)
+        (self.source / "old-only.txt").unlink()
+        self.head = self._commit(self.source, "head revision")
+        write_file(self.source / "tracked.txt", DIRTY_TRACKED)
+        write_file(self.source / "changed.txt", STAGED_CHANGED)
+        self._git(self.source, "add", "--", "changed.txt")
+        write_file(self.source / "untracked.txt", b"untracked source\n")
+        write_file(self.source / "staged-new.txt", b"staged new source\n")
+        self._git(self.source, "add", "--", "staged-new.txt")
+        write_file(self.source / "ignored.txt", b"ignored source\n")
+        write_file(self.source / "ignored_dir/cache.bin", b"ignored cache\n")
+        # Fixture sanity: dirty worktree, staged content, ignored/untracked data.
+        self.assertIn("tracked.txt", self._git(self.source, "diff", "--name-only").splitlines())
+        staged = self._git(self.source, "diff", "--cached", "--name-only").splitlines()
+        self.assertIn("changed.txt", staged)
+        self.assertIn("staged-new.txt", staged)
+        self.assertTrue((self.source / "ignored.txt").is_file())
+        self.assertTrue((self.source / "untracked.txt").is_file())
+
+    def _commit(self, repo: Path, message: str) -> str:
+        self._git(repo, "add", "--all")
+        self._git(repo, "-c", "commit.gpgsign=false", "commit", "-q", "-m", message,
+                  env=self.commit_env)
+        return self._git(repo, "rev-parse", "HEAD").strip()
+
+    def _git_proc(self, cwd, *args, env=None):
+        cmd = [self.git_bin, "-C", str(cwd), *map(str, args)]
+        return subprocess.run(cmd, env=env or self.env, stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE, text=True, encoding="utf-8",
+                              errors="replace", timeout=TIMEOUT)
+
+    def _git(self, cwd, *args, env=None) -> str:
+        proc = self._git_proc(cwd, *args, env=env)
+        self.assertEqual(proc.returncode, 0, self._diag("git", proc))
+        return proc.stdout
+
+    def _bt_proc(self, cwd, *args, env=None):
+        return subprocess.run([str(self.binary), *map(str, args)], cwd=str(cwd),
+                              env=env or self.env, stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE, text=True, encoding="utf-8",
+                              errors="replace", timeout=TIMEOUT)
+
+    def _bt(self, cwd, *args, env=None) -> str:
+        proc = self._bt_proc(cwd, *args, env=env)
+        self.assertEqual(proc.returncode, 0, self._diag("bloodtrees", proc))
+        return proc.stdout
+
+    @staticmethod
+    def _diag(name, proc) -> str:
+        return f"{name} exit {proc.returncode}\nstdout:\n{proc.stdout}\nstderr:\n{proc.stderr}"
+
+    def _assert_failed(self, proc) -> None:
+        self.assertGreater(proc.returncode, 0, self._diag("bloodtrees", proc))
+
+    def _source_snapshot(self) -> dict:
+        tree = []
+        for rel, path, info in entries(self.source, skip_git=True):
+            if stat.S_ISLNK(info.st_mode):
+                item = ("link", os.readlink(path))
+            elif stat.S_ISREG(info.st_mode):
+                item = ("file", stat.S_IMODE(info.st_mode) if POSIX else 0,
+                        hashlib.sha256(path.read_bytes()).hexdigest())
+            else:
+                item = ("other", stat.S_IFMT(info.st_mode))
+            tree.append((rel, item))
+        def g(*args):
+            return self._git(self.source, *args).strip()
+        return {
+            "tree": tree, "head": g("rev-parse", "HEAD"),
+            "symref": g("symbolic-ref", "HEAD"),
+            "refs": g("for-each-ref", "--format=%(refname) %(objectname)"),
+            "status": g("status", "--porcelain=v1", "--untracked-files=all", "--ignored"),
+            "index": g("ls-files", "-s"),
+            "config": (self.source / ".git" / "config").read_bytes(),
+        }
+
+    def _assert_worktree(self, checkout, expected, *, exact) -> None:
+        actual = {rel: (p, i) for rel, p, i in entries(checkout, skip_git=True)}
+        if exact:
+            self.assertEqual(set(actual), set(expected))
+        else:
+            self.assertTrue(set(expected) <= set(actual))
+        for rel, data in expected.items():
+            self.assertIn(rel, actual)
+            path, info = actual[rel]
+            if rel in self.symlinks:
+                self.assertTrue(stat.S_ISLNK(info.st_mode), rel)
+                self.assertEqual(os.readlink(path), self.symlinks[rel])
+                continue
+            self.assertTrue(stat.S_ISREG(info.st_mode) and not stat.S_ISLNK(info.st_mode), rel)
+            self.assertEqual(path.read_bytes(), data, rel)
+            if POSIX:
+                self.assertEqual(bool(info.st_mode & 0o111), rel == EXEC_PATH, rel)
+
+    def _assert_no_hardlinked_writable(self, checkout) -> None:
+        source_ids = {(i.st_dev, i.st_ino) for _, _, i in entries(self.source)
+                      if stat.S_ISREG(i.st_mode) and i.st_ino}
+        for rel, _, info in entries(checkout):
+            # Git can link its immutable objects even on a filesystem that
+            # does not expose the POSIX read-only bit.
+            if not stat.S_ISREG(info.st_mode) or rel.startswith(".git/objects/"):
+                continue
+            self.assertLessEqual(info.st_nlink, 1, f"hardlinked writable file: {rel}")
+            if info.st_ino:
+                self.assertNotIn((info.st_dev, info.st_ino), source_ids,
+                                 f"writable file shared with source: {rel}")
+
+    def _assert_checkout(self, checkout, oid, expected, *, detached=None) -> None:
+        git_dir = checkout / ".git"
+        self.assertTrue(git_dir.is_dir())
+        self.assertFalse(git_dir.is_symlink())
+        absolute = Path(self._git(checkout, "rev-parse", "--absolute-git-dir").strip()).resolve()
+        self.assertEqual(absolute, git_dir.resolve())
+        common = Path(self._git(checkout, "rev-parse", "--git-common-dir").strip())
+        if not common.is_absolute():
+            common = checkout / common
+        self.assertEqual(common.resolve(), git_dir.resolve())
+        top = Path(self._git(checkout, "rev-parse", "--show-toplevel").strip()).resolve()
+        self.assertEqual(top, checkout.resolve())
+        self.assertEqual(self._git(checkout, "rev-parse", "HEAD").strip(), oid)
+        status = self._git(checkout, "status", "--porcelain=v1",
+                           "--untracked-files=all", "--ignored").strip()
+        self.assertEqual(status, "")
+        self._assert_worktree(checkout, expected, exact=True)
+        self._assert_no_hardlinked_writable(checkout)
+        if detached is True:
+            proc = self._git_proc(checkout, "symbolic-ref", "-q", "HEAD")
+            self.assertNotEqual(proc.returncode, 0, "HEAD is not detached")
+
+    def _assert_out_under_git(self, checkout, raw) -> Path:
+        self.assertTrue(raw, "BLOODTREES_OUT was not set")
+        out = Path(raw)
+        if not out.is_absolute():
+            out = checkout / out
+        out = out.resolve()
+        git_dir = Path(self._git(checkout, "rev-parse", "--absolute-git-dir").strip()).resolve()
+        self.assertTrue(out != git_dir and out.is_relative_to(git_dir),
+                        f"BLOODTREES_OUT {out} not under {git_dir}")
+        self.assertTrue(out.is_dir(), f"BLOODTREES_OUT missing: {out}")
+        return out
+
+    def test_default_checkout_is_clean_detached_and_isolated_from_in_place_commit(self):
+        before = self._source_snapshot()
+        dest = self.scratch / "checkout with spaces"
+        self._bt(self.source, "add", str(dest))
+        self._assert_checkout(dest, self.head, self.head_files, detached=True)
+        self.assertEqual(self._source_snapshot(), before)
+        write_file(dest / "tracked.txt", b"edited inside checkout\n")
+        write_file(dest / "checkout-added.txt", b"new file in checkout\n")
+        new_head = self._commit(dest, "edit from checkout")
+        self.assertNotEqual(new_head, self.head)
+        self.assertEqual(self._git(dest, "rev-parse", "HEAD^").strip(), self.head)
+        self.assertEqual(self._git(dest, "status", "--porcelain=v1",
+                                   "--untracked-files=all").strip(), "")
+        self.assertEqual(self._source_snapshot(), before)
+
+    def test_old_revision_checkout_uses_only_old_commit_data(self):
+        before = self._source_snapshot()
+        dest = self.scratch / "old revision checkout"
+        self._bt(self.source, "add", str(dest), self.old)
+        self._assert_checkout(dest, self.old, self.old_files, detached=True)
+        self.assertEqual(self._source_snapshot(), before)
+
+    def test_branch_option_creates_separate_local_branch(self):
+        before = self._source_snapshot()
+        dest = self.scratch / "branch checkout"
+        ref = "refs/heads/feature-journey"
+        self._bt(self.source, "add", str(dest), "--branch", "feature-journey")
+        self._assert_checkout(dest, self.head, self.head_files, detached=False)
+        self.assertEqual(self._git(dest, "symbolic-ref", "--quiet", "HEAD").strip(), ref)
+        self.assertEqual(self._git_proc(dest, "show-ref", "--verify", "--quiet", ref).returncode, 0)
+        self.assertNotEqual(self._git_proc(self.source, "show-ref", "--verify", "--quiet", ref).returncode, 0)
+        self.assertEqual(self._source_snapshot(), before)
+
+    def test_same_branch_name_has_independent_tip(self):
+        before = self._source_snapshot()
+        dest = self.scratch / "second main"
+        self._bt(self.source, "add", dest, self.old, "--branch", "main")
+        self.assertEqual(self._git(dest, "symbolic-ref", "HEAD").strip(), "refs/heads/main")
+        self._assert_checkout(dest, self.old, self.old_files)
+        write_file(dest / "root.txt", b"another history\n")
+        self.assertNotEqual(self._commit(dest, "local only"), self.head)
+        self.assertEqual(self._source_snapshot(), before)
+
+    def test_ambient_git_index_and_nested_destination_are_refused(self):
+        before = self._source_snapshot()
+        env = dict(self.env, GIT_INDEX_FILE=str(self.source / ".git/index"))
+        dest = self.scratch / "bad-context"
+        self._assert_failed(self._bt_proc(self.source, "add", dest, env=env))
+        self.assertFalse(dest.exists())
+        self._assert_failed(self._bt_proc(self.source, "add", self.source / "nested"))
+        self.assertEqual(self._source_snapshot(), before)
+
+    def test_repeatable_only_builds_cone_sparse_checkout(self):
+        before = self._source_snapshot()
+        dest = self.scratch / "sparse checkout"
+        self._bt(self.source, "add", str(dest), "--only", "alpha", "--only", "docs")
+        sparse = {rel: data for rel, data in self.head_files.items()
+                  if "/" not in rel or rel.startswith(("alpha/", "docs/"))}
+        self._assert_checkout(dest, self.head, sparse, detached=True)
+        for key in ("core.sparseCheckout", "core.sparseCheckoutCone"):
+            self.assertEqual(self._git(dest, "config", "--type=bool", "--get", key).strip(), "true")
+        self.assertFalse(os.path.lexists(dest / "other"))
+        self.assertFalse(os.path.lexists(dest / EXEC_PATH))
+        self.assertEqual(self._source_snapshot(), before)
+
+    def test_copy_flag_checkout_is_clean_and_hardlink_free(self):
+        before = self._source_snapshot()
+        dest = self.scratch / "copy checkout"
+        self._bt(self.source, "add", str(dest), "--copy")
+        self._assert_checkout(dest, self.head, self.head_files, detached=True)
+        write_file(dest / "tracked.txt", b"copy worktree can be edited\n")
+        self.assertEqual(self._source_snapshot(), before)
+        self.assertEqual((self.source / "tracked.txt").read_bytes(), DIRTY_TRACKED)
+
+    def test_add_refuses_existing_destinations_without_touching_them(self):
+        before = self._source_snapshot()
+        empty = self.scratch / "existing empty destination"
+        empty.mkdir()
+        self._assert_failed(self._bt_proc(self.source, "add", str(empty)))
+        self.assertEqual(list(empty.iterdir()), [])
+        kept = self.scratch / "existing populated destination"
+        kept.mkdir()
+        sentinel = kept / "keep.txt"
+        write_file(sentinel, b"keep me\n")
+        self._assert_failed(self._bt_proc(self.source, "add", str(kept)))
+        self.assertEqual({p.name for p in kept.iterdir()}, {"keep.txt"})
+        self.assertEqual(sentinel.read_bytes(), b"keep me\n")
+        existing_file = self.scratch / "existing file destination"
+        write_file(existing_file, b"existing bytes\n")
+        self._assert_failed(self._bt_proc(self.source, "add", str(existing_file)))
+        self.assertTrue(existing_file.is_file())
+        self.assertEqual(existing_file.read_bytes(), b"existing bytes\n")
+        self.assertEqual(self._source_snapshot(), before)
+
+    def test_invalid_ref_fails_without_partial_checkout(self):
+        before = self._source_snapshot()
+        dest = self.scratch / "invalid ref checkout"
+        self._assert_failed(
+            self._bt_proc(self.source, "add", str(dest), "refs/heads/no-such-journey-ref")
+        )
+        if dest.exists():
+            self.assertFalse((dest / ".git").exists())
+            self.assertEqual(list(dest.iterdir()), [])
+        self.assertEqual(self._source_snapshot(), before)
+
+    def test_concurrent_duplicate_add_yields_one_valid_checkout(self):
+        before = self._source_snapshot()
+        dest = self.scratch / "raced checkout"
+        procs = [
+            subprocess.Popen([str(self.binary), "add", str(dest)], cwd=str(self.source),
+                             env=self.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                             text=True, encoding="utf-8", errors="replace")
+            for _ in range(3)
+        ]
+        results = []
+        try:
+            for proc in procs:
+                try:
+                    out, err = proc.communicate(timeout=TIMEOUT)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.communicate()
+                    self.fail("concurrent add timed out")
+                results.append((proc.returncode, out, err))
+        finally:
+            for proc in procs:
+                if proc.poll() is None:
+                    proc.kill()
+                    proc.wait(timeout=TIMEOUT)
+        winners = [row for row in results if row[0] == 0]
+        self.assertEqual(len(winners), 1,
+                         f"expected one winner, got {[(row[0], row[2]) for row in results]}")
+        for code, _, err in results:
+            if code != 0:
+                self.assertGreater(code, 0, f"losing add crashed ({code}): {err}")
+        self._assert_checkout(dest, self.head, self.head_files, detached=True)
+        self.assertEqual(self._source_snapshot(), before)
+
+    def test_run_sets_out_under_git_and_preserves_exit_code_and_args(self):
+        before = self._source_snapshot()
+        dest = self.scratch / "run checkout"
+        self._bt(self.source, "add", str(dest))
+        self._assert_checkout(dest, self.head, self.head_files, detached=True)
+        probe = self.scratch / "run_probe.py"
+        write_file(probe, RUN_PROBE.encode())
+        args = ["arg with spaces", "--flag", "--", "tail"]
+        for code in (0, 7):
+            result = self.scratch / f"run-result-{code}.json"
+            env = dict(self.env)
+            env["BLOODTREES_OUT"] = str(self.scratch / "ambient-out")
+            proc = self._bt_proc(dest, "run", "--", sys.executable, str(probe),
+                                 str(result), str(code), *args, env=env)
+            self.assertEqual(proc.returncode, code, self._diag("bloodtrees", proc))
+            data = json.loads(result.read_text(encoding="utf-8"))
+            self.assertEqual(data["args"], args)
+            self._assert_out_under_git(dest, data["out"])
+        self.assertEqual(self._source_snapshot(), before)
+
+    def test_clean_preview_and_apply_remove_only_generated_outputs(self):
+        before = self._source_snapshot()
+        dest = self.scratch / "clean checkout"
+        self._bt(self.source, "add", str(dest))
+        self._assert_checkout(dest, self.head, self.head_files, detached=True)
+        worktree_keep = dest / "unrelated note.txt"
+        write_file(worktree_keep, b"keep worktree\n")
+        git_keep = dest / ".git" / "unrelated-keep.txt"
+        write_file(git_keep, b"keep git\n")
+        probe = self.scratch / "clean_probe.py"
+        write_file(probe, CLEAN_PROBE.encode())
+        result = self.scratch / "clean-run.json"
+        env = dict(self.env)
+        env["BLOODTREES_OUT"] = str(self.scratch / "ambient-out")
+        proc = self._bt_proc(dest, "run", "--", sys.executable, str(probe), str(result), env=env)
+        self.assertEqual(proc.returncode, 0, self._diag("bloodtrees", proc))
+        out = self._assert_out_under_git(dest, json.loads(result.read_text(encoding="utf-8"))["out"])
+        generated = {
+            out / "artifact.bin": b"generated artifact\n",
+            out / "nested" / "cache.bin": b"generated cache\n",
+        }
+        for path, payload in generated.items():
+            self.assertEqual(path.read_bytes(), payload)
+        inside_keep = out / "unrelated-inside-output.txt"
+        write_file(inside_keep, b"keep output sibling\n")
+        keeps = {
+            worktree_keep: b"keep worktree\n",
+            git_keep: b"keep git\n",
+            inside_keep: b"keep output sibling\n",
+        }
+        self._bt(dest, "clean")
+        for path, payload in {**generated, **keeps}.items():
+            self.assertEqual(path.read_bytes(), payload)
+        self._bt(dest, "clean", "--apply")
+        for path in generated:
+            self.assertFalse(os.path.lexists(path), f"generated file remains: {path}")
+        for path, payload in keeps.items():
+            self.assertTrue(path.is_file(), f"unrelated file removed: {path}")
+            self.assertEqual(path.read_bytes(), payload)
+        self._assert_worktree(dest, self.head_files, exact=False)
+        self._git(dest, "diff", "--quiet", "HEAD")
+        self.assertEqual(self._source_snapshot(), before)
+
+    def test_busy_checkout_and_modified_artifacts_are_protected(self):
+        dest = self.scratch / "busy"
+        self._bt(self.source, "add", dest)
+        probe = """\
+from pathlib import Path
+import os, subprocess, sys
+out = Path(os.environ["BLOODTREES_OUT"])
+(out / "edited").write_bytes(b"one")
+(out / "discard").write_bytes(b"two")
+busy = subprocess.run([sys.argv[1], "clean", "--apply"], timeout=20)
+if busy.returncode == 0:
+    raise SystemExit("cleanup ran concurrently with build")
+"""
+        subprocess.run([self.binary, "run", "--", sys.executable, "-", self.binary],
+                       cwd=dest, input=probe, env=self.env, text=True, check=True, timeout=TIMEOUT)
+        out = dest / ".git/bloodtrees/build"
+        self.assertEqual((out / "edited").read_bytes(), b"one")
+        (out / "edited").write_bytes(b"my edits")
+        if POSIX:
+            (out / "link").symlink_to(self.source)
+        self._bt(dest, "clean", "--apply")
+        self.assertFalse((out / "discard").exists())
+        self.assertEqual((out / "edited").read_bytes(), b"my edits")
+        self.assertEqual((self.source / "tracked.txt").read_bytes(), DIRTY_TRACKED)
+
+
+def main(argv: list[str] | None = None) -> int:
+    global BINARY, GIT_BIN, SCRATCH_ROOT
+    parser = argparse.ArgumentParser(
+        description="Run black-box journey tests against a native bloodtrees binary."
+    )
+    parser.add_argument("binary", type=Path, help="path to the bloodtrees executable")
+    args = parser.parse_args(argv)
+    binary = args.binary.resolve()
+    if not binary.is_file():
+        parser.error(f"binary does not exist or is not a file: {binary}")
+    if POSIX and not os.access(binary, os.X_OK):
+        parser.error(f"binary is not executable: {binary}")
+    git_bin = shutil.which("git")
+    if git_bin is None:
+        parser.error("git executable not found on PATH")
+    BINARY, GIT_BIN = binary, git_bin
+    SCRATCH_ROOT = Path(tempfile.mkdtemp(prefix="bloodtrees-journey-"))
+    suite = unittest.defaultTestLoader.loadTestsFromTestCase(JourneyTests)
+    result = unittest.TextTestRunner(verbosity=2).run(suite)
+    print(f"Retained scratch fixtures: {SCRATCH_ROOT}", file=sys.stderr)
+    return 0 if result.wasSuccessful() else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

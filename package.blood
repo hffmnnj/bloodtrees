@@ -1,0 +1,10 @@
+Package {
+    name: "bloodtrees"
+    version: "0.1.0"
+    toolchain: "0.0.23"
+    entry: "bloodtrees.main"
+    ffi: Ffi {
+        symbols: ["bt_clone"]
+        common: Link { c_sources: ["native/clone.c"] }
+    }
+}
