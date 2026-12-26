@@ -1,0 +1,32 @@
+{
+  "host": "Linux-7.2.6-arch2-1-x86_64-with-glibc2.44",
+  "git": "git version 2.55.0",
+  "binary_sha256": "0cbf965cf63c796b4347719e317ba99a55f34324ecc30303b837d0bd071bb6d2",
+  "primary": "4d7a87622deb7c05d605555c93126b90bdf7c2dc",
+  "siblings": [
+    "4d213bc753ef633eb2ec0d427c3dc493a72db8c9",
+    "6997cdb225d04500a2d698d1d809a1520043db74",
+    "e837ef7b5d1d12109d602811e2b7e9b47f0e339e"
+  ],
+  "tracked_paths": 255,
+  "dirty_blocks": 2,
+  "initial_unique_bytes": 62128128,
+  "after_primary_bytes": 36962304,
+  "after_pool_bytes": 17907712,
+  "incremental_preview_bytes": 19054592,
+  "incremental_remapped_bytes": 19054592,
+  "dependencies": {
+    "files": 12,
+    "before_bytes": 12582912,
+    "after_bytes": 4198400,
+    "preview_bytes": 8384512,
+    "remapped_bytes": 8384512
+  },
+  "artifacts": {
+    "files": 6,
+    "before_bytes": 14155776,
+    "after_bytes": 7876608,
+    "preview_bytes": 6279168,
+    "remapped_bytes": 6279168
+  }
+}

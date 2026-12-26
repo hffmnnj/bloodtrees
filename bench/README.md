@@ -6,6 +6,9 @@ Run from the project root with Python 3.11+, Git 2.37+ and a built `./bloodtrees
 # Exclusive extents: requires Linux Btrfs and btrfs-progs
 python3 bench/run.py ./bloodtrees --parent /path/on/btrfs > storage.json
 
+# Verify incremental savings on top of primary-only compaction
+python3 bench/pool.py ./bloodtrees --parent /path/on/btrfs > pool.json
+
 # Space instead of time: same files and edits as the medium race
 python3 bench/race.py ./bloodtrees --profile medium --parallel-git --space-only --parent /path/on/btrfs > medium-space.json
 
@@ -68,11 +71,27 @@ After flushing the files, the harness totals the **exclusive** column of `btrfs 
 
 The edit pass changes one aligned 4 KiB block in each of 16 files. It checks the edited, sibling and source contents. A separate pass compacts the dirty Git checkout and checks hashes, inode identity and Git status. Finally the harness changes the first 256 KiB of one file, a single 4 KiB block of another, and moves 16 more files unchanged. It checks out the old revision and measures the two groups separately.
 
+## Pool existing worktrees
+
+[Raw data](pool.json) · [Harness](pool.py) · [Safety checks](../tests/pool.py)
+
+The fixture creates a primary checkout and three Git worktrees. Each branch moves eight 1 MiB files to a different directory, changes the header of another file, and has 16 small files in common with the primary. Two worktrees also contain a 4 KiB uncommitted edit each. The primary is switched back to a commit without the moved files or header variants.
+
+The harness measures the **union** of FIEMAP ranges for all tracked files, including donors. Adding up exclusive bytes would overstate savings: once two files share an extent, neither reports it as exclusive, but one copy still occupies space. The harness checks file hashes, inode numbers, modification times and Git status at each stage. It requires the read-only prediction to match the measured incremental reduction and a second preview to find zero remaining matches.
+
+Use Linux with `openat2` and a Btrfs volume with 4 KiB blocks. The preview reads actual files. It does not flush pending writes or include inline, compressed, shared or unknown mappings. The apply pass uses `FIDEDUPERANGE` on consecutive equal blocks. Pause writers for a repeatable estimate. Remaps are not transactional: an unavailable file can leave other matches shared. The count does not include Git metadata and isn't a filesystem free-space measurement.
+
+The dependency pass installs four files at three depths in ignored `node_modules` directories, then patches one 4 KiB block. It checks that only `--dependencies` finds these matches. Git enumerates only ignored, untracked files. A streaming content fingerprint groups equal-length files on the same device even across renames. Matching names and lengths can also identify partial matches. Neither is proof of equality.
+
+The `--artifacts` pass uses the same rules below `target`, except that it skips `node_modules`, `*.lock` and `*.part.bin`. For Rust's `dep-graph.bin` and `query-cache.bin` it compares consecutive sessions in Git path order within each incremental crate directory, even when the files have different sizes. The fixture writes three pairs of simulated graphs. Each second graph has a new first block and 512 KiB of appended data. The preview, actual remaps and measured reduction all came to 6,279,168 bytes. These are synthetic inputs, not a general prediction for a Rust build.
+
+`TMPDIR=/path/on/btrfs python3 tests/pool.py ./bloodtrees` also checks missing donors, same-size decoys, tracked exceptions, nested installs, lock files, external hard links and redirected paths.
+
 ## Create → inspect → edit → restore → remove
 
 [Raw data](race.json) · [Harness](race.py) · [Animation source](../art/race.d)
 
-The README shows the packaged Linux binary. [Earlier measurements](https://github.com/hffmnnj/bloodtrees/tree/94a0ba1f66d0a2e9967dbe6c399a91ce35310e9d/bench) and a [pre-lock-fix run](race-before-lock-fix.json) are available for comparison. Timing varies with host and filesystem load.
+The ten timed comparisons and primary-only storage results use the [pre-pool build](https://github.com/hffmnnj/bloodtrees/tree/d771dd1356388307927c19deff67b0892b5e64c2/bench). Pooling has a separate correctness and storage benchmark above. [Earlier measurements](https://github.com/hffmnnj/bloodtrees/tree/94a0ba1f66d0a2e9967dbe6c399a91ce35310e9d/bench) and a [pre-lock-fix run](race-before-lock-fix.json) are also available. Timing varies with host and filesystem load.
 
 All three tools create a full, detached, registered worktree at the same HEAD. The six rounds use every permutation of execution order. Git, git twig and btree each run six cycles. The commands are:
 

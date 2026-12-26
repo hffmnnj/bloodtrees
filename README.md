@@ -10,7 +10,7 @@ btree wt list                                   # visible to Git and your IDE
 
 `btree` is short for `bloodtrees`. Both names accept every command.
 
-[Install](#install) · [Benchmarks](#the-race) · [Switch from Git](#switch-from-git) · [Convert](#convert-a-checkout) · [Builds](#builds) · [Platforms](#platforms)
+[Install](#install) · [Benchmarks](#the-race) · [Pool worktrees](#pool-existing-worktrees) · [Switch from Git](#switch-from-git) · [Convert](#convert-a-checkout) · [Builds](#builds) · [Platforms](#platforms)
 
 ## The race
 
@@ -69,6 +69,38 @@ The two remaining comparisons used the medium fixture without sharing working-fi
 - **Existing worktrees:** compacting a dirty Git checkout reduced its 64 MiB to **64 KiB** without replacing an inode or changing Git status.
 
 [Storage samples](bench/linux-btrfs.json) · [Measurement details](bench/README.md) · [Benchmark script](bench/run.py)
+
+## Pool existing worktrees
+
+Two branches can share files that no longer exist on `main`. On Linux Btrfs, run this from the **primary checkout** to compare only the worktrees you name:
+
+```sh
+btree compact --pool ../review ../feature ../experiment          # read-only estimate
+btree compact --pool ../review ../feature ../experiment --apply  # share matching blocks
+```
+
+| One primary and three worktrees | Unique file data |
+| --- | ---: |
+| Ordinary Git checkouts | 59.25 MiB |
+| After comparing each with the primary | 35.25 MiB |
+| After pooling the three worktrees | **17.08 MiB** |
+
+Pooling saved another **51.6%** after primary-only compaction. The preview predicted 19,054,592 bytes. The measured reduction matched it exactly, including two files with private edits. [Reproduce this test](bench/README.md#pool-existing-worktrees) · [Raw measurements](bench/pool.json)
+
+The primary is read-only. Earlier worktrees in the list can supply blocks to later ones. Git object IDs help find renamed files, but the kernel compares the actual bytes before sharing. Files keep their own inodes and edits. A preview estimates matching private blocks, **not guaranteed free space**. Snapshots and partially referenced extents can retain storage.
+
+**Dependencies and builds are opt-in.** The default only checks tracked files. Each of these previews covers a separate set of ignored, untracked files:
+
+```sh
+btree compact --pool ../review ../feature --dependencies   # node_modules
+btree compact --pool ../review ../feature --artifacts      # target
+```
+
+The dependency pass finds renamed files across installs. Three test installations took **12 MiB before and 4 MiB + 4 KiB after**. The extra block held a local patch.
+
+The artifact pass also compares Rust incremental caches that grew between builds. Six test graphs went from **13.50 MiB to 7.51 MiB**. Nothing was deleted, and neither build had to trust the other's cached results.
+
+Pause builds and installs before adding `--apply`. The two ignored-file modes start at 2 KiB. A path under both directories belongs only to the dependency pass. All three modes skip symlinks, hard links, inline data, compressed destination mappings and blocks already shared. If a file becomes unavailable, earlier matches may already have been shared.
 
 ## Install
 
@@ -161,7 +193,7 @@ Local configuration, hooks, stashes and reflogs aren't migrated. Pause edits dur
 
 </details>
 
-**Already have a large worktree?** On supported Linux filesystems, run `btree compact` in the linked checkout to preview, then `btree compact --apply`. Use `--against PATH` to choose another source. Matching-byte counts include data already shared.
+**Only one worktree?** On supported Linux filesystems, run `btree compact` in the linked checkout to preview, then `btree compact --apply`. Use `--against PATH` to choose another source. Unlike [pool mode](#pool-existing-worktrees), this command reports candidate pairs and can count bytes already shared.
 
 ## Builds
 
