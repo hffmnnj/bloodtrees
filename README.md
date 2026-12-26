@@ -14,7 +14,7 @@ btree wt list                                   # visible to Git and your IDE
 
 ## The race
 
-**Six worktrees created, 96 files edited and restored, six clean worktrees removed in 1.87 seconds.** On a 64 MiB Linux Btrfs fixture, `btree add --linked` won all six rounds. The full cycle took **40.4% less time than stock Git** and **50.2% less than git twig** overall.
+**Six worktrees created, 96 files edited and restored, six clean worktrees removed in 1.87 seconds.** On a 64 MiB Linux Btrfs fixture, `btree add --linked` took **40.4% less time than stock Git** and **50.2% less than git twig** overall. A [second run](bench/confirmation.json) took 1.97 seconds. `btree` won all six rounds both times.
 
 ![Replay of six measured checkout cycles: btree 1.87 seconds, Git 3.13 seconds, git twig 3.75 seconds.](art/race.gif)
 
@@ -26,30 +26,32 @@ btree wt list                                   # visible to Git and your IDE
 
 ¹ Ready includes creation **and the first `git status`**. Stage columns are medians. Totals include the edits and restores. Each tool ran on the same revision, in all six possible orders. Git handled every removal. Its timing varies with how recently files changed. These are measurements on one host, not a universal ranking.
 
-[Every timing](bench/race.json) · [How to reproduce](bench/README.md) · [Race script](bench/race.py)
+[Replay timings](bench/race.json) · [Second run](bench/confirmation.json) · [How to reproduce](bench/README.md) · [Race script](bench/race.py)
 
-### Ten comparisons, 60 rounds
+### Ten comparisons, twice
 
-![Six-cycle Btrfs totals. btree led on large, small and mixed files. Stock Git led by 5 milliseconds on medium files.](art/field.svg)
+![Time saved versus the fastest rival. btree won 7 of 10 tests each time. Four-worker Git beat it twice on small and medium files.](art/repeat.svg)
 
-`btree` had the shortest total in **7 of 10 comparisons** and won **43 of 60 rounds**. It beat stock Git and git twig on [large](bench/race.json), [small](bench/small.json) and [mixed](bench/mixed.json) files. On [medium files](bench/medium.json), Git and `btree` split the rounds 3–3. Git finished in 455 ms vs 460 ms for `btree`.
+`btree` won **7 of 10 comparisons in both runs**: 43 of 60 rounds in the [first](bench/README.md#why-test-tuned-git-on-every-profile), 39 of 60 in the [second](bench/confirmation.json). We repeated the tests after fixing a lock delay when Git rejects a checkout. Eight of the ten winners stayed the same.
 
-**What if Git runs four checkout workers?** With a lower parallelism threshold, tuned Git won on small and medium files. `btree` won on large and mixed files. On the 64 MiB fixture, [after 16 edits](bench/space.json), `btree` and git twig each used 64 KiB of exclusive file data. Both Git configurations used 64 MiB.
+**What if Git runs four checkout workers?** Tuned Git won on small and medium files both times. `btree` won twice on mixed files. The large-file result flipped: `btree` won four rounds in the second run, but one 879 ms cycle put it behind on total time.
 
-| Six cycles on Btrfs | btree | Tuned Git | Stock Git |
+| Six cycles on Btrfs, first run | btree | Tuned Git | Stock Git |
 | --- | ---: | ---: | ---: |
 | [64 × 1 MiB](bench/parallel.json) | **1.848 s** | 2.112 s | 3.079 s |
 | [1,024 × 500 B](bench/parallel-small.json) | 599 ms | **570 ms** | 697 ms |
 | [128 × 32 KiB](bench/parallel-medium.json) | 423 ms | **373 ms** | 443 ms |
 | [Small + 8 × 1 MiB](bench/parallel-mixed.json) | **889 ms** | 960 ms | 1,084 ms |
 
-**Two copy-only tests:** on [tmpfs](bench/tmpfs.json) `btree` took 363 ms vs Git's 391 ms. With [forced copies on Btrfs](bench/medium-copy.json), `btree` took 416 ms vs Git's 456 ms. [See the profiles and the optimizations we rejected.](bench/README.md#finding-the-bottleneck)
+Against stock Git and git twig, `btree` won the [tmpfs](bench/tmpfs.json) and [forced-copy](bench/medium-copy.json) tests twice. The [medium](bench/medium.json) result flipped from a 5 ms loss to a 9 ms win. [Full results and outliers](bench/README.md#two-complete-runs) · [Checkout profiles](bench/README.md#finding-the-bottleneck)
 
 **Tested on itself.** Eight concurrent worktrees built from one dirty checkout kept nine different edits to the same file isolated. The [dogfood test](tests/dogfood.py) rebuilt and ran `btree` inside one of them. A separate stress run registered **80 worktrees in groups of 16**, mixing adds and conversions. Another checked **5,250 file hashes and link counts** across SHA-1 and SHA-256 repositories.
 
 ## Disk use
 
 ![Btrfs exclusive working-file extents after 16 four-KiB edits: 64 KiB for btree versus 64 MiB for Git, a ratio of 1 to 1,024.](art/rings.svg)
+
+The [first](bench/space.json) and [second](bench/confirmation.json) four-way storage runs agreed on every measurement. On the 64 MiB fixture, `btree` and git twig each used **64 KiB** of exclusive file data after 16 edits. Both Git configurations used **64 MiB**.
 
 | Command | At creation | After edits | Median creation² |
 | --- | ---: | ---: | ---: |

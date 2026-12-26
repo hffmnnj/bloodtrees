@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1184 702" role="img" aria-labelledby="title desc">
+<title id="title">How often did btree finish first?</title>
+<desc id="desc">Each cell compares six complete cycles against the fastest rival. The center mark is a tie. Bars to the right show time saved by btree; bars to the left show extra time.</desc>
+<rect width="1184" height="702" rx="24" fill="#171210"/>
+<g font-family="Helvetica Neue, Arial, sans-serif"><text x="42" y="61" font-size="39" font-weight="700" fill="#f3e9d7">Does it repeat?</text>
+<text x="389" y="54" font-size="23" font-weight="400" fill="#c7a28c">Time saved by btree vs the fastest rival in each test.</text>
+<text x="42" y="120" font-size="20" font-weight="700" fill="#c7a28c">RIVALS</text>
+<text x="237" y="120" font-size="20" font-weight="700" fill="#c7a28c">CASE</text>
+<text x="429" y="120" font-size="24" font-weight="700" fill="#f3e9d7">First run   ·   7 / 10 wins</text>
+<text x="799" y="120" font-size="24" font-weight="700" fill="#f3e9d7">After lock fix   ·   7 / 10 wins</text>
+<path d="M42 139H1142" stroke="#54352a" stroke-width="2"/><text x="42" y="170" font-size="22" font-weight="600" fill="#c7a28c">Git + git twig</text>
+<text x="237" y="170" font-size="23" font-weight="600" fill="#f3e9d7">Large</text>
+<rect x="545.00" y="154" width="97.16" height="16" rx="3" fill="#ff6547"/><path d="M545 148v28" stroke="#f3e9d7" stroke-width="2"/><text x="675" y="170" font-size="23" font-weight="700" fill="#ff6547">+40.4%</text>
+<rect x="915.00" y="154" width="116.00" height="16" rx="3" fill="#ff6547"/><path d="M915 148v28" stroke="#f3e9d7" stroke-width="2"/><text x="1045" y="170" font-size="23" font-weight="700" fill="#ff6547">+48.2%</text>
+<text x="237" y="215" font-size="23" font-weight="600" fill="#f3e9d7">Small</text>
+<rect x="545.00" y="199" width="41.67" height="16" rx="3" fill="#ff6547"/><path d="M545 193v28" stroke="#f3e9d7" stroke-width="2"/><text x="675" y="215" font-size="23" font-weight="700" fill="#ff6547">+17.3%</text>
+<rect x="915.00" y="199" width="33.82" height="16" rx="3" fill="#ff6547"/><path d="M915 193v28" stroke="#f3e9d7" stroke-width="2"/><text x="1045" y="215" font-size="23" font-weight="700" fill="#ff6547">+14.1%</text>
+<text x="237" y="260" font-size="23" font-weight="600" fill="#f3e9d7">Medium</text>
+<rect x="542.35" y="244" width="2.65" height="16" rx="3" fill="#c7a28c"/><path d="M545 238v28" stroke="#f3e9d7" stroke-width="2"/><text x="675" y="260" font-size="23" font-weight="700" fill="#c7a28c">-1.1%</text>
+<rect x="915.00" y="244" width="4.89" height="16" rx="3" fill="#ff6547"/><path d="M915 238v28" stroke="#f3e9d7" stroke-width="2"/><text x="1045" y="260" font-size="23" font-weight="700" fill="#ff6547">+2.0%</text>
+<text x="237" y="305" font-size="23" font-weight="600" fill="#f3e9d7">Mixed</text>
+<rect x="545.00" y="289" width="55.51" height="16" rx="3" fill="#ff6547"/><path d="M545 283v28" stroke="#f3e9d7" stroke-width="2"/><text x="675" y="305" font-size="23" font-weight="700" fill="#ff6547">+23.1%</text>
+<rect x="915.00" y="289" width="49.79" height="16" rx="3" fill="#ff6547"/><path d="M915 283v28" stroke="#f3e9d7" stroke-width="2"/><text x="1045" y="305" font-size="23" font-weight="700" fill="#ff6547">+20.7%</text>
+<path d="M42 333H1142" stroke="#54352a" stroke-width="2"/><text x="42" y="364" font-size="22" font-weight="600" fill="#c7a28c">Git + tuned Git</text>
+<text x="237" y="364" font-size="23" font-weight="600" fill="#f3e9d7">Large</text>
+<rect x="545.00" y="348" width="30.01" height="16" rx="3" fill="#ff6547"/><path d="M545 342v28" stroke="#f3e9d7" stroke-width="2"/><text x="675" y="364" font-size="23" font-weight="700" fill="#ff6547">+12.5%</text>
+<rect x="871.97" y="348" width="43.03" height="16" rx="3" fill="#c7a28c"/><path d="M915 342v28" stroke="#f3e9d7" stroke-width="2"/><text x="1045" y="364" font-size="23" font-weight="700" fill="#c7a28c">-17.9%</text>
+<text x="237" y="409" font-size="23" font-weight="600" fill="#f3e9d7">Small</text>
+<rect x="532.62" y="393" width="12.38" height="16" rx="3" fill="#c7a28c"/><path d="M545 387v28" stroke="#f3e9d7" stroke-width="2"/><text x="675" y="409" font-size="23" font-weight="700" fill="#c7a28c">-5.1%</text>
+<rect x="904.78" y="393" width="10.22" height="16" rx="3" fill="#c7a28c"/><path d="M915 387v28" stroke="#f3e9d7" stroke-width="2"/><text x="1045" y="409" font-size="23" font-weight="700" fill="#c7a28c">-4.2%</text>
+<text x="237" y="454" font-size="23" font-weight="600" fill="#f3e9d7">Medium</text>
+<rect x="513.06" y="438" width="31.94" height="16" rx="3" fill="#c7a28c"/><path d="M545 432v28" stroke="#f3e9d7" stroke-width="2"/><text x="675" y="454" font-size="23" font-weight="700" fill="#c7a28c">-13.3%</text>
+<rect x="913.44" y="438" width="1.56" height="16" rx="3" fill="#c7a28c"/><path d="M915 432v28" stroke="#f3e9d7" stroke-width="2"/><text x="1045" y="454" font-size="23" font-weight="700" fill="#c7a28c">-0.6%</text>
+<text x="237" y="499" font-size="23" font-weight="600" fill="#f3e9d7">Mixed</text>
+<rect x="545.00" y="483" width="17.73" height="16" rx="3" fill="#ff6547"/><path d="M545 477v28" stroke="#f3e9d7" stroke-width="2"/><text x="675" y="499" font-size="23" font-weight="700" fill="#ff6547">+7.4%</text>
+<rect x="915.00" y="483" width="7.01" height="16" rx="3" fill="#ff6547"/><path d="M915 477v28" stroke="#f3e9d7" stroke-width="2"/><text x="1045" y="499" font-size="23" font-weight="700" fill="#ff6547">+2.9%</text>
+<path d="M42 527H1142" stroke="#54352a" stroke-width="2"/><text x="42" y="558" font-size="22" font-weight="600" fill="#c7a28c">Git + git twig</text>
+<text x="237" y="558" font-size="23" font-weight="600" fill="#f3e9d7">Forced copy</text>
+<rect x="545.00" y="542" width="21.31" height="16" rx="3" fill="#ff6547"/><path d="M545 536v28" stroke="#f3e9d7" stroke-width="2"/><text x="675" y="558" font-size="23" font-weight="700" fill="#ff6547">+8.9%</text>
+<rect x="915.00" y="542" width="17.51" height="16" rx="3" fill="#ff6547"/><path d="M915 536v28" stroke="#f3e9d7" stroke-width="2"/><text x="1045" y="558" font-size="23" font-weight="700" fill="#ff6547">+7.3%</text>
+<text x="237" y="603" font-size="23" font-weight="600" fill="#f3e9d7">tmpfs</text>
+<rect x="545.00" y="587" width="17.26" height="16" rx="3" fill="#ff6547"/><path d="M545 581v28" stroke="#f3e9d7" stroke-width="2"/><text x="675" y="603" font-size="23" font-weight="700" fill="#ff6547">+7.2%</text>
+<rect x="915.00" y="587" width="6.46" height="16" rx="3" fill="#ff6547"/><path d="M915 581v28" stroke="#f3e9d7" stroke-width="2"/><text x="1045" y="603" font-size="23" font-weight="700" fill="#ff6547">+2.7%</text>
+<text x="42" y="661" font-size="21" font-weight="400" fill="#c7a28c">Left: extra time. Right: time saved. Each bar covers six cycles, including first status and clean removal.</text>
+</g></svg>
