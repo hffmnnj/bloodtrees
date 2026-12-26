@@ -815,11 +815,18 @@ exec "$REAL_GIT" "$@"
             write_file(repo / f"f{i:03}", b"hello\n" * 4096)
         self._commit(repo, "ungrouped files")
         wrapper = self.scratch / "bin/git"
+        # With pipelining either command can finish first. Inject only
+        # after both real hash-object and attribute preflight have run.
         write_file(wrapper, b"""#!/bin/sh
 set -eu
+late_attributes() {
+    if [ "$INJECT" = attrs ] && [ -f "$PROBE" ] && [ -d "$TRIGGER" ]; then
+        printf 'f010 text eol=crlf\\n' > "$ATTR"
+    fi
+}
 if [ "$1" = check-attr ]; then
     case "$2" in
-        --source=*) "$REAL_GIT" "$@"; printf yes > "$PROBE"; exit 0 ;;
+        --source=*) "$REAL_GIT" "$@"; printf yes > "$PROBE"; late_attributes; exit 0 ;;
     esac
 fi
 if [ "$1" != hash-object ]; then exec "$REAL_GIT" "$@"; fi
@@ -835,7 +842,7 @@ if mkdir "$TRIGGER" 2>/dev/null; then
     case "$INJECT" in
         extra) printf keep > candidate-999 ;;
         edit) printf changed > "$first" ;;
-        attrs) printf 'f010 text eol=crlf\n' > "$ATTR" ;;
+        attrs) late_attributes ;;
     esac
 fi
 """)

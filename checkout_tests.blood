@@ -1,5 +1,23 @@
 namespace bloodtrees
 
+test "an early listing must agree with every pinned regular file, path, mode and object ID" {
+    let a = "abcdef0123456789abcdef0123456789abcdef01"
+    let b = "1234567890abcdef1234567890abcdef12345678"
+    let first = "100644 blob $a\tfolder/one\tname\0"
+    let second = "100755 blob $b\tfolder/two\nname\0"
+    let batch = draft_batch("$first$second", 40)
+    assert batch.len() == 2
+    assert same_batch(.Some("100644 blob $a   16384\tfolder/one\tname\0$second"), 40, batch)
+    assert !same_batch(.Some("100755 blob $a\tfolder/one\tname\0$second"), 40, batch)
+    assert !same_batch(.Some("100644 blob $b\tfolder/one\tname\0$second"), 40, batch)
+    assert !same_batch(.Some("100644 blob $a\tfolder/one\0$second"), 40, batch)
+    assert !same_batch(.Some("$first$second$second"), 40, batch)
+    assert !same_batch(.Some(first), 40, batch)
+    assert !same_batch(.None, 40, batch)
+    assert draft_batch("100644 blob $a\tfolder/.gitattributes\0", 40).is_empty()
+    assert draft_batch("120000 blob $a\tlink\0", 40).is_empty()
+}
+
 test "Git's line protocol keeps each hash path in a single record" {
     let line = std.bytes.Bytes.new()
     hash_path("\"quoted\\path\r\n", mut line)

@@ -500,12 +500,8 @@ priv fn grouped_sizes(source: str, batch: Vec<Entry>, mut sizes: [i64]) -> bool 
     }
 }
 
-// Stage candidates privately. Compare the clone, not its potentially
-// changing source, with the requested blob. Nothing from a dirty source
-// reaches the new working tree until Git confirms its exact object ID.
-priv fn clone_batch(source: str, dest: str, state: str, batch: Vec<Entry>, last: bool, mut seed: Seed)
-    needs { std.sys.Process, std.sys.Fs, Extents, std.tasks.Tasks } fails { Problem, std.sys.IoError } {
-    if batch.is_empty() { return }
+priv fn plan_jobs(source: str, state: str, batch: Vec<Entry>, renames: bool, mut seed: Seed) -> Vec<CloneJob>
+    needs { std.sys.Process, std.sys.Fs, Extents } {
     let jobs: Vec<CloneJob> = []
     // Older kernels and other platforms keep the component-by-component walk.
     let sizes: [i64; 256] = [0; 256]
@@ -517,6 +513,7 @@ priv fn clone_batch(source: str, dest: str, state: str, batch: Vec<Entry>, last:
             else if sizes[i] < 0 { .None } else { .Some(sizes[i].to_u64()) }
         if size == .Some(0) { continue }
         if size.is_none() {
+            if !renames { return [] }
             path = other_path(source, e.oid, mut seed)
             if path.is_empty() || path == e.path { continue }
             size = file_size(source, path)
@@ -527,6 +524,16 @@ priv fn clone_batch(source: str, dest: str, state: str, batch: Vec<Entry>, last:
         let mode: u16 = if e.executable { 0o777 } else { 0o666 }
         jobs.push(CloneJob { index: i, from: std.path.join(source, path), temp, name, bytes: size ?? 0, mode, moved: path != e.path })
     }
+    jobs
+}
+
+// Stage candidates privately. Compare the clone, not its potentially
+// changing source, with the requested blob. Nothing from a dirty source
+// reaches the new working tree until Git confirms its exact object ID.
+priv fn clone_batch(source: str, dest: str, state: str, batch: Vec<Entry>, last: bool, mut seed: Seed)
+    needs { std.sys.Process, std.sys.Fs, Extents, std.tasks.Tasks } fails { Problem, std.sys.IoError } {
+    if batch.is_empty() { return }
+    let jobs = plan_jobs(source, state, batch, true, mut seed)
     let folders = group_jobs(state, dest, batch, mut jobs)?
     // Git writes only disjoint inline paths while we stage and hash
     // private clones. Join both before touching their common parents.
@@ -543,6 +550,11 @@ priv fn clone_batch(source: str, dest: str, state: str, batch: Vec<Entry>, last:
     if attr_free && !auto && !crlf {
         seed.totals.partial_bytes += patch_misses(state, batch, jobs, mut verified)?
     }
+    publish_batch(state, dest, batch, jobs, mut folders, verified, mut seed)?
+}
+
+priv fn publish_batch(state: str, dest: str, batch: Vec<Entry>, jobs: Vec<CloneJob>, mut folders: Vec<Folder>, verified: Verified, mut seed: Seed)
+    needs { std.sys.Fs, Extents } fails { Problem, std.sys.IoError } {
     let files = verified.files
     let expected = folders.len()
     for j in 0..files.len() {
@@ -776,7 +788,7 @@ priv fn registration_lock(common: str) -> std.os.Fd needs { Shell } fails { Prob
 }
 
 priv fn prepare(dest: str, tip: Tip, opt: Add, volume: i32, move listing: Option<str>) -> Prepared
-    needs { Shell, std.tasks.Tasks } fails { Problem, std.sys.IoError } {
+    needs { std.sys.Process, std.sys.Fs, std.tasks.Tasks } fails { Problem, std.sys.IoError } {
     let tree = listing
     if opt.linked && std.sys.Fs.stat(std.path.join(dest, ".git"))?.kind != .File {
         fail Problem { message: "expected a registered worktree at $dest" }
@@ -980,7 +992,9 @@ priv fn checked_source(opt: Add) -> SourceInfo
 }
 
 priv fn add(opt: Add) needs { Shell, Extents, std.tasks.Tasks } fails { Problem, std.sys.IoError } {
-    let info = checked_source(opt)?
+    let (info, hint) = if can_pipeline(opt) {
+        all { checked_source(opt)?, hint_tree() }
+    } else { (checked_source(opt)?, "") }
     let source = info.path.clone()
     let dest = std.sys.Fs.resolve(opt.path)?
     if std.sys.Fs.exists(opt.path)? { fail Problem { message: "destination already exists: ${opt.path}" } }
@@ -990,33 +1004,30 @@ priv fn add(opt: Add) needs { Shell, Extents, std.tasks.Tasks } fails { Problem,
     let oid = info.oid.clone()
     if std.sys.Fs.exists(info.alternates)? { fail Problem { message: "source borrows its Git objects; use a self-contained clone" } }
     let tip = Tip { oid: oid.clone(), branch: opt.branch.clone() }
-    let listing: Option<str> = .None
-    let (dev, initial) = if opt.linked {
+    let (dev, initial, plan, staged) = if opt.linked {
         let lock = registration_lock(info.common)?
         defer std.sys.Fs.close_quiet(move lock)
         let fresh = new_branch(source, opt.branch, oid)?
         let setup = claim_destination(source, dest, opt.copy)?
         errdefer std.sys.Stdio.eprintln(SETUP_FAILED)
-        let (_, tree) = all {
-            register_locked(source, dest, tip, fresh, lock)?,
-            list_tree(source, tip.oid, setup.1, !opt.cones.is_empty())?
-        }
-        listing = tree
-        setup
+        let (prepared, draft) = linked_setup(info, dest, tip, fresh, opt, setup.1, hint, lock)?
+        (setup.0, setup.1, prepared, draft)
     } else {
         let setup = claim_destination(source, dest, opt.copy)?
         errdefer std.sys.Stdio.eprintln(SETUP_FAILED)
         independent(source, dest, tip)?
-        setup
+        let draft: Option<Draft> = .None
+        (setup.0, setup.1, prepare(dest, tip, opt, setup.1, .None)?, draft)
     }
     errdefer std.sys.Stdio.eprintln("bloodtrees: creation failed; inspect the unfinished destination before retrying")
     let volume = initial
-    let plan = prepare(dest, tip, opt, volume, move listing)?
     let state = std.path.join(plan.admin, "bloodtrees")
-    std.sys.Fs.create_dir_mode(state, 0o700)?
+    if staged.is_none() { std.sys.Fs.create_dir_mode(state, 0o700)? }
     if std.sys.Fs.stat(state)?.dev != dev ||
        (std.os.target() == .Linux && volume != 0 && volume_type(state) == 0) { volume = 0 }
-    let totals = populate_checked(source, dest, state, volume, plan, opt, oid)?
+    let totals = if staged is .Some(draft) {
+        finish_draft(source, dest, state, volume, plan, opt, oid, draft)?
+    } else { populate_checked(source, dest, state, volume, plan, opt, oid)? }
     std.sys.Stdio.write_out("$dest\n")?
     record_creation(state, oid, totals)?
 }

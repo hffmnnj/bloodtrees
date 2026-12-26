@@ -1,0 +1,194 @@
+namespace bloodtrees
+
+// A small primary index suggests the tree may fit in a single batch.
+// Its contents never authorize a clone. Avoid an extra tree walk in
+// large repositories, in sparse operations and on copy-only volumes.
+priv fn can_pipeline(opt: Add) -> bool needs { std.sys.Fs, Extents } {
+    if std.os.target() != .Linux || !opt.linked || opt.copy || opt.rev != "HEAD" ||
+       !opt.branch.is_empty() || !opt.cones.is_empty() { return false }
+    let index = std.sys.Fs.stat(".git/index") catch { std.sys.IoError { .. } => return false }
+    index.kind == .File && index.len >= 4096 && index.len <= 24576 && volume_type(".git") == 2
+}
+
+// Run beside rev-parse. HEAD could move between these reads; the
+// independent listing by commit ID below is the authority.
+priv fn hint_tree() -> str needs { std.sys.Process } {
+    let cmd = std.sys.command("git")
+    cmd.args = ["ls-tree", "--full-tree", "-rz", "--end-of-options", "HEAD"]
+    let result = std.sys.run_bytes(cmd, 65536) catch { std.sys.IoError { .. } => return "" }
+    if result.truncated || result.status != .Code(0) { return "" }
+    std.text.from_utf8(result.stdout) ?? ""
+}
+
+priv struct Draft {
+    batch: Vec<Entry>
+    jobs: Vec<CloneJob>
+    folders: Vec<Folder>
+    verified: Verified
+}
+
+priv fn draft_batch(hint: str, oid_len: u64) -> Vec<Entry> {
+    let batch: Vec<Entry> = []
+    let length: u64 = 0
+    for row in hint.split("\0") {
+        if row.is_empty() { continue }
+        let .Some(e) = tree_entry(row, oid_len) else { return [] }
+        length += e.path.len() + 3
+        if length >= 12000 || e.path.len() > 4096 || batch.len() >= 255 ||
+           (std.path.file_name(e.path) ?? "") == ".gitattributes" { return [] }
+        batch.push(e)
+    }
+    batch
+}
+
+// The normal, pinned listing includes blob sizes. Check every other
+// field, in order, before accepting work from the earlier listing.
+priv fn same_batch(tree: Option<str>, oid_len: u64, batch: Vec<Entry>) -> bool {
+    let .Some(listing) = tree else { return false }
+    let i: u64 = 0
+    for row in listing.split("\0") {
+        if row.is_empty() { continue }
+        let .Some(e) = tree_entry(row, oid_len) else { return false }
+        if i >= batch.len() || batch[i].path != e.path || batch[i].oid != e.oid ||
+           batch[i].executable != e.executable { return false }
+        i += 1
+    }
+    i == batch.len()
+}
+
+priv fn register_plan(source: str, dest: str, tip: Tip, fresh: bool, opt: Add, volume: i32, lock: std.os.Fd) -> Prepared
+    needs { std.sys.Process, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { Problem, std.sys.IoError } {
+    let (_, tree) = all {
+        register_locked(source, dest, tip, fresh, lock)?,
+        list_tree(source, tip.oid, volume, !opt.cones.is_empty())?
+    }
+    prepare(dest, tip, opt, volume, move tree)?
+}
+
+// A rejected prediction owns only the exact, stamped candidates that
+// were successfully cloned. Never recursively delete a staging directory.
+priv fn discard_draft(state: str, draft: Draft) needs { std.sys.Fs, Extents } fails { Problem, std.sys.IoError } {
+    directory(state)?
+    for folder in draft.folders { directory(folder.temp)? }
+    for f in draft.verified.files {
+        let name = draft.jobs[f.job].temp
+        if std.sys.Fs.stat(name)? != f.info { fail Problem { message: "changed private candidate: $name" } }
+        std.sys.Fs.remove(name)?
+    }
+    for folder in draft.folders { let _ = publish_linux(folder.temp, state, "", 0)? }
+    let _ = publish_linux(state, state, "", 0)?
+}
+
+priv fn stage_draft(dest: str, state: str, batch: Vec<Entry>, move jobs: Vec<CloneJob>) -> Draft
+    needs { std.sys.Process, std.sys.Fs, Extents, std.tasks.Tasks } fails { Problem, std.sys.IoError } {
+    let folders = group_jobs(state, dest, batch, mut jobs)?
+    let verified = stage_verified(dest, state, batch, jobs, false, false, true, false)?
+    Draft { batch: batch.clone(), jobs, folders, verified }
+}
+
+priv fn linked_setup(info: SourceInfo, dest: str, tip: Tip, fresh: bool, opt: Add, volume: i32, hint: str, lock: std.os.Fd) -> (Prepared, Option<Draft>)
+    needs { Shell, Extents, std.tasks.Tasks } fails { Problem, std.sys.IoError } {
+    let batch = draft_batch(hint, tip.oid.len())
+    if volume != 2 || batch.len() < 64 || volume_type(info.common) != 2 ||
+       std.sys.Fs.exists(std.path.join(info.common, "info/attributes"))? {
+        return (register_plan(info.path, dest, tip, fresh, opt, volume, lock)?, .None)
+    }
+    let (pid, seq) = std.sys.Fs.temp_seed(dest)
+    let state = std.path.join(info.common, "bloodtrees-stage-$pid-$seq")
+    let seed = Seed { auto: false, native_crlf: false, raw: true }
+    // Defer rename searches and their extra Git process until the
+    // registration lock has been released.
+    let jobs = plan_jobs(info.path, state, batch, false, mut seed)
+    let bytes: u64 = 0
+    for job in jobs { bytes += job.bytes }
+    if jobs.len() != batch.len() || bytes < 1048576 || bytes > 16777216 {
+        return (register_plan(info.path, dest, tip, fresh, opt, volume, lock)?, .None)
+    }
+    std.sys.Fs.create_dir_mode(state, 0o700)?
+    errdefer {
+        if std.sys.Fs.exists(state) ?? true { std.sys.Stdio.eprintln("bloodtrees: inspect private stage: $state") }
+    }
+    let id = std.sys.Fs.stat(state)?.file_id()
+    let (setup, draft) = all {
+        registration_result(info.path, dest, tip, fresh, opt, volume, lock),
+        stage_draft(dest, state, batch, jobs.clone())?
+    }
+    let current: Option<std.sys.Stat> = try std.sys.Fs.stat(state)
+    let owned = if current is .Some(dir) { id.is_some() && dir.file_id() == id } else { false }
+    if setup is .Err(problem) {
+        if !owned {
+            std.sys.Stdio.eprintln("bloodtrees: cleanup refused; private stage changed: $state")
+        } else {
+            discard_draft(state, draft) catch {
+                Problem { message } => std.sys.Stdio.eprintln("bloodtrees: cleanup failed: $message"),
+                std.sys.IoError { path, kind } => std.sys.Stdio.eprintln("bloodtrees: cleanup failed: $path ($kind)"),
+            }
+        }
+        fail problem.clone()
+    }
+    if !owned { fail Problem { message: "private stage changed: $state" } }
+    let plan = setup?
+    // An attribute introduced by a hook before preflight is ordinary
+    // configuration. The normal checkout handles it; the final attribute
+    // check still rejects a change after a successful preflight.
+    if !plan.attr_free || volume_type(plan.admin) != 2 || std.sys.Fs.stat(plan.admin)?.dev != std.sys.Fs.stat(state)?.dev {
+        discard_draft(state, draft)?
+        return (plan, .None)
+    }
+    // Adopt the entire private stage without replacing any existing name.
+    // The individual clone stamps are still checked before publication.
+    let adopted = std.path.join(plan.admin, "bloodtrees")
+    if !(publish_linux(state, plan.admin, "bloodtrees", -1) ?? false) {
+        // Some mounts reject no-replace directory moves even with matching
+        // devices. Fall back only if the old name is ours and the new one
+        // was not taken by a concurrent creator.
+        if std.sys.Fs.exists(adopted)? || std.sys.Fs.stat(state)?.file_id() != id {
+            fail Problem { message: "could not safely adopt private stage: $adopted" }
+        }
+        discard_draft(state, draft)?
+        return (plan, .None)
+    }
+    if std.sys.Fs.stat(adopted)?.file_id() != id { fail Problem { message: "private stage changed: $adopted" } }
+    for job in mut draft.jobs { job.temp = std.path.join(adopted, job.name) }
+    for folder in mut draft.folders { folder.temp = std.path.join(adopted, std.path.file_name(folder.temp) ?? "") }
+    (plan, .Some(draft))
+}
+
+// Join both workers even when Git refuses registration. The registration
+// lock is released by register_locked, not by the slower of the workers.
+priv fn registration_result(source: str, dest: str, tip: Tip, fresh: bool, opt: Add, volume: i32, lock: std.os.Fd) -> Result<Prepared, Problem>
+    needs { std.sys.Process, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } {
+    try {
+        .Ok(register_plan(source, dest, tip, fresh, opt, volume, lock)?)
+    } catch {
+        Problem { message } => .Err(Problem { message }),
+        std.sys.IoError { path, kind } => .Err(Problem { message: "$path ($kind)" }),
+    }
+}
+
+priv fn finish_draft(source: str, dest: str, state: str, volume: i32, plan: Prepared, opt: Add, oid: str, draft: Draft) -> Counts
+    needs { std.sys.Process, std.sys.Fs, Extents, std.tasks.Tasks } fails { Problem, std.sys.IoError } {
+    let usable = volume == 2 && plan.attr_free && plan.cfg.raw && !plan.cfg.sparse &&
+        !plan.cfg.native_crlf && draft.verified.raw && draft.verified.files.len() == draft.batch.len() &&
+        same_batch(plan.tree, oid.len(), draft.batch)
+    for i in 0..draft.verified.files.len() {
+        let index = draft.jobs[draft.verified.files[i].job].index
+        if draft.verified.hashes[i] != draft.batch[index].oid { usable = false }
+    }
+    if !usable {
+        discard_draft(state, draft)?
+        std.sys.Fs.create_dir_mode(state, 0o700)?
+        return populate_checked(source, dest, state, volume, plan, opt, oid)?
+    }
+    let seed = Seed { auto: false, native_crlf: false, raw: true }
+    seed.totals.selected = draft.batch.len()
+    let folders = draft.folders.clone()
+    publish_batch(state, dest, draft.batch, draft.jobs, mut folders, draft.verified, mut seed)?
+    let (attrs_ok, _, admin) = all {
+        no_attributes(dest, "", plan.tree),
+        verify_tree_index(dest)?,
+        checked_admin(dest, oid)?
+    }
+    if !attrs_ok || admin != plan.admin { fail Problem { message: "checkout changed during creation" } }
+    seed.totals
+}
