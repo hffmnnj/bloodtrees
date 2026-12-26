@@ -4,7 +4,7 @@ Package {
     toolchain: "0.0.23"
     entry: "bloodtrees.main"
     ffi: Ffi {
-        symbols: ["bt_clone", "bt_source_lengths", "bt_delta", "bt_dedupe", "bt_symlink", "bt_volume", "bt_publish", "bt_exact_count", "bt_pool", "bt_pool_hint"]
+        symbols: ["bt_clone", "bt_source_lengths", "bt_delta", "bt_dedupe", "bt_symlink", "bt_volume", "bt_publish", "bt_exact_count", "bt_pool", "bt_pool_hint", "bt_pool_volume"]
         common: Link { c_sources: ["native/clone.c"] }
     }
 }

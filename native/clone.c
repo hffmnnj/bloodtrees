@@ -336,45 +336,58 @@ struct donor {
     struct stat st;
 };
 
-static int same_block(struct donor *source, const struct stat *target, off_t off,
-                      const unsigned char *bytes, size_t n) {
-    if (source->fd < 0 || source->st.st_dev != target->st_dev ||
-        source->st.st_ino == target->st_ino || off + (off_t)n > source->st.st_size ||
-        (n < pool_block && source->st.st_size != target->st_size)) return 0;
-    unsigned char block[pool_block];
-    return pread(source->fd, block, n, off) == (ssize_t)n && !memcmp(block, bytes, n);
+static int64_t pool_run(int donor, int dst, off_t start, off_t end, int apply) {
+    if (donor < 0) return 0;
+    int64_t len = end - start;
+    if (apply && compare_range(donor, dst, start, len) != len) return -1;
+    return (len + pool_block - 1) & ~(int64_t)(pool_block - 1);
 }
 
 // Use each private allocation at most once, preferring the primary.
 // Matching runs are hints: the kernel compares again at the actual remap.
 static int64_t pool_extent(struct donor donors[2], int dst, const struct stat *st,
                            off_t start, off_t end, int apply) {
-    unsigned char bytes[pool_block];
+    enum { blocks = 8 };
+    unsigned char bytes[blocks * pool_block], source[sizeof bytes];
     int donor = -1;
     int64_t total = 0;
     off_t run = start;
-    for (off_t at = start; ; ) {
-        size_t n = end - at < pool_block ? (size_t)(end - at) : pool_block;
-        int next = -1;
-        if (n) {
-            if (pread(dst, bytes, n, at) != (ssize_t)n) return -1;
-            for (int i = 0; i < 2; i++) {
-                if (same_block(&donors[i], st, at, bytes, n)) { next = donors[i].fd; break; }
+    for (off_t pos = start; pos < end; ) {
+        size_t n = end - pos < (off_t)sizeof bytes ? (size_t)(end - pos) : sizeof bytes;
+        if (pread(dst, bytes, n, pos) != (ssize_t)n) return -1;
+        size_t left = (n + pool_block - 1) / pool_block;
+        int pick[blocks];
+        for (size_t i = 0; i < left; i++) pick[i] = -1;
+        for (int i = 0; i < 2 && left; i++) {
+            const struct donor *d = &donors[i];
+            if (d->fd < 0 || d->st.st_dev != st->st_dev || d->st.st_ino == st->st_ino ||
+                d->st.st_size <= pos) continue;
+            size_t have = d->st.st_size - pos < (off_t)n ? (size_t)(d->st.st_size - pos) : n;
+            // A partial final block can only be shared at the same EOF.
+            if (d->st.st_size != st->st_size) have -= have % pool_block;
+            if (!have) continue;
+            if (pread(d->fd, source, have, pos) != (ssize_t)have) return -1;
+            for (size_t j = 0; j < have; j += pool_block) {
+                size_t len = have - j < pool_block ? have - j : pool_block;
+                if (pick[j / pool_block] < 0 && !memcmp(bytes + j, source + j, len)) {
+                    pick[j / pool_block] = d->fd;
+                    left--;
+                }
             }
         }
-        if (next != donor || at - run >= 16 * 1024 * 1024) {
-            if (donor >= 0) {
-                int64_t len = at - run;
-                if (apply && compare_range(donor, dst, run, len) != len) return -1;
-                total += (len + pool_block - 1) & ~(int64_t)(pool_block - 1);
-            }
-            donor = next;
+        for (size_t j = 0; j < n; j += pool_block) {
+            off_t at = pos + (off_t)j;
+            if (pick[j / pool_block] == donor && at - run < 16 * 1024 * 1024) continue;
+            int64_t size = pool_run(donor, dst, run, at, apply);
+            if (size < 0) return -1;
+            total += size;
+            donor = pick[j / pool_block];
             run = at;
         }
-        if (!n) break;
-        at += n;
+        pos += n;
     }
-    return total;
+    int64_t size = pool_run(donor, dst, run, end, apply);
+    return size < 0 ? -1 : total + size;
 }
 
 // Do not request FIEMAP_FLAG_SYNC on a preview. Inline, compressed,
@@ -459,9 +472,9 @@ done:
 #endif
 }
 
-// A streaming FNV-1a hint partitions dependency versions, even when
-// filenames change. A collision cannot authorize a remap: pool_extent
-// still checks real blocks before the kernel's independent comparison.
+// A word-at-a-time fingerprint partitions dependency versions even when
+// filenames change. It's only a hint. Both pool_extent and the kernel
+// still compare the actual bytes before any remap.
 int64_t bt_pool_hint(const char *path, uint64_t dev, uint64_t inode) {
 #if defined(__linux__)
     struct stat st;
@@ -470,22 +483,45 @@ int64_t bt_pool_hint(const char *path, uint64_t dev, uint64_t inode) {
     int64_t result = -1;
     if (st.st_dev == dev && st.st_ino == inode) {
         unsigned char buf[32768];
-        uint64_t hash = UINT64_C(14695981039346656037);
+        uint64_t hash = st.st_size;
         off_t off = 0;
         while (off < st.st_size) {
-            ssize_t n = pread(fd, buf, sizeof(buf), off);
-            if (n <= 0) break;
-            for (ssize_t i = 0; i < n; i++)
-                hash = (hash ^ buf[i]) * UINT64_C(1099511628211);
+            off_t left = st.st_size - off;
+            size_t n = left < (off_t)sizeof buf ? (size_t)left : sizeof buf;
+            if (pread(fd, buf, n, off) != (ssize_t)n) break;
+            size_t i = 0;
+            for (; i + 8 <= n; i += 8) {
+                uint64_t word;
+                memcpy(&word, buf + i, sizeof word);
+                hash ^= word;
+                hash = ((hash << 27) | (hash >> 37)) * UINT64_C(11400714819323198485);
+            }
+            for (; i < n; i++) hash = (hash ^ buf[i]) * UINT64_C(1099511628211);
             off += n;
         }
-        if (off == st.st_size) result = (int64_t)(hash & INT64_MAX);
+        if (off == st.st_size) result = (int64_t)((hash ^ (hash >> 32)) & INT64_MAX);
     }
     close(fd);
     return result;
 #else
     (void)path; (void)dev; (void)inode;
     return -1;
+#endif
+}
+
+// A read-only survey must distinguish an empty match set from an
+// unsupported volume, even when no file has an eligible donor.
+int bt_pool_volume(const char *path) {
+#if defined(__linux__)
+    struct statfs fs;
+    int fd = open_source(AT_FDCWD, path, O_PATH | O_DIRECTORY | O_CLOEXEC);
+    if (fd < 0) return 0;
+    int supported = !fstatfs(fd, &fs) && fs.f_type == BTRFS_SUPER_MAGIC && fs.f_bsize == pool_block;
+    close(fd);
+    return supported;
+#else
+    (void)path;
+    return 0;
 #endif
 }
 

@@ -1,0 +1,252 @@
+namespace bloodtrees
+
+priv struct Survey {
+    repos: Vec<str> = []
+    under: Vec<str> = []
+    ignored: bool = false
+    json: bool = false
+}
+
+priv fn survey_args(args: Vec<str>) -> Survey needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
+    let opt = Survey {}
+    let i: u64 = 1
+    while i < args.len() {
+        let arg = args[i]
+        if arg == "--include-ignored" && !opt.ignored { opt.ignored = true }
+        else if arg == "--json" && !opt.json { opt.json = true }
+        else if arg == "--repo" || arg == "--under" {
+            i += 1
+            if i >= args.len() || args[i].is_empty() || args[i].starts_with("-") {
+                fail Problem { message: "$arg needs a directory" }
+            }
+            let dir = std.sys.Fs.resolve(args[i])?
+            directory(dir)?
+            if arg == "--repo" { opt.repos.push(dir) } else { opt.under.push(dir) }
+        } else {
+            fail Problem { message: "space is read-only: expected --repo PATH, --under PATH, --include-ignored or --json" }
+        }
+        i += 1
+    }
+    if opt.repos.is_empty() { opt.repos.push(".") }
+    opt
+}
+
+@derive(std.Json)
+priv struct ScopeUsage {
+    name: str
+    matched_bytes: u64 = 0
+    candidates: u64 = 0
+    unavailable: u64 = 0
+}
+
+@derive(std.Json)
+priv struct TreeUsage {
+    path: str
+    matched_bytes: u64 = 0
+    scopes: Vec<ScopeUsage> = []
+    error: str = ""
+}
+
+@derive(std.Json)
+priv struct RepoUsage {
+    primary: str
+    matched_bytes: u64 = 0
+    worktrees: Vec<TreeUsage> = []
+    error: str = ""
+}
+
+@derive(std.Json)
+priv struct SpaceReport {
+    version: u64 = 1
+    complete: bool = true
+    matched_bytes: u64 = 0
+    worktrees: u64 = 0
+    scopes: Vec<ScopeUsage> = []
+    repositories: Vec<RepoUsage> = []
+}
+
+priv fn selected_tree(path: str, under: Vec<str>) -> bool {
+    if under.is_empty() { return true }
+    for dir in under {
+        if path == dir || std.path.is_under_in(std.path.host_flavor(), path, dir) { return true }
+    }
+    false
+}
+
+priv fn survey_volume(path: str) -> bool needs { Extents } {
+    provide { std.mem.Arena } {
+        let dir = std.ffi.CStr.from_str(path) catch { std.Malformed { .. } => return false }
+        Extents.pool_volume(dir) == 1
+    }
+}
+
+priv fn record_scope(mut tree: TreeUsage, name: str, counts: Sharing) {
+    tree.matched_bytes += counts.matched
+    tree.scopes.push(ScopeUsage { name: name.clone(), matched_bytes: counts.matched,
+                                  candidates: counts.candidates, unavailable: counts.unavailable })
+}
+
+// Check the registration at use. One traversal of the ignored directories
+// feeds all three disjoint comparisons, with a separate donor map for each.
+priv fn survey_tree(primary: str, common: str, mut tree: TreeUsage, mut tracked: Pool,
+                    scopes: Vec<str>, mut versions: Vec<Versions>)
+    needs { Shell, Extents, std.tasks.Tasks } fails { Problem, std.sys.IoError } {
+    let path = tree.path.clone()
+    directory(path) catch {
+        std.sys.IoError { kind: .NotFound, .. } => fail Problem { message: "registered checkout directory is missing" },
+        _ => ?,
+    }
+    if !survey_volume(path) { fail Problem { message: "requires Btrfs with 4 KiB blocks and openat2" } }
+    pool_member(path, common)?
+    let files = pool_scan(primary, path, mut tracked, false)?
+    record_scope(mut tree, "tracked", files)
+    if scopes.is_empty() { return }
+    let rows = pool_paths(path, scopes)?
+    for i in 0..scopes.len() {
+        let counts = pool_ignored(path, rows, scopes[i], mut versions[i], false)
+        record_scope(mut tree, scopes[i], counts)
+    }
+}
+
+priv fn survey_repo(common: str, scopes: Vec<str>, mut repo: RepoUsage)
+    needs { Shell, Extents, std.tasks.Tasks } fails { Problem, std.sys.IoError } {
+    if std.path.join(repo.primary, ".git") != common {
+        fail Problem { message: "expected a non-bare primary checkout with its own .git directory" }
+    }
+    directory(common)?
+    if !survey_volume(repo.primary) { fail Problem { message: "requires Btrfs with 4 KiB blocks and openat2" } }
+    if repo.worktrees.is_empty() { return }
+    let tracked = start_pool(repo.primary, "")?
+    let versions: Vec<Versions> = []
+    for _ in scopes { versions.push(Versions {}) }
+    for tree in mut repo.worktrees {
+        survey_tree(repo.primary, common, mut tree, mut tracked, scopes, mut versions) catch {
+            Problem { message } => tree.error = message,
+            std.sys.IoError { path, kind } => tree.error = "$path ($kind)",
+        }
+        repo.matched_bytes += tree.matched_bytes
+    }
+}
+
+priv struct Registry {
+    common: str
+    paths: Vec<str>
+}
+
+priv fn registry(dir: str) -> Registry needs { std.sys.Fs, std.sys.Process }
+    fails { Problem, std.sys.IoError } {
+    let paths = listed(dir)?
+    if paths.is_empty() { fail Problem { message: "no primary checkout for $dir" } }
+    let root = git_path(dir, ["--no-optional-locks", "-c", "core.fsmonitor=false",
+                              "rev-parse", "--path-format=absolute", "--git-common-dir"])?
+    Registry { common: std.sys.Fs.resolve(root)?, paths }
+}
+
+priv fn survey(options: Survey) -> SpaceReport
+    needs { Shell, Extents, std.tasks.Tasks } fails { Problem } {
+    let report = SpaceReport {}
+    let scopes: Vec<str> = if options.ignored { ["node_modules", "target", "build"] } else { [] }
+    report.scopes.push(ScopeUsage { name: "tracked" })
+    for scope in scopes { report.scopes.push(ScopeUsage { name: scope.clone() }) }
+    let seen: Set<str> = Set.new()
+    for dir in options.repos {
+        let entry = registry(dir) catch {
+            Problem { message } => {
+                report.complete = false
+                report.repositories.push(RepoUsage { primary: dir.clone(), error: message })
+                continue
+            },
+            std.sys.IoError { path, kind } => {
+                report.complete = false
+                report.repositories.push(RepoUsage { primary: dir.clone(), error: "$path ($kind)" })
+                continue
+            },
+        }
+        let base = entry.paths[0].clone()
+        let common = entry.common.clone()
+        if seen.contains(common) { fail Problem { message: "duplicate repository: $dir" } }
+        let _ = seen.insert(common.clone())
+        let repo = RepoUsage { primary: base.clone() }
+        entry.paths.sort()
+        let previous = ""
+        for path in entry.paths {
+            if path != base && selected_tree(path, options.under) {
+                if previous == path { repo.error = "duplicate worktree registration: $path"; continue }
+                repo.worktrees.push(TreeUsage { path: path.clone() })
+                previous = path.clone()
+            }
+        }
+        survey_repo(common, scopes, mut repo) catch {
+            Problem { message } => repo.error = message,
+            std.sys.IoError { path, kind } => repo.error = "$path ($kind)",
+        }
+        if !repo.error.is_empty() { report.complete = false }
+        report.worktrees += repo.worktrees.len()
+        for tree in repo.worktrees {
+            if !tree.error.is_empty() { report.complete = false }
+            for i in 0..tree.scopes.len() {
+                let row = tree.scopes[i]
+                report.scopes[i].matched_bytes += row.matched_bytes
+                report.scopes[i].candidates += row.candidates
+                report.scopes[i].unavailable += row.unavailable
+                if row.unavailable > 0 { report.complete = false }
+            }
+        }
+        report.matched_bytes += repo.matched_bytes
+        report.repositories.push(repo)
+    }
+    report
+}
+
+priv fn space_size(bytes: u64) -> str {
+    if bytes < 1024 { return "$bytes B" }
+    let unit = "KiB"
+    let scale: u64 = 1024
+    if bytes >= 1048576 { unit = "MiB"; scale = 1048576 }
+    if bytes >= 1073741824 { unit = "GiB"; scale = 1073741824 }
+    let hundredths = (bytes % scale * 100 + scale / 2) / scale
+    let pad = if hundredths % 100 < 10 { "0" } else { "" }
+    "${bytes / scale + hundredths / 100}.$pad${hundredths % 100} $unit"
+}
+
+// Keep a path or a Git diagnostic on one line, even with terminal controls.
+priv fn display_field(text: str) -> str {
+    for i in 0..text.len() {
+        if text.byte(i) < 32 || text.byte(i) == 127 { return std.json.encode(text) }
+    }
+    text.clone()
+}
+
+priv fn print_space(report: SpaceReport) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    for repo in report.repositories {
+        std.sys.Stdio.write_out("${display_field(repo.primary)}  ${space_size(repo.matched_bytes)} · ${repo.worktrees.len()} linked\n")?
+        if !repo.error.is_empty() { std.sys.Stdio.write_out("  ! ${display_field(repo.error)}\n")? }
+        for tree in repo.worktrees {
+            if tree.scopes.is_empty() && !tree.error.is_empty() {
+                std.sys.Stdio.write_out("  ! ${display_field(tree.path)}: ${display_field(tree.error)}\n")?
+                continue
+            }
+            std.sys.Stdio.write_out("  ${space_size(tree.matched_bytes)}  ${display_field(tree.path)}\n")?
+            if !tree.error.is_empty() { std.sys.Stdio.write_out("    ! ${display_field(tree.error)}\n")? }
+        }
+    }
+    let kind = if report.complete { "Estimate" } else { "Partial estimate" }
+    for row in report.scopes {
+        std.sys.Stdio.write_out("${row.name}  ${space_size(row.matched_bytes)} · ${row.candidates} candidates · ${row.unavailable} unavailable\n")?
+    }
+    std.sys.Stdio.write_out("$kind: ${space_size(report.matched_bytes)} (${report.matched_bytes} matching private bytes) across ${report.worktrees} linked worktrees\n")?
+    std.sys.Stdio.write_out("Read-only. Snapshots and shared extents can limit actual space reclaimed.\n")?
+}
+
+priv fn space(args: Vec<str>) -> u8 needs { Shell, Extents, std.tasks.Tasks } fails { Problem, std.sys.IoError } {
+    if std.os.target() != .Linux { fail Problem { message: "space needs Linux Btrfs" } }
+    let options = survey_args(args)?
+    let report = survey(options)?
+    if options.json { std.sys.Stdio.write_out("${std.json.encode(report)}\n")? }
+    else { print_space(report)? }
+    if !report.complete {
+        std.sys.Stdio.eprintln("bloodtrees: some files or worktrees were unavailable; estimate is partial")
+        return 1
+    }
+    0
+}

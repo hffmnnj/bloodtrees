@@ -10,6 +10,7 @@ priv shareable extern service Extents {
     fn dedupe(src: std.ffi.CStr, dest: std.ffi.CStr, dev: u64, inode: u64, links: u64) -> i64 = "bt_dedupe"
     fn pool(primary: std.ffi.CStr, peer: std.ffi.CStr, dest: std.ffi.CStr, dev: u64, inode: u64, apply: i32) -> i64 = "bt_pool"
     fn pool_hint(path: std.ffi.CStr, dev: u64, inode: u64) -> i64 = "bt_pool_hint"
+    fn pool_volume(path: std.ffi.CStr) -> i32 = "bt_pool_volume"
     fn link(target: std.ffi.CStr, dest: std.ffi.CStr, directory: i32) -> i32 = "bt_symlink"
 }
 
@@ -35,6 +36,7 @@ bloodtrees (btree)   independent, space-efficient Git checkouts
   bloodtrees git <git arguments>
   bloodtrees compact [--against PATH] [--build] [--apply]
   bloodtrees compact --pool PATH [PATH...] [--dependencies|--artifacts[=build]] [--apply]
+  bloodtrees space [--repo PATH]... [--under PATH]... [--include-ignored] [--json]
   bloodtrees convert --to standalone NEW_PATH [--apply]
   bloodtrees convert --to worktree NEW_PATH --repo PRIMARY [--apply]
       [--branch NAME|--detach] [--include-ignored]
@@ -43,6 +45,7 @@ bloodtrees (btree)   independent, space-efficient Git checkouts
   bloodtrees clean [--apply]
 
 Use worktree for native Git semantics, or add for clone-first creation.
+space is a read-only estimate for registered worktrees on Linux Btrfs.
 run isolates build output. clean, compact and convert default to previews.
 """
 
@@ -104,6 +107,7 @@ priv fn dispatch(args: Vec<str>) -> u8 needs { Shell, Extents, std.sys.ProcSys, 
         compact(args)?
         return 0
     }
+    if args[0] == "space" { return space(args)? }
     if args[0] == "convert" {
         convert(conversion(args)?)?
         return 0

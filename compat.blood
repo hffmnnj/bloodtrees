@@ -52,7 +52,8 @@ priv fn forward_git(start: u64, worktree: bool, resume: bool) -> u8 needs { Shel
 
 priv fn listed(cwd: str) -> Vec<str> needs { std.sys.Process } fails { Problem, std.sys.IoError } {
     let paths: Vec<str> = []
-    for field in git(cwd, ["worktree", "list", "--porcelain", "-z"])?.split("\0") {
+    for field in git(cwd, ["--no-optional-locks", "-c", "core.fsmonitor=false",
+                           "worktree", "list", "--porcelain", "-z"])?.split("\0") {
         if field.starts_with("worktree ") { paths.push(field[9..field.len()].clone()) }
     }
     paths

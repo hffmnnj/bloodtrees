@@ -109,6 +109,26 @@ For a fresh checkout, btree gets the pinned blob from Git and writes just the di
 
 In a live checkout, btree never writes patches. The pre-delta binary could spend all 127 kernel comparisons per 16 MiB repeatedly subdividing mismatched ranges. Now it tries the whole window once, then scans a miss for matching 4 KiB runs and submits at most the 126 longest to `FIDEDUPERANGE`. Only the kernel can approve a remap. The dirty-file regression test verifies the private bytes fell from 16 MiB to 256 KiB and checks both files, their inodes, Git status and both indexes. The extent counter cannot tell how much storage snapshots or partly referenced physical allocations retain.
 
+## Estimate savings
+
+`btree space` uses the same comparisons as `compact --pool` with changes disabled. The primary supplies tracked files. Linked checkouts are processed in sorted path order and can supply blocks to later checkouts. `--include-ignored` adds three separate comparisons, one per output category. No match crosses a repository or category boundary.
+
+Use a non-bare repository with its own `.git` directory and a Linux Btrfs filesystem with 4 KiB blocks and `openat2`. Pass `--repo` once per repository or omit it to inspect the current one. `--under` takes an existing directory relative to the caller or an absolute path. Overlapping roots select each checkout once. A checkout may itself be the root. No checkout selected means a zero estimate.
+
+```sh
+btree space --under /var/tmp --include-ignored --json > estimate.json
+```
+
+The version 1 JSON object reports `complete`, `matched_bytes`, `worktrees` (the selected count), `scopes` and `repositories`. Each repository includes its primary and an array of worktrees. Each worktree includes a path, matched bytes and scope results. Each scope reports `name`, `matched_bytes`, `candidates` and `unavailable`. `error` on a repository or worktree explains a skipped scan. Check **both** the exit code and `complete` before using the totals. Bad arguments can fail before producing JSON.
+
+This is a live scan, not a snapshot. It does not flush pending writes, prune stale entries or run a build. A file can change or disappear between enumeration and comparison. Inline data, hard links, shared or compressed destination mappings and metadata are outside this estimate. Snapshots can keep even a matched extent allocated.
+
+Run `TMPDIR=/path/on/btrfs python3 tests/space.py ./bloodtrees`. This [test](../tests/space.py) compares the report with all four explicit previews, checks that data, inodes, timestamps, indexes and extents haven't changed, then applies only to a disposable fixture. Its predicted 11 MiB matches the measured reduction in the union of file extents including donors. A second survey finds zero remaining matches.
+
+The [example](estimate.json) contains only the summary fields of this fixture’s pre-compaction JSON. Regenerate the [chart](../art/space.svg) with `ldc2 -run art/space.d < bench/estimate.json > art/space.svg`. For your own repos, keep the full report private: it contains absolute paths. The chart also accepts partial reports and labels them as such.
+
+The matcher reads 32 KiB at a time but picks the donor independently for each 4 KiB block. [Boundary test](../tests/pool_ranges.py): `python3 tests/pool_ranges.py ./bloodtrees` checks switches within and across read windows, an unaligned shorter file, a matching partial EOF and a run longer than the 16 MiB remap limit. Both the original and batched readers predicted and shared 25,595,904 bytes. The test measures each file's private blocks by subtracting the other files' extent union from the combined union. Looking at the donor’s `btrfs du` exclusive count alone can miss private blocks in partially shared extents.
+
 ## Pool existing worktrees
 
 [Raw data](pool.json) · [Harness](pool.py) · [Safety checks](../tests/pool.py) · [Earlier three-scope run](https://github.com/hffmnnj/bloodtrees/blob/80dfdb1e072fca4eb9cade0b39094af4472befc6/bench/pool.json)

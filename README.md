@@ -10,7 +10,7 @@ btree wt list                                   # visible to Git and your IDE
 
 `btree` is short for `bloodtrees`. Both names accept every command.
 
-[Install](#install) · [Benchmarks](#the-race) · [Pool worktrees](#pool-existing-worktrees) · [Switch from Git](#switch-from-git) · [Convert](#convert-a-checkout) · [Builds](#builds) · [Platforms](#platforms)
+[Install](#install) · [Benchmarks](#the-race) · [Estimate savings](#estimate-savings) · [Pool worktrees](#pool-existing-worktrees) · [Switch from Git](#switch-from-git) · [Convert](#convert-a-checkout) · [Builds](#builds) · [Platforms](#platforms)
 
 ## The race
 
@@ -32,7 +32,7 @@ btree wt list                                   # visible to Git and your IDE
 
 ![Time saved versus the fastest rival. The previous build won eight comparisons. The pipelined build won seven.](art/repeat.svg)
 
-`btree` won **7 of 10 comparisons** and **41 of 60 rounds**. It won all six races against stock Git and git twig, including [forced copies](bench/medium-copy.json) and [tmpfs](bench/tmpfs.json). In the four races below, **four-worker Git won on large, small and medium files**. `btree` won on mixed files.
+The [measured build](https://github.com/hffmnnj/bloodtrees/tree/283b548d0194a5acc7f67ba0d35f9718a34f3618) won **7 of 10 comparisons** and **41 of 60 rounds**. It won all six races against stock Git and git twig, including [forced copies](bench/medium-copy.json) and [tmpfs](bench/tmpfs.json). In the four races below, **four-worker Git won on large, small and medium files**. `btree` won on mixed files.
 
 The [previous run](bench/confirmation.json) had 8 wins and 44 rounds. This time one large checkout took 1.29 seconds. On small files, just 1.36 ms separated the best two totals. A [side-by-side experiment](bench/README.md#starting-private-clones-during-registration) found starting clones earlier cut median creation from 20.63 to 16.59 ms on settled medium files. Freshly written files were much slower.
 
@@ -69,6 +69,35 @@ The [latest](bench/space.json) and [earlier](bench/confirmation.json) four-way s
 - **Existing worktrees:** compacting a dirty Git checkout reduced its 64 MiB to **64 KiB** without replacing an inode or changing Git status.
 
 [Storage samples](bench/linux-btrfs.json) · [Measurement details](bench/README.md) · [Benchmark script](bench/run.py)
+
+## Estimate savings
+
+On Linux Btrfs, run `btree space` from a primary or linked checkout. It compares the private blocks in your registered worktrees. It never applies changes.
+
+```sh
+btree space                              # tracked files
+btree space --include-ignored            # also node_modules, target and build
+btree space --repo ~/src/api --repo ~/src/web --under /var/tmp --json
+```
+
+`--under` filters **where the worktrees live**, not which files to check inside them. Repeat it to include multiple locations. Bloodtrees asks each repository for its worktrees rather than searching a shared temporary directory.
+
+The estimate counts matching private allocations, not guaranteed free space. If a registration is stale or a comparison fails, the report flags the partial result and exits nonzero. [How the report works](bench/README.md#estimate-savings)
+
+<details>
+<summary>Make a chart without sharing your paths</summary>
+
+This [two-worktree test](tests/space.py) predicted **11 MiB**. After compaction, the measured file extents shrank by exactly 11 MiB.
+
+![Test fixture with 6 MiB of matching tracked blocks, 3 MiB of dependencies and 2 MiB of build outputs.](art/space.svg)
+
+From the Bloodtrees source directory, use [LDC](https://github.com/ldc-developers/ldc) to draw your own report. The [renderer](art/space.d) only includes aggregate counts, never names or paths.
+
+```sh
+btree space --repo ~/src/api --include-ignored --json | ldc2 -run art/space.d > space.svg
+```
+
+</details>
 
 ## Pool existing worktrees
 

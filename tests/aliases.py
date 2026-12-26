@@ -30,6 +30,14 @@ def main():
     check(["--version"])
     check(["--help"])
     check(["unknown-command"], valid=False)
+    check(["space", "--apply"], valid=False)
+    survey = run([long, "space", "--json"], repo)
+    if survey.returncode == 0:
+        data = json.loads(survey.stdout)
+        assert data["complete"] and data["worktrees"] == data["matched_bytes"] == 0
+    else:
+        assert b"Btrfs" in survey.stdout + survey.stderr, show(survey)
+    check(["space", "--json"], valid=survey.returncode == 0)
     check(["-C", str(repo), "worktree", "list", "--porcelain", "-z"], reference=GIT)
     check(["worktree", "list", "--bogus-aliases"], valid=False, reference=GIT)
 

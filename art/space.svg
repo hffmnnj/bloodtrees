@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1184 646" role="img" aria-labelledby="title desc">
+<title id="title">Bloodtrees: STORAGE ESTIMATE</title>
+<desc id="desc">11.00 MiB of matching private data across 2 linked worktrees. This is not guaranteed free space.</desc>
+<rect width="1184" height="646" rx="24" fill="#171210"/>
+<g font-family="DejaVu Sans, Arial, sans-serif" fill="#f6ecdc">
+<text x="48" y="56" fill="#ff6648" font-weight="700" font-size="20" letter-spacing="2">BLOODTREES   /   STORAGE ESTIMATE</text>
+<text x="1136" y="56" text-anchor="end" fill="#cfab93" font-size="21">Linux   /   Btrfs</text>
+<text x="44" y="148" font-weight="700" font-size="75">11.00 MiB</text>
+<text x="48" y="191" font-size="25" fill="#cfab93">of matching private blocks</text>
+<text x="1136" y="135" text-anchor="end" font-size="34" font-weight="700">2 linked worktrees</text>
+<text x="1136" y="185" text-anchor="end" font-size="23" fill="#cfab93">11 candidate comparisons</text>
+<path d="M48 225H1136" stroke="#58392c" stroke-width="2"/>
+<g transform="translate(48 257)">
+<text y="31" font-size="24" font-weight="600">Tracked files</text>
+<rect x="227" y="4" width="538" height="34" rx="5" fill="#31221d"/>
+<rect x="227" y="4" width="293.455" height="34" rx="5" fill="#ff6648"/>
+<text x="880" y="30" font-size="22" text-anchor="end" fill="#ff6648">54.5%</text>
+<text x="1088" y="30" font-weight="600" font-size="24" text-anchor="end">6.00 MiB</text>
+</g>
+<g transform="translate(48 336)">
+<text y="31" font-size="24" font-weight="600">Dependencies</text>
+<rect x="227" y="4" width="538" height="34" rx="5" fill="#31221d"/>
+<rect x="227" y="4" width="146.727" height="34" rx="5" fill="#f8ad57"/>
+<text x="880" y="30" font-size="22" text-anchor="end" fill="#f8ad57">27.3%</text>
+<text x="1088" y="30" font-weight="600" font-size="24" text-anchor="end">3.00 MiB</text>
+</g>
+<g transform="translate(48 415)">
+<text y="31" font-size="24" font-weight="600">target</text>
+<rect x="227" y="4" width="538" height="34" rx="5" fill="#31221d"/>
+<rect x="227" y="4" width="48.909" height="34" rx="5" fill="#f3dfab"/>
+<text x="880" y="30" font-size="22" text-anchor="end" fill="#f3dfab">9.1%</text>
+<text x="1088" y="30" font-weight="600" font-size="24" text-anchor="end">1.00 MiB</text>
+</g>
+<g transform="translate(48 494)">
+<text y="31" font-size="24" font-weight="600">build</text>
+<rect x="227" y="4" width="538" height="34" rx="5" fill="#31221d"/>
+<rect x="227" y="4" width="48.909" height="34" rx="5" fill="#91c5b1"/>
+<text x="880" y="30" font-size="22" text-anchor="end" fill="#91c5b1">9.1%</text>
+<text x="1088" y="30" font-weight="600" font-size="24" text-anchor="end">1.00 MiB</text>
+</g>
+<path d="M48 565H1136" stroke="#58392c" stroke-width="2"/>
+<text x="48" y="614" font-size="20" fill="#cfab93">Read-only preview. Snapshots and shared extents can limit actual space reclaimed.</text>
+</g></svg>
