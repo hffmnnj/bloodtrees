@@ -92,13 +92,14 @@ The primary is read-only. Earlier worktrees in the list can supply blocks to lat
 ```sh
 btree compact --pool ../review ../feature --dependencies   # node_modules
 btree compact --pool ../review ../feature --artifacts      # target
+btree compact --pool ../review ../feature --artifacts=build  # build
 ```
 
 The dependency pass finds renamed files across installs. Three test installations took **12 MiB before and 4 MiB + 4 KiB after**. The extra block held a local patch.
 
-The artifact pass also compares Rust incremental caches that grew between builds. Six test graphs went from **13.50 MiB to 7.51 MiB**. Nothing was deleted, and neither build had to trust the other's cached results.
+The `target` pass also compares Rust incremental caches that grew between builds. Six test graphs went from **13.50 MiB to 7.51 MiB**. The `build` pass finds duplicates in directories such as `app/build/classes`, even after a rename. Neither pass deletes files or treats another checkout's build as valid.
 
-Pause builds and installs before adding `--apply`. The two ignored-file modes start at 2 KiB. A path under both directories belongs only to the dependency pass. All three modes skip symlinks, hard links, inline data, compressed destination mappings and blocks already shared. If a file becomes unavailable, earlier matches may already have been shared.
+Pause builds and installs before adding `--apply`. Ignored-file modes start at 2 KiB. Nested paths count once: `node_modules` takes priority over `target`, then `build`. All modes skip symlinks, hard links, inline data, compressed destination mappings and blocks already shared. If a file becomes unavailable, earlier matches may already have been shared.
 
 ## Install
 

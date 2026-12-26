@@ -77,6 +77,8 @@ priv struct Versions {
     by_contents: Map<str, str> = Map.new()
     by_name: Map<str, str> = Map.new()
     sessions: Map<str, str> = Map.new()
+    pending: Map<str, InstalledFile> = Map.new()
+    repeated: Set<str> = Set.new()
 }
 
 priv fn content_hint(file: InstalledFile) -> i64 needs { Extents } {
@@ -141,8 +143,18 @@ priv fn incremental(file: InstalledFile, mut sources: Versions, apply: bool, mut
     let _ = sources.sessions.insert(key, file.path.clone())
 }
 
-// Git must classify the path as untracked and ignored. Give node_modules
-// priority over target so even nested installs belong to just one pass.
+// Git must classify the path as untracked and ignored. At any nesting
+// depth the priority is node_modules, target, then build. Each file is
+// eligible in exactly one pass, even in target/debug/build or build/target.
+priv fn in_scope(name: str, scope: str) -> bool {
+    if !name.starts_with("$scope/") && !name.contains("/$scope/") { return false }
+    if scope == "node_modules" { return true }
+    if name.starts_with("node_modules/") || name.contains("/node_modules/") ||
+       name.ends_with(".lock") || name.ends_with(".part.bin") { return false }
+    if scope == "build" && (name.starts_with("target/") || name.contains("/target/")) { return false }
+    true
+}
+
 priv fn pool_ignored(path: str, scope: str, mut sources: Versions, apply: bool) -> Sharing
     needs { Shell, Extents, std.tasks.Tasks } fails { Problem, std.sys.IoError } {
     let rows = git(path, ["--no-optional-locks", "-c", "core.fsmonitor=false", "ls-files",
@@ -151,10 +163,7 @@ priv fn pool_ignored(path: str, scope: str, mut sources: Versions, apply: bool) 
     let files: Vec<InstalledFile> = []
     let result = Sharing {}
     for name in rows {
-        if !name.starts_with("$scope/") && !name.contains("/$scope/") { continue }
-        if scope == "target" && (name.starts_with("node_modules/") || name.contains("/node_modules/") ||
-                                 name.ends_with(".lock") || name.ends_with(".part.bin")) { continue }
-        if !relative_name(name) { continue }
+        if !in_scope(name, scope) || !relative_name(name) { continue }
         let dest = std.path.join(path, name)
         let st = std.sys.Fs.stat(dest) catch { std.sys.IoError { .. } => continue }
         if st.kind != .File || st.len < 2048 || st.nlink != 1 || st.inode == 0 { continue }
@@ -164,8 +173,22 @@ priv fn pool_ignored(path: str, scope: str, mut sources: Versions, apply: bool) 
             incremental(file, mut sources, apply, mut result)
             continue
         }
+        // Both ordinary matching keys require the same device and size.
+        // Defer large reads until a second candidate exists. The first
+        // file is still the donor, even if it came from an earlier tree.
+        if st.len >= 262144 {
+            let size = "${st.dev}:${st.len}"
+            if !sources.repeated.contains(size) {
+                let .Some(first) = sources.pending.remove(size) else {
+                    let _ = sources.pending.insert(size, move file)
+                    continue
+                }
+                let _ = sources.repeated.insert(size)
+                files.push(first)
+            }
+        }
         files.push(move file)
-        if files.len() == 128 {
+        if files.len() >= 128 {
             version_batch(files, mut sources, apply, mut result)
             files.clear()
         }
@@ -228,8 +251,9 @@ priv fn compact_pool(args: Vec<str>) needs { Shell, Extents, std.tasks.Tasks } f
         if arg == "--apply" && !apply { apply = true; continue }
         if arg == "--dependencies" && scope.is_empty() { scope = "node_modules"; continue }
         if arg == "--artifacts" && scope.is_empty() { scope = "target"; continue }
+        if arg == "--artifacts=build" && scope.is_empty() { scope = "build"; continue }
         if arg.starts_with("-") || arg.is_empty() {
-            fail Problem { message: "usage: bloodtrees compact --pool PATH [PATH...] [--dependencies|--artifacts] [--apply]" }
+            fail Problem { message: "usage: bloodtrees compact --pool PATH [PATH...] [--dependencies|--artifacts[=build]] [--apply]" }
         }
         let path = std.sys.Fs.resolve(arg)?
         if path == base || !paths.contains(path) || targets.contains(path) {

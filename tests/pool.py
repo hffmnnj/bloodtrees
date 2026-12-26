@@ -228,6 +228,8 @@ def checks(binary, scratch):
         ("missing later", ["compact", "--pool", w1, str(scratch / "no-such-wt"), "--apply"]),
         ("build", ["compact", "--pool", w1, "--build", "--apply"]),
         ("overlapping", ["compact", "--pool", w1, "--dependencies", "--artifacts", "--apply"]),
+        ("two outputs", ["compact", "--pool", w1, "--artifacts", "--artifacts=build", "--apply"]),
+        ("unknown output", ["compact", "--pool", w1, "--artifacts=cache", "--apply"]),
         ("against", ["compact", "--pool", w1, "--against", w2, "--apply"]),
         ("build against", ["compact", "--pool", w1, "--build", "--against", w2, "--apply"]),
     ]
@@ -299,7 +301,7 @@ def check_dependencies(binary, scratch):
     repo = scratch / "packages"
     repo.mkdir()
     run(repo, "git", "init", "-qb", "main")
-    (repo / ".gitignore").write_text("node_modules/\ncache/\ntarget/\n")
+    (repo / ".gitignore").write_text("node_modules/\ncache/\ntarget/\nbuild/\n")
     data = payload("dependency", SIZE)
     tracked = "node_modules/tracked/file.js"
     (repo / tracked).parent.mkdir(parents=True)
@@ -368,6 +370,35 @@ def check_dependencies(binary, scratch):
     require(exclusive([output, copy]) == 0, "renamed output was not shared")
     require(exclusive(protected) == len(protected) * SIZE, "touched excluded output or nested dependency")
     require(b"0 matching private bytes" in must(binary, repo, *args).stdout, "second artifact preview")
+
+    output_a = a / "build/out/demo.class"
+    output_b = b / "app/build/generated/demo.class"
+    protected = [
+        b / name
+        for name in (
+            "build/target/out",
+            "target/build/out",
+            "build/node_modules/out",
+            "node_modules/build/out",
+            "build/coordinator.lock",
+            "build/build.part.bin",
+            "other/building/out",
+        )
+    ]
+    checks = [output_a, output_b, *protected]
+    for path in checks:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+    original = [record(p) for p in checks]
+    require(exclusive(checks) == len(checks) * SIZE, "unexpected build sharing")
+    args = ["compact", "--pool", a, b, "--artifacts=build"]
+    require(f"Preview only: {SIZE} ".encode() in must(binary, repo, *args).stdout, "build preview")
+    require(exclusive(checks) == len(checks) * SIZE, "build preview mutated files")
+    must(binary, repo, *args, "--apply")
+    require([record(p) for p in checks] == original, "build contents or identities changed")
+    require(exclusive([output_a, output_b]) == 0, "build directories not pooled")
+    require(exclusive(protected) == len(protected) * SIZE, "nested or unrelated output remapped")
+    require(b"0 matching private bytes" in must(binary, repo, *args).stdout, "second build preview")
 
 
 def check_missing_donor(binary, scratch):

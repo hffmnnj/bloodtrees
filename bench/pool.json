@@ -1,7 +1,7 @@
 {
   "host": "Linux-7.2.6-arch2-1-x86_64-with-glibc2.44",
   "git": "git version 2.55.0",
-  "binary_sha256": "0cbf965cf63c796b4347719e317ba99a55f34324ecc30303b837d0bd071bb6d2",
+  "binary_sha256": "25a8aa06ec6a27e2b7906f0601104d7d22788bd09fc637ff1d4e9d998f76e68f",
   "primary": "4d7a87622deb7c05d605555c93126b90bdf7c2dc",
   "siblings": [
     "4d213bc753ef633eb2ec0d427c3dc493a72db8c9",
@@ -28,5 +28,12 @@
     "after_bytes": 7876608,
     "preview_bytes": 6279168,
     "remapped_bytes": 6279168
+  },
+  "build": {
+    "files": 6,
+    "before_bytes": 9449472,
+    "after_bytes": 7352320,
+    "preview_bytes": 2097152,
+    "remapped_bytes": 2097152
   }
 }

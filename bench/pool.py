@@ -134,18 +134,6 @@ def measure(binary, root):
             packages.append(path)
     with packages[-1].open("r+b") as stream:
         stream.write(payload("patch", 4096))
-    package_stamps = [(p.stat().st_ino, digest(p.read_bytes())) for p in packages]
-    before = unique(packages)
-    require("Preview only: 0 matching private bytes" in run(source, *pool), "ignored files in tracked pool")
-    deps = [*pool, "--dependencies"]
-    estimate = int(re.search(r"Preview only: (\d+) matching private bytes", run(source, *deps))[1])
-    require(unique(packages) == before, "dependency preview changed extents")
-    applied = int(re.search(r"Remapped (\d+) matching private bytes", run(source, *deps, "--apply"))[1])
-    after = unique(packages)
-    require(estimate == applied == before - after == 8 * 2**20 - 4096, "wrong dependency savings")
-    require(package_stamps == [(p.stat().st_ino, digest(p.read_bytes())) for p in packages], "changed package")
-    require(identity == snapshot() and unique(paths) == final, "dependency pass changed tracked files")
-
     # Cargo names each session separately. The next graph is larger
     # and differs by one block within the common prefix.
     graphs = []
@@ -158,21 +146,53 @@ def measure(binary, root):
             path.parent.mkdir(parents=True)
             path.write_bytes(data)
             graphs.append(path)
-    graph_stamps = [(p.stat().st_ino, p.stat().st_mtime_ns, digest(p.read_bytes())) for p in graphs]
-    graph_before = unique(graphs)
-    require("Preview only: 0 matching private bytes" in run(source, *deps), "cache in dependency pool")
-    artifacts = [*pool, "--artifacts"]
-    expected = int(re.search(r"Preview only: (\d+) matching private bytes", run(source, *artifacts))[1])
-    require(unique(graphs) == graph_before, "artifact preview changed extents")
-    actual = int(re.search(r"Remapped (\d+) matching private bytes", run(source, *artifacts, "--apply"))[1])
-    graph_after = unique(graphs)
-    require(expected == actual == graph_before - graph_after == 3 * (2**21 - 4096), "cache sharing")
-    require(
-        graph_stamps == [(p.stat().st_ino, p.stat().st_mtime_ns, digest(p.read_bytes())) for p in graphs],
-        "cache identity changed",
-    )
-    require("Preview only: 0 matching private bytes" in run(source, *artifacts), "second cache preview")
-    require(identity == snapshot() and unique(paths) == final and unique(packages) == after, "scope overlap")
+    outputs = []
+    for i, tree in enumerate(siblings):
+        folder = tree / "build/classes"
+        folder.mkdir()
+        for name, size in [("common", 1 << 20), ("unique", (2 << 20) + i * 4096)]:
+            obj = folder / f"{name}-{i}.o"
+            obj.write_bytes(payload(name if name == "common" else f"{name}-{i}", size))
+            outputs.append(obj)
+    # Create every scope before the first preview. A path in multiple
+    # directories must count once, even before any ranges are shared.
+    scopes = {"--dependencies": packages, "--artifacts": graphs, "--artifacts=build": outputs}
+    require("Preview only: 0 matching private bytes" in run(source, *pool), "ignored files in tracked pool")
+
+    def stamps():
+        return [
+            (p.stat().st_ino, p.stat().st_mtime_ns, digest(p.read_bytes()))
+            for group in scopes.values()
+            for p in group
+        ]
+
+    def sizes():
+        return {mode: unique(group) for mode, group in scopes.items()}
+
+    original = stamps()
+    expected = sizes()
+
+    def measure_scope(mode, goal):
+        args = [*pool, mode]
+        before = expected[mode]
+        estimate = int(re.search(r"Preview only: (\d+) matching private bytes", run(source, *args))[1])
+        require(estimate == goal and sizes() == expected, f"{mode}: incorrect or mutating preview")
+        actual = int(re.search(r"Remapped (\d+) matching private bytes", run(source, *args, "--apply"))[1])
+        expected[mode] -= goal
+        require(actual == goal and sizes() == expected, f"{mode}: wrong extent reduction or scope overlap")
+        require(
+            stamps() == original and identity == snapshot() and unique(paths) == final,
+            f"{mode}: checkout changed",
+        )
+        require("Preview only: 0 matching private bytes" in run(source, *args), f"{mode}: not idempotent")
+        return dict(
+            files=len(scopes[mode]),
+            before_bytes=before,
+            after_bytes=expected[mode],
+            preview_bytes=estimate,
+            remapped_bytes=actual,
+        )
+
     return dict(
         host=platform.platform(),
         git=run(root, "git", "--version"),
@@ -186,20 +206,9 @@ def measure(binary, root):
         after_pool_bytes=final,
         incremental_preview_bytes=predicted,
         incremental_remapped_bytes=remapped,
-        dependencies=dict(
-            files=len(packages),
-            before_bytes=before,
-            after_bytes=after,
-            preview_bytes=estimate,
-            remapped_bytes=applied,
-        ),
-        artifacts=dict(
-            files=len(graphs),
-            before_bytes=graph_before,
-            after_bytes=graph_after,
-            preview_bytes=expected,
-            remapped_bytes=actual,
-        ),
+        dependencies=measure_scope("--dependencies", 8 * 2**20 - 4096),
+        artifacts=measure_scope("--artifacts", 3 * (2**21 - 4096)),
+        build=measure_scope("--artifacts=build", 2**21),
     )
 
 

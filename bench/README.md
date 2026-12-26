@@ -84,7 +84,7 @@ The edit pass changes one aligned 4 KiB block in each of 16 files. It checks the
 
 ## Pool existing worktrees
 
-[Raw data](pool.json) · [Measured revision](https://github.com/hffmnnj/bloodtrees/tree/80dfdb1e072fca4eb9cade0b39094af4472befc6) · [Harness](pool.py) · [Safety checks](../tests/pool.py)
+[Raw data](pool.json) · [Harness](pool.py) · [Safety checks](../tests/pool.py) · [Earlier three-scope run](https://github.com/hffmnnj/bloodtrees/blob/80dfdb1e072fca4eb9cade0b39094af4472befc6/bench/pool.json)
 
 The fixture creates a primary checkout and three Git worktrees. Each branch moves eight 1 MiB files to a different directory, changes the header of another file, and has 16 small files in common with the primary. Two worktrees also contain a 4 KiB uncommitted edit each. The primary is switched back to a commit without the moved files or header variants.
 
@@ -95,6 +95,10 @@ Use Linux with `openat2` and a Btrfs volume with 4 KiB blocks. The preview reads
 The dependency pass installs four files at three depths in ignored `node_modules` directories, then patches one 4 KiB block. It checks that only `--dependencies` finds these matches. Git enumerates only ignored, untracked files. A streaming content fingerprint groups equal-length files on the same device even across renames. Matching names and lengths can also identify partial matches. Neither is proof of equality.
 
 The `--artifacts` pass uses the same rules below `target`, except that it skips `node_modules`, `*.lock` and `*.part.bin`. For Rust's `dep-graph.bin` and `query-cache.bin` it compares consecutive sessions in Git path order within each incremental crate directory, even when the files have different sizes. The fixture writes three pairs of simulated graphs. Each second graph has a new first block and 512 KiB of appended data. The preview, actual remaps and measured reduction all came to 6,279,168 bytes. These are synthetic inputs, not a general prediction for a Rust build.
+
+`--artifacts=build` checks ignored files below `build` outside `target` and `node_modules`. Three renamed copies of a 1 MiB file shared 2 MiB, while three unique files kept their own allocations. The harness places the other two ignored scopes inside `build` and verifies their extent counts don't change during this pass.
+
+Both the content and name lookups require equal lengths on the same device. For files at least 256 KiB, the scanner keeps the first path and its identity without reading its contents until it sees a second candidate. This avoids streaming unique multi-gigabyte build results. Rust's variable-length cache comparison runs before this filter.
 
 `TMPDIR=/path/on/btrfs python3 tests/pool.py ./bloodtrees` also checks missing donors, same-size decoys, tracked exceptions, nested installs, lock files, external hard links and redirected paths.
 

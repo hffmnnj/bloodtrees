@@ -32,7 +32,7 @@ bloodtrees (btree)   independent, space-efficient Git checkouts
   bloodtrees worktree <git-worktree arguments>    alias: wt
   bloodtrees git <git arguments>
   bloodtrees compact [--against PATH] [--build] [--apply]
-  bloodtrees compact --pool PATH [PATH...] [--dependencies|--artifacts] [--apply]
+  bloodtrees compact --pool PATH [PATH...] [--dependencies|--artifacts[=build]] [--apply]
   bloodtrees convert --to standalone NEW_PATH [--apply]
   bloodtrees convert --to worktree NEW_PATH --repo PRIMARY [--apply]
       [--branch NAME|--detach] [--include-ignored]
