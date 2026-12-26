@@ -17,6 +17,9 @@ done
 # Optional: add a paired comparison against a previously built executable
 python3 bench/run.py ./bloodtrees --parent /path/on/btrfs --baseline /path/to/old/bloodtrees > paired.json
 
+# Older revision, 64 scattered 4 KiB changes in a 16 MiB file
+python3 bench/pages.py ./bloodtrees --parent /path/on/btrfs --baseline /path/to/old/bloodtrees > pages.json
+
 # Full lifecycle: also requires git-twig 0.4.0
 python3 bench/race.py ./bloodtrees --parent /path/on/btrfs > race.json
 for profile in small medium mixed; do
@@ -49,9 +52,9 @@ The [native workflow](../.github/workflows/native.yml) runs the four profiles wi
 
 ### Why test tuned Git on every profile?
 
-![Streaming build against stock Git and git twig. Each row compares six full checkout cycles on Btrfs.](../art/field.svg)
+![Latest build against stock Git and git twig. Each row compares six full checkout cycles on Btrfs.](../art/field.svg)
 
-![Streaming build against four checkout workers. Each row compares six full cycles of btree, stock Git and tuned Git.](../art/parallel.svg)
+![Latest build against four checkout workers. Each row compares six full cycles of btree, stock Git and tuned Git.](../art/parallel.svg)
 
 The [first matrix](https://github.com/hffmnnj/bloodtrees/tree/3f4c45a722f31f2fb0c22cbb5df21fd75f4254fd/bench) tested four-worker Git only on the large fixture. Its other comparisons used stock Git and git twig. Extending the test on that same executable exposed three losses. Below are all six-cycle totals in milliseconds from those additional runs, before further optimization.
 
@@ -76,13 +79,35 @@ For any of the four race fixtures, add `--space-only` to measure exclusive worki
 
 Before editing, both copy-on-write tools used zero exclusive non-inline bytes on all four fixtures. Git's measurements were unchanged by the edits. The small files fit in Btrfs metadata, so the counter reports zero for all four tools. It cannot tell us which used less metadata.
 
-Each of four rounds rotates the order of Git, native-compatible `worktree add`, clone-first `add --linked` and independent `add`. The paired run alternates which binary goes first for the two clone-first modes. The baseline is the Linux build of [`f05736f`](https://github.com/hffmnnj/bloodtrees/commit/f05736f43569100060c4667da182828755393c2e). The report includes both executable hashes. The [previous run](https://github.com/hffmnnj/bloodtrees/blob/f05736f43569100060c4667da182828755393c2e/bench/linux-btrfs.json) used `9999c61` as the baseline.
+Each of four rounds rotates the order of Git, native-compatible `worktree add`, clone-first `add --linked` and independent `add`. The paired run alternates which binary goes first for the two clone-first modes. The baseline is the Linux build of [`1334019`](https://github.com/hffmnnj/bloodtrees/commit/1334019d95056da3e046658ad8d701b2d9c51dc6). The report includes both executable hashes. The [previous run](https://github.com/hffmnnj/bloodtrees/blob/1334019d95056da3e046658ad8d701b2d9c51dc6/bench/linux-btrfs.json) used `f05736f` as the baseline.
 
 Creation time ends at command exit. This is distinct from the usable-checkout measurement below. Each checkout must have the requested commit, correct file set and hashes, no writable hard links, no ignored build output and clean Git status.
 
 After flushing the files, the harness totals the **exclusive** column of `btrfs filesystem du --raw -s` per path. It counts checkout-specific Git files separately and excludes immutable Git objects hardlinked to the source. File extents do not include directory metadata, inline data or peak allocation. In particular the compatible command may temporarily allocate a complete working copy. It first runs native Git, then tries in-place deduplication.
 
 The edit pass changes one aligned 4 KiB block in each of 16 files. It checks the edited, sibling and source contents. A separate pass compacts the dirty Git checkout and checks hashes, inode identity and Git status. Finally the harness changes the first 256 KiB of one file, a single 4 KiB block of another, and moves 16 more files unchanged. It checks out the old revision and measures the two groups separately.
+
+## Scattered edits
+
+![Exclusive data in the older version: 16 MiB for Git and git twig, 256 KiB for btree.](../art/pages.svg)
+
+[All samples](pages.json) · [Harness](pages.py) · [Dirty checkout and failure tests](../tests/scattered.py)
+
+We changed one 4 KiB block in every 256 KiB of a 16 MiB binary, committed the edits and checked out the **older** commit. All five tools ran once in each position. The harness checks both revisions, hashes every file and verifies that each checkout is detached, clean and registered with the source. In a separate trace, git twig 0.4.0 reported `stock Git: requested revision differs from source HEAD`. This tests the command a user runs, not its same-revision reflink path.
+
+| Five rotations | Exclusive file data | Median creation | Median output blocks |
+| --- | ---: | ---: | ---: |
+| btree | **256 KiB** | 222.5 ms | **608** |
+| Previous btree | 16 MiB | 228.0 ms | 33,008 |
+| Git | 16 MiB | **71.6 ms** | 33,128 |
+| Git, four workers | 16 MiB | 73.9 ms | 33,128 |
+| git twig | 16 MiB | 78.6 ms | 33,128 |
+
+**Git won on speed, btree on storage.** All five samples per tool agreed on exclusive file data. We timed creation only, not first status or removal. Output blocks are the Linux `ru_oublock` delta for creation and its children, including Git administration. This is a separate counter from file extents, not a measure of physical device writes.
+
+For a fresh checkout, btree gets the pinned blob from Git and writes just the differing blocks to an anonymous copy-on-write clone. It only tries this for same-path, same-size, untransformed files between 256 KiB and 16 MiB on Linux Btrfs. It handles one blob at a time. Git hashes the resulting private files, and btree checks their identities, modes and timestamps before publication. If anonymous clones are unsupported, Git writes the file normally.
+
+In a live checkout, btree never writes patches. The previous binary could spend all 127 kernel comparisons per 16 MiB repeatedly subdividing mismatched ranges. Now it tries the whole window once, then scans a miss for matching 4 KiB runs and submits at most the 126 longest to `FIDEDUPERANGE`. Only the kernel can approve a remap. The dirty-file regression test verifies the private bytes fell from 16 MiB to 256 KiB and checks both files, their inodes, Git status and both indexes. The extent counter cannot tell how much storage snapshots or partly referenced physical allocations retain.
 
 ## Pool existing worktrees
 
@@ -108,9 +133,9 @@ Both the content and name lookups require equal lengths on the same device. For 
 
 [Raw data](race.json) · [Harness](race.py) · [Animation source](../art/race.d)
 
-The latest ten comparisons, four-way storage matrix and paired storage test all used the same [streaming Linux binary](https://github.com/hffmnnj/bloodtrees/tree/c538f6e852aea9486c81ce5be63f9f6bfb781fe6). Its SHA-256 starts with `1edcb97c6c67`. The separate [pool fixture](pool.json) retains its original build hash.
+The latest ten comparisons, four-way storage matrix, paired storage test and scattered edits test all used the same [Linux binary](https://github.com/hffmnnj/bloodtrees/tree/52e111a48142ab9e30d8c1307434fdb755be6fbe). Its SHA-256 starts with `5ce45f87e0f6`. The separate [pool fixture](pool.json) retains its original build hash.
 
-The [two previous passes](https://github.com/hffmnnj/bloodtrees/tree/f05736f43569100060c4667da182828755393c2e/bench) recorded seven wins apiece. These runs share a host, not identical background load. Do not interpret a change in leaderboard totals as a controlled speedup between releases. [Earlier measurements](https://github.com/hffmnnj/bloodtrees/tree/94a0ba1f66d0a2e9967dbe6c399a91ce35310e9d/bench) and a [pre-lock-fix run](race-before-lock-fix.json) are also available.
+The [streaming build](https://github.com/hffmnnj/bloodtrees/tree/1334019d95056da3e046658ad8d701b2d9c51dc6/bench) won six comparisons and 39 of 60 rounds. [Two earlier passes](https://github.com/hffmnnj/bloodtrees/tree/f05736f43569100060c4667da182828755393c2e/bench) recorded seven wins apiece. These runs share a host, not identical background load. Do not interpret a change in leaderboard totals as a controlled speedup between releases.
 
 All three tools create a full, detached, registered worktree at the same HEAD. The six rounds use every permutation of execution order. Git, git twig and btree each run six cycles. The commands are:
 
@@ -126,24 +151,24 @@ The reported total sums creation, first `git status --porcelain`, the same 16 in
 
 ## Two complete runs
 
-The [previous run](confirmation.json) used [c010928](https://github.com/hffmnnj/bloodtrees/tree/c010928b897b04feac2213ffece74930f6fc73d7), binary `62c3c5c1c93f…`. We repeated all ten comparisons and four storage profiles with streaming verification on the same host, using the same fixture commits, tools, execution orders and edit plans. The GIF replays the streaming build's large-file race against Git and git twig.
+The [pre-streaming run](confirmation.json) used [c010928](https://github.com/hffmnnj/bloodtrees/tree/c010928b897b04feac2213ffece74930f6fc73d7), binary `62c3c5c1c93f…`. We repeated all ten comparisons and four storage profiles with the latest build on the same host, using the same fixture commits, tools, execution orders and edit plans. The GIF replays the latest large-file race against Git and git twig.
 
-| Six cycles, milliseconds | Previous btree | Best rival then | Streaming btree | Best rival now |
+| Six cycles, milliseconds | Before streaming | Best rival then | Latest btree | Best rival now |
 | --- | ---: | ---: | ---: | ---: |
-| [Large](race.json) | **1,973** | 3,810 | **2,042** | 3,222 |
-| [Small](small.json) | **651** | 758 | **583** | 691 |
-| [Medium](medium.json) | **437** | 446 | **404** | 434 |
-| [Mixed](mixed.json) | **925** | 1,166 | **935** | 1,096 |
-| [Tuned, large](parallel.json) | 2,450 | **2,078** | 2,613 | **2,011** |
-| [Tuned, small](parallel-small.json) | 626 | **601** | 629 | **589** |
-| [Tuned, medium](parallel-medium.json) | 379 | **376** | 481 | **430** |
-| [Tuned, mixed](parallel-mixed.json) | **932** | 960 | 946 | **913** |
-| [Forced copy](medium-copy.json) | **445** | 479 | **391** | 456 |
-| [tmpfs](tmpfs.json) | **375** | 385 | **375** | 396 |
+| [Large](race.json) | **1,973** | 3,810 | **2,145** | 3,432 |
+| [Small](small.json) | **651** | 758 | **630** | 706 |
+| [Medium](medium.json) | **437** | 446 | **438** | 440 |
+| [Mixed](mixed.json) | **925** | 1,166 | **1,096** | 1,513 |
+| [Tuned, large](parallel.json) | 2,450 | **2,078** | **2,074** | 2,177 |
+| [Tuned, small](parallel-small.json) | 626 | **601** | **590** | 664 |
+| [Tuned, medium](parallel-medium.json) | 379 | **376** | 743 | **428** |
+| [Tuned, mixed](parallel-mixed.json) | **932** | 960 | 1,620 | **1,077** |
+| [Forced copy](medium-copy.json) | **445** | 479 | **401** | 456 |
+| [tmpfs](tmpfs.json) | **375** | 385 | **388** | 400 |
 
-The fastest rival in each tuned row was Git with four workers. In the other rows it was stock Git. btree won **7 totals previously and 6 with streaming**, taking 39 of 60 individual rounds each time. The streaming build won 33 of 36 rounds against stock Git and git twig, and 6 of 24 in the tuned tests. All 16 storage observations matched, before and after edits.
+The fastest rival in each tuned row was Git with four workers. In the other rows it was stock Git. btree won **7 totals before streaming and 8 in the latest run**, taking 39 and 43 of 60 individual rounds respectively. The latest build won 33 of 36 rounds against stock Git and git twig, and 10 of 24 in the tuned tests. All 16 storage observations matched, before and after edits.
 
-We retained outliers. In the previous tuned large test, one btree cycle took 878.6 ms, including 554.4 ms to create the tree and 110.5 ms to remove it. The slowest streamed cycle still took 703.2 ms, including 462 ms to create the tree. The median creation time in that test was 166.4 ms, versus 58.2 ms on the same payload in the separate race against stock Git and git twig.
+We retained outliers. In the latest large-file race, git twig took 5,886 ms in one cycle, more than half its total. In the tuned tests, btree's slowest medium and mixed cycles took 319 and 534 ms, including 265 and 372 ms for creation. The gap wasn't limited to those samples: median creation on medium files was 30.2 ms for btree versus 18.2 ms for tuned Git, and 54.0 versus 36.3 ms on mixed files.
 
 ## Finding the bottleneck
 
@@ -230,6 +255,7 @@ We also tried changing the compiler settings and the distribution of small files
 - Moving worker boundaries to nearby directory edges slowed median small-file creation from 30.07 to 31.17 ms and mixed creation from 34.78 to 37.23 ms (12 runs per build per fixture).
 - Inferring a short tree from index size and retrying the listing if wrong saved just 0.29 ms through first status on the medium fixture. Handing inline files to Git earlier saved 0.65 ms but increased CPU time from 91.46 to 100.69 ms (18 runs each). Neither closed the gap to four-worker Git.
 - Two further experiments sent path lists to Git over standard input instead of arguments (18 runs per variant and profile). On small files, median time through first status was 47.07 ms for the streaming build, 47.80 ms with `checkout-index --stdin` and 45.96 ms with `check-attr --stdin`. On mixed files both variants lost: 75.40, 77.66 and 76.60 ms respectively.
+- Starting private clones alongside index setup in an isolated prototype reduced median medium-file creation from 25.19 to 22.65 ms. Four-worker Git still took 19.76 ms. Large-file creation regressed from 100.02 to 117.30 ms. The test rotated three tools through all six orders twice per profile.
 
 Preserving an old modification time made Git recheck fewer files at removal. On this host it also made Git report a clean checkout after a same-size edit that restored the previous timestamp. We discarded both that change and an experimental index cache. The [regression test](../tests/journey.py) checks for edits before and after the first status. Only Git writes the index.
 
@@ -245,4 +271,4 @@ This caught an intermittent failure when Git read another registration's still-e
 
 The empty coordination files stay in place. A busy caller waits up to 15 seconds. Branch syntax checks can run alongside revision lookup. A linked add holds the registry lock through branch availability checks and Git registration, then releases it on success or rejection, even if Git is still listing the pinned tree. [Registration tests](../tests/journey.py) make the listing acquire the same lock in both cases and confirm that `read-tree` runs outside it. [Conversion tests](../tests/convert.py) mix simultaneous adds and conversions from the same staged source.
 
-`ldc2 -run art/draw.d` rebuilds the static illustrations. `ldc2 -run art/field.d` draws the [field test](../art/field.svg) and [tuned Git comparison](../art/parallel.svg) from the first eight Btrfs races. `ldc2 -run art/repeat.d` draws the [two-run comparison](../art/repeat.svg) from both sets of timings. Its bars show (fastest rival time − btree time) / fastest rival time. `bash art/replay.sh` renders the recorded race with LDC, librsvg and FFmpeg. It reads `bench/race.json`, writes `art/race.gif` and prints the location of the individual frames.
+`ldc2 -run art/draw.d` rebuilds the static illustrations. `ldc2 -run art/pages.d` checks the five-way storage results and draws the [scattered edits chart](../art/pages.svg). `ldc2 -run art/field.d` draws the [field test](../art/field.svg) and [tuned Git comparison](../art/parallel.svg) from the eight Btrfs races. `ldc2 -run art/repeat.d` draws the [two-run comparison](../art/repeat.svg) from both sets of timings. Its bars show (fastest rival time − btree time) / fastest rival time. `bash art/replay.sh` renders the recorded race with LDC, librsvg and FFmpeg. It reads `bench/race.json`, writes `art/race.gif` and prints the location of the individual frames.

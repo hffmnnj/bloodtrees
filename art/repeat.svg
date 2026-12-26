@@ -6,40 +6,40 @@
 <text x="389" y="54" font-size="23" font-weight="400" fill="#c7a28c">Time saved by btree vs the fastest rival in each test.</text>
 <text x="42" y="120" font-size="20" font-weight="700" fill="#c7a28c">RIVALS</text>
 <text x="237" y="120" font-size="20" font-weight="700" fill="#c7a28c">CASE</text>
-<text x="429" y="120" font-size="24" font-weight="700" fill="#f3e9d7">Previous   ·   7 / 10 wins</text>
-<text x="799" y="120" font-size="24" font-weight="700" fill="#f3e9d7">Streaming   ·   6 / 10 wins</text>
+<text x="429" y="120" font-size="24" font-weight="700" fill="#f3e9d7">Before streaming   ·   7 / 10 wins</text>
+<text x="799" y="120" font-size="24" font-weight="700" fill="#f3e9d7">Latest   ·   8 / 10 wins</text>
 <path d="M42 139H1142" stroke="#54352a" stroke-width="2"/><text x="42" y="170" font-size="22" font-weight="600" fill="#c7a28c">Git + git twig</text>
 <text x="237" y="170" font-size="23" font-weight="600" fill="#f3e9d7">Large</text>
-<rect x="545.00" y="154" width="116.00" height="16" rx="3" fill="#ff6547"/><path d="M545 148v28" stroke="#f3e9d7" stroke-width="2"/><text x="675" y="170" font-size="23" font-weight="700" fill="#ff6547">+48.2%</text>
-<rect x="915.00" y="154" width="88.11" height="16" rx="3" fill="#ff6547"/><path d="M915 148v28" stroke="#f3e9d7" stroke-width="2"/><text x="1045" y="170" font-size="23" font-weight="700" fill="#ff6547">+36.6%</text>
+<rect x="545.00" y="154" width="76.15" height="16" rx="3" fill="#ff6547"/><path d="M545 148v28" stroke="#f3e9d7" stroke-width="2"/><text x="675" y="170" font-size="23" font-weight="700" fill="#ff6547">+48.2%</text>
+<rect x="915.00" y="154" width="59.21" height="16" rx="3" fill="#ff6547"/><path d="M915 148v28" stroke="#f3e9d7" stroke-width="2"/><text x="1045" y="170" font-size="23" font-weight="700" fill="#ff6547">+37.5%</text>
 <text x="237" y="215" font-size="23" font-weight="600" fill="#f3e9d7">Small</text>
-<rect x="545.00" y="199" width="33.82" height="16" rx="3" fill="#ff6547"/><path d="M545 193v28" stroke="#f3e9d7" stroke-width="2"/><text x="675" y="215" font-size="23" font-weight="700" fill="#ff6547">+14.1%</text>
-<rect x="915.00" y="199" width="37.78" height="16" rx="3" fill="#ff6547"/><path d="M915 193v28" stroke="#f3e9d7" stroke-width="2"/><text x="1045" y="215" font-size="23" font-weight="700" fill="#ff6547">+15.7%</text>
+<rect x="545.00" y="199" width="22.21" height="16" rx="3" fill="#ff6547"/><path d="M545 193v28" stroke="#f3e9d7" stroke-width="2"/><text x="675" y="215" font-size="23" font-weight="700" fill="#ff6547">+14.1%</text>
+<rect x="915.00" y="199" width="17.00" height="16" rx="3" fill="#ff6547"/><path d="M915 193v28" stroke="#f3e9d7" stroke-width="2"/><text x="1045" y="215" font-size="23" font-weight="700" fill="#ff6547">+10.8%</text>
 <text x="237" y="260" font-size="23" font-weight="600" fill="#f3e9d7">Medium</text>
-<rect x="545.00" y="244" width="4.89" height="16" rx="3" fill="#ff6547"/><path d="M545 238v28" stroke="#f3e9d7" stroke-width="2"/><text x="675" y="260" font-size="23" font-weight="700" fill="#ff6547">+2.0%</text>
-<rect x="915.00" y="244" width="16.90" height="16" rx="3" fill="#ff6547"/><path d="M915 238v28" stroke="#f3e9d7" stroke-width="2"/><text x="1045" y="260" font-size="23" font-weight="700" fill="#ff6547">+7.0%</text>
+<rect x="545.00" y="244" width="3.21" height="16" rx="3" fill="#ff6547"/><path d="M545 238v28" stroke="#f3e9d7" stroke-width="2"/><text x="675" y="260" font-size="23" font-weight="700" fill="#ff6547">+2.0%</text>
+<rect x="915.00" y="244" width="0.65" height="16" rx="3" fill="#ff6547"/><path d="M915 238v28" stroke="#f3e9d7" stroke-width="2"/><text x="1045" y="260" font-size="23" font-weight="700" fill="#ff6547">+0.4%</text>
 <text x="237" y="305" font-size="23" font-weight="600" fill="#f3e9d7">Mixed</text>
-<rect x="545.00" y="289" width="49.79" height="16" rx="3" fill="#ff6547"/><path d="M545 283v28" stroke="#f3e9d7" stroke-width="2"/><text x="675" y="305" font-size="23" font-weight="700" fill="#ff6547">+20.7%</text>
-<rect x="915.00" y="289" width="35.39" height="16" rx="3" fill="#ff6547"/><path d="M915 283v28" stroke="#f3e9d7" stroke-width="2"/><text x="1045" y="305" font-size="23" font-weight="700" fill="#ff6547">+14.7%</text>
+<rect x="545.00" y="289" width="32.69" height="16" rx="3" fill="#ff6547"/><path d="M545 283v28" stroke="#f3e9d7" stroke-width="2"/><text x="675" y="305" font-size="23" font-weight="700" fill="#ff6547">+20.7%</text>
+<rect x="915.00" y="289" width="43.60" height="16" rx="3" fill="#ff6547"/><path d="M915 283v28" stroke="#f3e9d7" stroke-width="2"/><text x="1045" y="305" font-size="23" font-weight="700" fill="#ff6547">+27.6%</text>
 <path d="M42 333H1142" stroke="#54352a" stroke-width="2"/><text x="42" y="364" font-size="22" font-weight="600" fill="#c7a28c">Git + tuned Git</text>
 <text x="237" y="364" font-size="23" font-weight="600" fill="#f3e9d7">Large</text>
-<rect x="501.97" y="348" width="43.03" height="16" rx="3" fill="#c7a28c"/><path d="M545 342v28" stroke="#f3e9d7" stroke-width="2"/><text x="675" y="364" font-size="23" font-weight="700" fill="#c7a28c">-17.9%</text>
-<rect x="843.06" y="348" width="71.94" height="16" rx="3" fill="#c7a28c"/><path d="M915 342v28" stroke="#f3e9d7" stroke-width="2"/><text x="1045" y="364" font-size="23" font-weight="700" fill="#c7a28c">-29.9%</text>
+<rect x="516.75" y="348" width="28.25" height="16" rx="3" fill="#c7a28c"/><path d="M545 342v28" stroke="#f3e9d7" stroke-width="2"/><text x="675" y="364" font-size="23" font-weight="700" fill="#c7a28c">-17.9%</text>
+<rect x="915.00" y="348" width="7.51" height="16" rx="3" fill="#ff6547"/><path d="M915 342v28" stroke="#f3e9d7" stroke-width="2"/><text x="1045" y="364" font-size="23" font-weight="700" fill="#ff6547">+4.8%</text>
 <text x="237" y="409" font-size="23" font-weight="600" fill="#f3e9d7">Small</text>
-<rect x="534.78" y="393" width="10.22" height="16" rx="3" fill="#c7a28c"/><path d="M545 387v28" stroke="#f3e9d7" stroke-width="2"/><text x="675" y="409" font-size="23" font-weight="700" fill="#c7a28c">-4.2%</text>
-<rect x="898.98" y="393" width="16.02" height="16" rx="3" fill="#c7a28c"/><path d="M915 387v28" stroke="#f3e9d7" stroke-width="2"/><text x="1045" y="409" font-size="23" font-weight="700" fill="#c7a28c">-6.7%</text>
+<rect x="538.29" y="393" width="6.71" height="16" rx="3" fill="#c7a28c"/><path d="M545 387v28" stroke="#f3e9d7" stroke-width="2"/><text x="675" y="409" font-size="23" font-weight="700" fill="#c7a28c">-4.2%</text>
+<rect x="915.00" y="393" width="17.47" height="16" rx="3" fill="#ff6547"/><path d="M915 387v28" stroke="#f3e9d7" stroke-width="2"/><text x="1045" y="409" font-size="23" font-weight="700" fill="#ff6547">+11.1%</text>
 <text x="237" y="454" font-size="23" font-weight="600" fill="#f3e9d7">Medium</text>
-<rect x="543.44" y="438" width="1.56" height="16" rx="3" fill="#c7a28c"/><path d="M545 432v28" stroke="#f3e9d7" stroke-width="2"/><text x="675" y="454" font-size="23" font-weight="700" fill="#c7a28c">-0.6%</text>
-<rect x="886.60" y="438" width="28.40" height="16" rx="3" fill="#c7a28c"/><path d="M915 432v28" stroke="#f3e9d7" stroke-width="2"/><text x="1045" y="454" font-size="23" font-weight="700" fill="#c7a28c">-11.8%</text>
+<rect x="543.98" y="438" width="1.02" height="16" rx="3" fill="#c7a28c"/><path d="M545 432v28" stroke="#f3e9d7" stroke-width="2"/><text x="675" y="454" font-size="23" font-weight="700" fill="#c7a28c">-0.6%</text>
+<rect x="799.00" y="438" width="116.00" height="16" rx="3" fill="#c7a28c"/><path d="M915 432v28" stroke="#f3e9d7" stroke-width="2"/><text x="1045" y="454" font-size="23" font-weight="700" fill="#c7a28c">-73.4%</text>
 <text x="237" y="499" font-size="23" font-weight="600" fill="#f3e9d7">Mixed</text>
-<rect x="545.00" y="483" width="7.01" height="16" rx="3" fill="#ff6547"/><path d="M545 477v28" stroke="#f3e9d7" stroke-width="2"/><text x="675" y="499" font-size="23" font-weight="700" fill="#ff6547">+2.9%</text>
-<rect x="906.40" y="483" width="8.60" height="16" rx="3" fill="#c7a28c"/><path d="M915 477v28" stroke="#f3e9d7" stroke-width="2"/><text x="1045" y="499" font-size="23" font-weight="700" fill="#c7a28c">-3.6%</text>
+<rect x="545.00" y="483" width="4.60" height="16" rx="3" fill="#ff6547"/><path d="M545 477v28" stroke="#f3e9d7" stroke-width="2"/><text x="675" y="499" font-size="23" font-weight="700" fill="#ff6547">+2.9%</text>
+<rect x="835.40" y="483" width="79.60" height="16" rx="3" fill="#c7a28c"/><path d="M915 477v28" stroke="#f3e9d7" stroke-width="2"/><text x="1045" y="499" font-size="23" font-weight="700" fill="#c7a28c">-50.4%</text>
 <path d="M42 527H1142" stroke="#54352a" stroke-width="2"/><text x="42" y="558" font-size="22" font-weight="600" fill="#c7a28c">Git + git twig</text>
 <text x="237" y="558" font-size="23" font-weight="600" fill="#f3e9d7">Forced copy</text>
-<rect x="545.00" y="542" width="17.51" height="16" rx="3" fill="#ff6547"/><path d="M545 536v28" stroke="#f3e9d7" stroke-width="2"/><text x="675" y="558" font-size="23" font-weight="700" fill="#ff6547">+7.3%</text>
-<rect x="915.00" y="542" width="34.60" height="16" rx="3" fill="#ff6547"/><path d="M915 536v28" stroke="#f3e9d7" stroke-width="2"/><text x="1045" y="558" font-size="23" font-weight="700" fill="#ff6547">+14.4%</text>
+<rect x="545.00" y="542" width="11.49" height="16" rx="3" fill="#ff6547"/><path d="M545 536v28" stroke="#f3e9d7" stroke-width="2"/><text x="675" y="558" font-size="23" font-weight="700" fill="#ff6547">+7.3%</text>
+<rect x="915.00" y="542" width="18.94" height="16" rx="3" fill="#ff6547"/><path d="M915 536v28" stroke="#f3e9d7" stroke-width="2"/><text x="1045" y="558" font-size="23" font-weight="700" fill="#ff6547">+12.0%</text>
 <text x="237" y="603" font-size="23" font-weight="600" fill="#f3e9d7">tmpfs</text>
-<rect x="545.00" y="587" width="6.46" height="16" rx="3" fill="#ff6547"/><path d="M545 581v28" stroke="#f3e9d7" stroke-width="2"/><text x="675" y="603" font-size="23" font-weight="700" fill="#ff6547">+2.7%</text>
-<rect x="915.00" y="587" width="12.81" height="16" rx="3" fill="#ff6547"/><path d="M915 581v28" stroke="#f3e9d7" stroke-width="2"/><text x="1045" y="603" font-size="23" font-weight="700" fill="#ff6547">+5.3%</text>
+<rect x="545.00" y="587" width="4.24" height="16" rx="3" fill="#ff6547"/><path d="M545 581v28" stroke="#f3e9d7" stroke-width="2"/><text x="675" y="603" font-size="23" font-weight="700" fill="#ff6547">+2.7%</text>
+<rect x="915.00" y="587" width="4.81" height="16" rx="3" fill="#ff6547"/><path d="M915 581v28" stroke="#f3e9d7" stroke-width="2"/><text x="1045" y="603" font-size="23" font-weight="700" fill="#ff6547">+3.0%</text>
 <text x="42" y="661" font-size="21" font-weight="400" fill="#c7a28c">Left: extra time. Right: time saved. Each bar covers six cycles, including first status and clean removal.</text>
 </g></svg>
