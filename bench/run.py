@@ -93,7 +93,7 @@ def measure(tree, tracked, source_inodes):
             "git_bytes": exclusive(private), "shared_git_files": len(files) - len(private)}
 
 
-def different_revision(binary, root, source, revision, original):
+def different_revision(binary, baseline, root, source, revision, original):
     # A dense changed prefix can exhaust a depth-first search's budget long
     # before it reaches the unchanged suffix. Also try one scattered block.
     edits = {"data/00.bin": (0, 256 * 1024), "data/01.bin": (233 * 4096, 4096)}
@@ -103,21 +103,44 @@ def different_revision(binary, root, source, revision, original):
             f.seek(offset)
             require(f.write(payload(name, length)) == length, "short write")
         changed[name] = digest((source / name).read_bytes())
+    moved = [f"data/{i:02}.bin" for i in range(2, 18)]
+    (source / "moved").mkdir()
+    for name in moved:
+        new = f"moved/{Path(name).name}"
+        (source / name).rename(source / new)
+        changed[new] = changed.pop(name)
+    run(source, "git", "add", "--", "data", "moved")
     run(source, "git", "-c", "user.name=Benchmark", "-c", "user.email=bench@example.invalid",
-        "commit", "-qm", "new revision", "--", *edits)
+        "commit", "-qm", "new revision")
     head = run(source, "git", "rev-parse", "HEAD")
     result = {"changed_bytes": sum(n for _, n in edits.values()), "source_commit": head}
-    for mode, cmd in [("git", ["git", "worktree", "add", "-q", "--detach"]),
-                      ("linked", [binary, "add"]), ("standalone", [binary, "add"])]:
+    renames = {"files": len(moved)}
+    commands = {"git": ["git", "worktree", "add", "-q", "--detach"],
+                "linked": [binary, "add"], "standalone": [binary, "add"]}
+    if baseline:
+        commands["baseline"] = [baseline, "add"]
+    for mode, cmd in commands.items():
         tree = root / f"previous-{mode}"
         run(source, *cmd, tree, revision, *(["--linked"] if mode == "linked" else []))
         verify(tree, revision, original)
         verify(source, head, changed)
         result[mode] = exclusive([tree / name for name in edits])
-    return result
+        renames[mode] = exclusive([tree / name for name in moved])
+    return result, renames
 
 
-def benchmark(binary, parent):
+def timed_add(source, command, tree, linked, revision, original):
+    args = [*command, tree]
+    if linked:
+        args.append("--linked")
+    start = time.perf_counter_ns()
+    run(source, *args)
+    ms = round((time.perf_counter_ns() - start) / 1e6, 3)
+    verify(tree, revision, original)
+    return ms
+
+
+def benchmark(binary, parent, baseline):
     require(run(parent, "stat", "-f", "-c", "%T", ".") == "btrfs", "choose a Btrfs --parent")
     root = Path(tempfile.mkdtemp(prefix="bloodtrees-bench-", dir=parent))
     print(f"Retained fixture: {root}", file=sys.stderr)
@@ -139,13 +162,14 @@ def benchmark(binary, parent):
         pair = {}
         for tool in order:
             tree = root / f"{tool}-{n}"
-            command = [*commands[tool], tree]
-            if tool == "linked":
-                command.append("--linked")
-            start = time.perf_counter_ns()
-            run(source, *command)
-            elapsed = time.perf_counter_ns() - start
-            verify(tree, revision, original)
+            # Alternate old/new order within each pair, on the same source.
+            runs = [("add_ms", commands[tool], tree)]
+            if baseline and tool in ("linked", "standalone"):
+                runs.append(("baseline_ms", [baseline, "add"], root / f"baseline-{tool}-{n}"))
+                if n % 2:
+                    runs.reverse()
+            times = {key: timed_add(source, cmd, dest, tool == "linked", revision, original)
+                     for key, cmd, dest in runs}
             require((tree / ".git").is_dir() == (tool == "standalone"), "wrong Git ownership")
             require(not (tree / "build").exists(), "ignored build output copied")
             pair[tree] = original
@@ -166,7 +190,7 @@ def benchmark(binary, parent):
                 verify(checkout, revision, expected, clean=False)
             verify(source, revision, original)
             require((source / "build/output").read_bytes() == payload("ignored", 163840), "source build changed")
-            sample = {"round": n+1, "tool": tool, "add_ms": round(elapsed / 1e6, 3),
+            sample = {"round": n+1, "tool": tool, **times,
                       "before": before, "after": measure(tree, original, source_inodes)}
             if tool == "git":
                 # Retrofitting a live, dirty worktree must leave paths and bytes alone.
@@ -178,6 +202,7 @@ def benchmark(binary, parent):
                 require(ids == [inode(tree / name) for name in original], "file was replaced")
                 sample["compacted"] = measure(tree, original, source_inodes)
             samples.append(sample)
+    different, moved = different_revision(binary, baseline, root, source, revision, original)
     return {"host": platform.platform(), "git": run(root, "git", "--version"),
             "btrfs": run(root, "btrfs", "--version").splitlines()[0],
             "bloodtrees": run(root, binary, "--version"), "fixture_commit": revision,
@@ -185,7 +210,9 @@ def benchmark(binary, parent):
             "edit_bytes": 16 * 4096, "metric": "Btrfs exclusive file extents, excluding source hardlinks",
             "median_add_ms": {k: round(statistics.median(s["add_ms"] for s in samples if s["tool"] == k), 4)
                               for k in commands},
-            "two_changed_files_exclusive_bytes": different_revision(binary, root, source, revision, original),
+            "two_changed_files_exclusive_bytes": different,
+            "moved_files_exclusive_bytes": moved,
+            "baseline_sha256": digest(baseline.read_bytes()).hex() if baseline else None,
             "samples": samples}
 
 
@@ -193,5 +220,7 @@ if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("binary", type=Path)
     cli.add_argument("--parent", type=Path, default=Path.cwd())
+    cli.add_argument("--baseline", type=Path, help="previous binary for paired checkout timings")
     args = cli.parse_args()
-    print(json.dumps(benchmark(args.binary.resolve(strict=True), args.parent.resolve(strict=True)), indent=2))
+    baseline = args.baseline.resolve(strict=True) if args.baseline else None
+    print(json.dumps(benchmark(args.binary.resolve(strict=True), args.parent.resolve(strict=True), baseline), indent=2))

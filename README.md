@@ -1,165 +1,181 @@
 ![bloodtrees](art/hero.svg)
 
-**More checkouts, fewer copies.** Work on real files without a mount, daemon, or editor plugin. Keep Git’s worktree behavior or give each checkout its own branches and index.
+**Git worktrees that share disk blocks, not edits.** Open a second branch in your editor, run a build, or give an agent its own repository. The files are ordinary files. No daemon, mount, or editor plugin.
 
 ```sh
-bloodtrees worktree add -b review ../review   # same command as git worktree
-bloodtrees add ../experiment --linked         # share blocks from the start
-bloodtrees add ../sandbox --branch test       # independent repository
+btree add ../review --linked --branch review    # a registered Git worktree
+btree add ../experiment --branch main           # independent, even on the same branch
+btree wt list                                   # visible to Git and your IDE
 ```
 
-[Install](#install) · [Switch from Git](#switch-from-git) · [Convert](#convert-a-checkout) · [Builds](#builds) · [Benchmarks](#disk-benchmark)
+`btree` is short for `bloodtrees`. Both names accept every command.
+
+[Install](#install) · [Benchmarks](#the-race) · [Switch from Git](#switch-from-git) · [Convert](#convert-a-checkout) · [Builds](#builds) · [Platforms](#platforms)
+
+## The race
+
+**Six worktrees created, 96 files edited and restored, six clean worktrees removed.** On our Linux Btrfs fixture, `btree add --linked` finished first in all six rounds. It took 19% less time overall than Git and 36% less than git twig.
+
+![Replay of six measured checkout cycles: btree 2.57 seconds, Git 3.18 seconds, git twig 4.05 seconds.](art/race.gif)
+
+| Tool | Create | Ready¹ | Remove | All six cycles |
+| --- | ---: | ---: | ---: | ---: |
+| **btree** | **137 ms** | **362 ms** | 80 ms | **2.57 s** |
+| Git | 268 ms | 484 ms | **69 ms** | 3.18 s |
+| git twig | 364 ms | 581 ms | 80 ms | 4.05 s |
+
+¹ Ready includes creation **and the first `git status`**. Stage columns are medians. Totals include the edits and restores. Git had the quickest median removal. Each tool ran on the same 64 MiB revision, in all six possible orders. These are measured results on one host, not a universal ranking.
+
+[Every timing](bench/race.json) · [How to reproduce](bench/README.md) · [Race script](bench/race.py)
+
+**Tested on itself.** Eight concurrent worktrees built from one dirty checkout kept nine different edits to the same file isolated. The [dogfood test](tests/dogfood.py) rebuilt and ran `btree` inside one of them. A separate multi-batch stress run checked **5,250 file hashes and link counts** across SHA-1 and SHA-256 Git repositories.
+
+## Disk use
+
+![Btrfs exclusive working-file extents after 16 four-KiB edits: 64 KiB for btree versus 64 MiB for Git, a ratio of 1 to 1,024.](art/rings.svg)
+
+| Command | At creation | After edits | Median creation² |
+| --- | ---: | ---: | ---: |
+| `btree add PATH --linked` | 0 B | 64 KiB | 143 ms |
+| `btree add PATH` | 0 B | 64 KiB | 159 ms |
+| `btree wt add --detach PATH` | 0 B | 64 KiB | 1066 ms |
+| `git worktree add --detach PATH` | 64 MiB | 64 MiB | 274 ms |
+
+² Separate four-round storage run, timed to command exit. The table measures exclusive **working-file extents**. Git files added another 8 KiB per checkout. Btrfs metadata and inline data aren't counted. **0 B does not mean a free checkout.** Editors that replace whole files may allocate more.
+
+- **Compared with the [previous build](https://github.com/hffmnnj/bloodtrees/commit/12b57a934be7da490ed62e5c2215e336c410c4a3):** median linked creation fell from 987 to 143 ms. Independent creation fell from 1,184 to 159 ms.
+- **Renames:** 16 MiB moved to new paths, **0 B** of exclusive file data in both clone-first modes. The previous build copied all 16 MiB.
+- **Different revisions:** two files differed by 260 KiB. Git allocated 2 MiB; both clone-first modes used **260 KiB**.
+- **Existing worktrees:** compacting a dirty Git checkout reduced its 64 MiB to **64 KiB** without replacing an inode or changing Git status.
+
+[Storage samples](bench/linux-btrfs.json) · [Measurement details](bench/README.md) · [Benchmark script](bench/run.py)
 
 ## Install
 
-Download the matching archive from a successful [native build](https://github.com/hffmnnj/bloodtrees/actions/workflows/native.yml) and extract the executable. Or build from the repository root with [Anomaly Blood 0.0.23](https://github.com/anomalyco/blood/releases/tag/v0.0.23) and its [host toolchain](https://github.com/anomalyco/blood/tree/v0.0.23#get-started).
+Requires Git 2.37+. The [native workflow](.github/workflows/native.yml) packages `bloodtrees` and `btree` together. If using an archive, extract both names into the same directory on your `PATH`.
+
+To build from source, install [Anomaly Blood 0.0.23](https://github.com/anomalyco/blood/releases/tag/v0.0.23) and its [host toolchain](https://github.com/anomalyco/blood/tree/v0.0.23#get-started). From the repository root on Linux or macOS:
 
 ```sh
 blood build -o ./bloodtrees
-./bloodtrees --help
+mkdir -p "$HOME/.local/bin"
+install -m 755 ./bloodtrees "$HOME/.local/bin/bloodtrees"
+ln -s bloodtrees "$HOME/.local/bin/btree"
+btree --help
 ```
 
-On Windows use `blood build -o .\bloodtrees.exe` in a Developer PowerShell with Clang and `lld-link`. Put the executable on your `PATH`. At runtime you need Git 2.37+ but not the Blood compiler.
+Keep the symlink outside the source directory. Blood rejects symlinks when loading a package. Make sure `~/.local/bin` is on your `PATH`. On upgrades, replace only `bloodtrees`.
+
+<details>
+<summary>Windows · Developer PowerShell</summary>
+
+With Clang and `lld-link` installed, build the executable and give it a second name without a second copy:
+
+```powershell
+blood build -o .\bloodtrees.exe
+New-Item -ItemType HardLink -Path .\btree.exe -Target .\bloodtrees.exe
+.\btree.exe --help
+```
+
+The link is for the CLI only. Editable checkout files are never hardlinked. A ZIP extraction may make two separate executable copies instead.
+
+</details>
 
 ## Switch from Git
 
-**Replace just the word `git`** in a worktree command. Flags, branch rules, locks, hooks, output, and exit codes come from your installed Git. A linked checkout remains visible to every Git client.
+| If you want… | Use | What owns the checkout |
+| --- | --- | --- |
+| Git’s flags, hooks and branch rules | `btree wt add -b fix ../fix` | Native Git, then optional Linux compaction |
+| Shared refs with less copying up front | `btree add ../fix --linked` | Registered Git worktree |
+| Independent branches and index | `btree add ../fix --branch fix` | Separate repository |
 
-```sh
-bloodtrees worktree list --porcelain -z
-bloodtrees worktree add --detach ../inspect HEAD~2
-bloodtrees worktree lock --reason "review in progress" ../inspect
-bloodtrees worktree unlock ../inspect
-bloodtrees worktree move ../inspect ../audit
-```
-
-`wt` is shorthand for `worktree`. For existing scripts, `bloodtrees git` accepts Git’s full argument list, including `-C` and `-c`. Set `BLOODTREES_MODE=worktree` for a process that needs `bloodtrees` itself to mean `git worktree`.
+`btree worktree` and `btree wt` forward the original arguments, streams and exit code to your installed Git. `btree git` accepts the full Git command line, including `-C` and `-c`. Set `BLOODTREES_MODE=worktree` to use `btree` itself in place of `git worktree`.
 
 <details>
 <summary>Keep typing git worktree</summary>
 
-With both executables on `PATH`, these session-only shortcuts leave the real Git installation untouched. No executable named `git` needs to be replaced.
+These session-only shortcuts don't replace your Git installation.
 
 ```sh
-# Bash or Zsh
-alias git='bloodtrees git'
-# Undo: unalias git
+# Bash or Zsh. Undo with: unalias git
+alias git='btree git'
 ```
 
 ```powershell
-# PowerShell
-function git { & bloodtrees git @args }
-# Undo: Remove-Item Function:git
+# PowerShell. Undo with: Remove-Item Function:git
+function git { & btree git @args }
 ```
 
 </details>
 
-### Pick the storage strategy
-
-| Command | Git ownership | When blocks are shared |
-| --- | --- | --- |
-| `bloodtrees worktree add …` | Git worktree | After native checkout, on supported Linux filesystems |
-| `bloodtrees add PATH --linked` | Git worktree | During creation, without writing a full checkout first |
-| `bloodtrees add PATH` | Independent Git repository | During creation, with separate local refs |
-
-Use `worktree` for exact Git behavior. The two clone-first modes start detached at `HEAD` unless you pass a revision or `--branch NAME`. They use Git’s no-checkout plumbing, not the normal post-checkout hook sequence. Only independent repositories can freely reuse the same branch name at different tips.
+Clone-first `add` starts detached unless you pass `--branch`. It uses Git's no-checkout plumbing rather than the normal post-checkout hook sequence. Choose a new directory outside the source, with an existing parent.
 
 ```sh
-bloodtrees add ../fix HEAD~2 --branch fix
-bloodtrees add ../api --linked --only api --only shared
-bloodtrees add ../portable --copy
+btree add ../fix HEAD~2 --branch fix
+btree add ../api --linked --only api --only shared
+btree add ../portable --copy
 ```
 
-`--only` uses Git sparse cones, including root files. `--copy` skips working-file cloning. Choose a new directory with an existing parent outside the source. For an independent checkout, `origin` is the local source. Bring work back with `git fetch ../fix fix` and inspect `git log HEAD..FETCH_HEAD`.
+`--only` selects Git sparse cones, including root files. `--copy` disables working-file cloning. In an independent checkout, `origin` points to the local source. Bring a branch back with `git fetch ../fix fix` and inspect `git log HEAD..FETCH_HEAD`.
 
 ## Convert a checkout
 
-Run these **inside the checkout you want to convert**. Preview first. `--apply` creates a new directory and leaves the original available for comparison.
+Run inside the checkout to convert. Preview first. **The original stays in place.**
 
 ```sh
-# Linked → independent
-bloodtrees convert --to standalone ../solo
-bloodtrees convert --to standalone ../solo --apply
+btree convert --to standalone ../solo
+btree convert --to standalone ../solo --apply
 
-# Independent → registered with an existing Git repository
 cd ../solo
-bloodtrees convert --to worktree ../linked --repo ../project --branch imported --apply
+btree convert --to worktree ../linked --repo ../project --branch imported --apply
 ```
 
-Conversion carries the current commit, staged snapshot, unstaged edits, deletions, symlinks, and nonignored untracked files. A branch already checked out or pointing elsewhere won’t be moved: use a fresh `--branch` or `--detach`.
+Conversion carries the commit, staged snapshot, unstaged edits, deletions, symlinks and nonignored untracked files. It won't reset an occupied or divergent branch. Choose a fresh `--branch` or `--detach`.
 
-`--include-ignored` also copies ignored files, which can include secrets and build caches. It carries `.git/info/exclude` into an independent repository. For a linked checkout it checks the primary’s rules without changing them. If the ignored paths differ, conversion stops before copying working files.
+<details>
+<summary>Ignored files and conversion limits</summary>
 
-This transfers the checkout, not local configuration, hooks, stashes or reflogs. Avoid editing during conversion. Sparse or conflicted indexes, active Git operations, submodules, intent-to-add and borrowed object stores are refused. An interrupted operation can leave a partial destination or registration; inspect it and `git worktree list` before retrying.
+`--include-ignored` can bring secrets and build caches with it. It copies `.git/info/exclude` into an independent repository, but never changes the primary's rules for a linked checkout. Different ignored paths stop conversion before copying working files.
 
-### Already have a large worktree?
+Local configuration, hooks, stashes and reflogs aren't migrated. Pause edits during conversion. Sparse or conflicted indexes, active Git operations, submodules, intent-to-add and borrowed object stores are refused. Interrupting conversion may leave a partial destination or registration. Inspect it and `git worktree list` before retrying.
 
-On Linux, run this in an existing linked worktree. No migration required.
+</details>
 
-```sh
-bloodtrees compact            # preview against the main checkout
-bloodtrees compact --apply    # keep the same files and Git state
-```
-
-`--against PATH` selects another checkout. The kernel compares bytes before sharing them. When a range differs, bloodtrees subdivides it to find unchanged regions down to 4 KiB, with a bounded number of attempts. This works even in dirty files. Reported matching bytes include blocks already shared.
+**Already have a large worktree?** On supported Linux filesystems, run `btree compact` in the linked checkout to preview, then `btree compact --apply`. Use `--against PATH` to choose another source. Matching-byte counts include data already shared.
 
 ## Builds
 
 ```sh
-bloodtrees run -- cargo build
-bloodtrees status
-bloodtrees compact --build --against ../other --apply  # Linux, both builds retained
-bloodtrees clean                                       # preview
-bloodtrees clean --apply                               # discard recorded outputs
+btree run -- cargo build
+btree status
+btree compact --build --against ../other --apply   # Linux, retain both builds
+btree clean                                        # preview
+btree clean --apply                                # remove recorded outputs
 ```
 
-`run` sets Cargo’s target directory, Go’s build cache, Python’s bytecode prefix and `BLOODTREES_OUT` under Git’s **per-checkout** admin directory. Tools that ignore these settings still write to their usual locations. Build compaction compares matching paths, never treating one checkout’s cached result as valid in another.
+`run` directs Cargo targets, Go's build cache, Python bytecode and `BLOODTREES_OUT` into the checkout's own Git admin directory. Tools that ignore those settings keep their usual paths. Build compaction compares bytes, never reuses one branch’s cached result as valid for another, and counts Cargo's internal hard links once.
 
-Cleanup checks identity, size and timestamps against a manifest. It leaves unrelated files, subsequently modified outputs, symlinks and empty directories alone. Locks prevent concurrent managed cleanup and builds. Keep valuable files outside build storage: Git can remove the entire admin directory when a linked worktree is retired.
+In a Cargo smoke test on Btrfs, a debug executable with two names went from **4,489,216 exclusive bytes to 8,192**. Its SHA-256 stayed the same. Cleaning that checkout left the other executable runnable.
 
-## Disk benchmark
+Cleanup checks identity, size and timestamps against a manifest. It leaves unrelated files, changed outputs, symlinks, empty `.lock` files and directories alone. Locks keep managed builds and cleanup apart. Don't keep valuable files there: Git can retire the whole admin directory with the worktree.
 
-**64 KiB of exclusive working-file data after 64 KiB of edits**, versus 64 MiB for Git on the same Btrfs volume.
+## Platforms
 
-| Command | At creation | After edits | Median creation |
-| --- | ---: | ---: | ---: |
-| `git worktree add --detach` | 64 MiB | 64 MiB | 312 ms |
-| `bloodtrees worktree add --detach` | 0 B | 64 KiB | 800 ms |
-| `bloodtrees add --linked` | 0 B | 64 KiB | 1,337 ms |
-| `bloodtrees add` | 0 B | 64 KiB | 1,325 ms |
-
-Git was faster. All three bloodtrees modes used less private storage. Running `compact --apply` on Git’s already edited checkout also reduced it to 64 KiB, with no changes to file contents, inodes or Git status.
-
-**What if the branches differ?** We changed the first 256 KiB of one file and a single 4 KiB block in another, then checked out the previous revision. Git allocated 2 MiB for those two files. Both clone-first modes used **260 KiB**, the size of the changes.
-
-<details>
-<summary>Measurement details and reproduction</summary>
-
-[Raw samples](bench/linux-btrfs.json) · [Benchmark source](bench/run.py)
-
-Four rounds rotated command order on a warm, shared Linux x86-64 host. Each checkout had 64 seeded, incompressible 1 MiB files and 33 small files. Each round overwrote 4 KiB in place in 16 files. Timing covers launch through exit, including automatic compaction but excluding the harness’s checks. Git file extents added 8 KiB to every result, excluding immutable objects hardlinked to the source.
-
-`btrfs filesystem du --raw -s` measures exclusive extents after flushing. **0 B does not mean a free checkout**: metadata and inline file data aren’t represented. Peak allocation can be higher, especially for native Git checkout followed by compaction. Editors that replace a whole file can allocate a whole new file.
-
-```sh
-# Linux, Python 3.11+, Git and btrfs-progs. Retains the fixture for inspection.
-python3 bench/run.py ./bloodtrees --parent /path/on/btrfs
-```
-
-</details>
-
-## How sharing works
-
-![Editing one shared block gives file A a private copy. File B keeps the original.](art/sharing.svg)
-
-Clone-first creation verifies candidate files against the selected Git blobs. Git fills missing files and handles checkout transforms. On Linux, if a clone differs from the requested blob, Git writes the correct version first, then the kernel shares matching ranges. The filesystem separates subsequent writes. Editable files are never hardlinked.
-
-| Target | Clone-first support | Live compaction |
+| System | Clone-first sharing | In-place compaction |
 | --- | --- | --- |
 | Linux | Btrfs, reflink-enabled XFS and other `FICLONE` volumes | `FIDEDUPERANGE` |
 | macOS | APFS via `fclonefileat` | No |
-| Windows | ReFS block cloning for whole clusters, plus a private tail | No |
+| Windows | ReFS whole clusters, with a private tail | No |
 
-Use the same volume for both directories. Across volumes or on typical ext4 and NTFS systems, ordinary file copies may be necessary. `--only` still saves space. Blood’s Windows toolchain is experimental. Use trusted repositories and UTF-8 paths for clone-first operations and conversion.
+Use the same volume. Typical ext4 and NTFS setups or cross-volume checkouts may need copies. Sparse cones still save space. Native Linux was tested; the Windows executable ran under Wine and the macOS arm64 binary was cross-linked. **Native APFS and ReFS savings remain unverified.** Use trusted repositories and UTF-8 paths for custom operations.
 
-[Blood source](checkout.blood) · [OS adapter](native/clone.c) · [Native tests](.github/workflows/native.yml) · [Artwork in D](art/draw.d)
+<details>
+<summary>How sharing works</summary>
+
+![Editing one shared block gives file A a private copy. File B keeps the original.](art/sharing.svg)
+
+A missing path triggers a lookup by Git object ID. The source index is a hint, not proof: up to four Git processes verify the private clones against the requested blobs before publication. For untransformed, fully verified checkouts Git fills its stat cache on first use. Git handles missing files and checkout transforms. On Linux, the kernel can compare and share matching regions down to 4 KiB even when the files differ. It checks large ranges first and bounds the number of comparisons.
+
+</details>
+
+[Blood source](checkout.blood) · [Native adapter](native/clone.c) · [Self-hosting test](tests/dogfood.py) · [Illustrations in D](art/draw.d) · [Replay in D](art/race.d)

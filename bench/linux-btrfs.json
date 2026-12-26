@@ -9,23 +9,32 @@
   "edit_bytes": 65536,
   "metric": "Btrfs exclusive file extents, excluding source hardlinks",
   "median_add_ms": {
-    "git": 311.591,
-    "compatible": 800.194,
-    "linked": 1337.4595,
-    "standalone": 1324.959
+    "git": 273.7715,
+    "compatible": 1065.615,
+    "linked": 143.06,
+    "standalone": 158.661
   },
   "two_changed_files_exclusive_bytes": {
     "changed_bytes": 266240,
-    "source_commit": "e19bb2a5d2f21482882a9695f3d5561f147f16d0",
+    "source_commit": "5b63489b66486ea2af2b57950e89bb45fd1a1254",
     "git": 2097152,
     "linked": 266240,
-    "standalone": 266240
+    "standalone": 266240,
+    "baseline": 266240
   },
+  "moved_files_exclusive_bytes": {
+    "files": 16,
+    "git": 16777216,
+    "linked": 0,
+    "standalone": 0,
+    "baseline": 16777216
+  },
+  "baseline_sha256": "ee7cd3bd60f33e0c537c0bd0d50c682c251421c082eaec61eb0e5fa5ff82a9e7",
   "samples": [
     {
       "round": 1,
       "tool": "git",
-      "add_ms": 273.088,
+      "add_ms": 277.501,
       "before": {
         "workfile_bytes": 67108864,
         "git_bytes": 8192,
@@ -45,7 +54,7 @@
     {
       "round": 1,
       "tool": "compatible",
-      "add_ms": 463.247,
+      "add_ms": 817.659,
       "before": {
         "workfile_bytes": 0,
         "git_bytes": 8192,
@@ -60,7 +69,8 @@
     {
       "round": 1,
       "tool": "linked",
-      "add_ms": 677.199,
+      "add_ms": 161.827,
+      "baseline_ms": 783.695,
       "before": {
         "workfile_bytes": 0,
         "git_bytes": 8192,
@@ -75,7 +85,8 @@
     {
       "round": 1,
       "tool": "standalone",
-      "add_ms": 974.96,
+      "add_ms": 160.727,
+      "baseline_ms": 985.985,
       "before": {
         "workfile_bytes": 0,
         "git_bytes": 8192,
@@ -90,7 +101,7 @@
     {
       "round": 2,
       "tool": "compatible",
-      "add_ms": 525.894,
+      "add_ms": 1333.066,
       "before": {
         "workfile_bytes": 0,
         "git_bytes": 8192,
@@ -105,7 +116,8 @@
     {
       "round": 2,
       "tool": "linked",
-      "add_ms": 981.577,
+      "baseline_ms": 1190.43,
+      "add_ms": 148.86,
       "before": {
         "workfile_bytes": 0,
         "git_bytes": 8192,
@@ -120,7 +132,8 @@
     {
       "round": 2,
       "tool": "standalone",
-      "add_ms": 1437.534,
+      "baseline_ms": 1335.875,
+      "add_ms": 184.292,
       "before": {
         "workfile_bytes": 0,
         "git_bytes": 8192,
@@ -135,7 +148,7 @@
     {
       "round": 2,
       "tool": "git",
-      "add_ms": 316.208,
+      "add_ms": 270.042,
       "before": {
         "workfile_bytes": 67108864,
         "git_bytes": 8192,
@@ -155,7 +168,8 @@
     {
       "round": 3,
       "tool": "linked",
-      "add_ms": 1693.342,
+      "add_ms": 137.26,
+      "baseline_ms": 1260.536,
       "before": {
         "workfile_bytes": 0,
         "git_bytes": 8192,
@@ -170,7 +184,8 @@
     {
       "round": 3,
       "tool": "standalone",
-      "add_ms": 1212.384,
+      "add_ms": 148.935,
+      "baseline_ms": 1822.257,
       "before": {
         "workfile_bytes": 0,
         "git_bytes": 8192,
@@ -185,7 +200,7 @@
     {
       "round": 3,
       "tool": "git",
-      "add_ms": 343.732,
+      "add_ms": 803.533,
       "before": {
         "workfile_bytes": 67108864,
         "git_bytes": 8192,
@@ -205,7 +220,7 @@
     {
       "round": 3,
       "tool": "compatible",
-      "add_ms": 1074.494,
+      "add_ms": 1313.571,
       "before": {
         "workfile_bytes": 0,
         "git_bytes": 8192,
@@ -220,7 +235,8 @@
     {
       "round": 4,
       "tool": "standalone",
-      "add_ms": 2395.417,
+      "baseline_ms": 1031.903,
+      "add_ms": 156.595,
       "before": {
         "workfile_bytes": 0,
         "git_bytes": 8192,
@@ -235,7 +251,7 @@
     {
       "round": 4,
       "tool": "git",
-      "add_ms": 306.974,
+      "add_ms": 269.86,
       "before": {
         "workfile_bytes": 67108864,
         "git_bytes": 8192,
@@ -255,7 +271,7 @@
     {
       "round": 4,
       "tool": "compatible",
-      "add_ms": 1103.706,
+      "add_ms": 817.305,
       "before": {
         "workfile_bytes": 0,
         "git_bytes": 8192,
@@ -270,7 +286,8 @@
     {
       "round": 4,
       "tool": "linked",
-      "add_ms": 3673.366,
+      "baseline_ms": 726.71,
+      "add_ms": 133.03,
       "before": {
         "workfile_bytes": 0,
         "git_bytes": 8192,

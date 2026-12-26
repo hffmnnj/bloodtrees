@@ -1,5 +1,5 @@
 
-// Regenerate art/hero.svg and art/sharing.svg (standalone, no external assets).
+// Regenerate the README illustrations (standalone, no external assets).
 // From the repository root:
 //   ldc2 -run art/draw.d
 module draw;
@@ -323,6 +323,41 @@ string sharingSVG() {
     return app.data;
 }
 
+// A woodcut cross-section. The rings are decorative, not a second scale.
+string ringsSVG() {
+    auto app = appender!string();
+    put(app, `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 395" width="1440" height="395" role="img">
+<title>One part in 1,024</title>
+<desc>On Btrfs, after editing sixteen files, btree used 64 KiB of private file extents to Git's 64 MiB.</desc>
+<rect width="1440" height="395" fill="#f3e9d7"/>`);
+    auto rng = Rng(0x3ad3b8);
+    foreach (k; 1 .. 50) {
+        double r = k * 7.4;
+        double w = (k % 6 == 0 ? 3.8 : 1.9) + rng.range(-0.5, 0.4);
+        string ink = k < 6 || (k >= 21 && k <= 24) ? vermilion : dark;
+        put(app, format(`<path fill="none" stroke="%s" stroke-width="%.2f" d="M`, ink, w));
+        foreach (i; 0 .. 180) {
+            double a = 2 * PI * i / 180;
+            double f = r * (1 + 0.055*cos(3*a + r/210) + 0.04*sin(5*a - r/100) + 0.02*sin(8*a)
+                                + 0.013*cos(12*a + r/90)) + rng.range(-0.55, 0.55);
+            double x = 1150 + 1.11*f*cos(a) + 0.13*r + 0.1*f*sin(a);
+            double y = 183 + 0.89*f*sin(a) + 0.12*r;
+            put(app, format("%.1f,%.1f ", x, y));
+        }
+        put(app, `Z"/>`);
+    }
+    put(app, `<circle cx="1150" cy="183" r="6" fill="#e8442a"/>`);
+    blockAt(app, Pt(69, 57), 19, vermilion);
+    text(app, 95, 66, "EXCLUSIVE FILE DATA    /    BTRFS", 25, dark, 700, "start", 2.5);
+    text(app, 48, 225, "1", 164, dark, 700);
+    text(app, 160, 225, "/", 164, vermilion, 400);
+    text(app, 236, 225, "1,024", 164, dark, 700, "start", -6);
+    text(app, 58, 303, "64 KiB for btree. 64 MiB for Git.", 39, dark, 700, "start", -0.8);
+    text(app, 60, 353, "After 16 in-place edits of 4 KiB each.", 31, dark);
+    put(app, `</svg>`);
+    return app.data;
+}
+
 int main() {
     string outDir = dirName(__FILE__);
     if (outDir.length == 0)
@@ -330,9 +365,12 @@ int main() {
     mkdirRecurse(outDir);
     string heroPath = buildPath(outDir, "hero.svg");
     string sharingPath = buildPath(outDir, "sharing.svg");
+    string ringsPath = buildPath(outDir, "rings.svg");
     write(heroPath, heroSVG());
     write(sharingPath, sharingSVG());
+    write(ringsPath, ringsSVG());
     writeln("wrote ", heroPath);
     writeln("wrote ", sharingPath);
+    writeln("wrote ", ringsPath);
     return 0;
 }
