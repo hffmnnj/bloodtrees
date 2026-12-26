@@ -32,16 +32,20 @@ def payload(key, length):
     return hashlib.shake_256(f"bloodtrees-v1:{key}".encode()).digest(length)
 
 
-def seed(root):
+def seed(root, files=None):
     source = root / "source"
     run(root, "git", "init", "-q", "-b", "bench", source)
     (source / "data").mkdir()
     (source / "src").mkdir()
-    for i in range(64):
-        (source / f"data/{i:02}.bin").write_bytes(payload(i, 1024**2))
+    if files is None:
+        files = [(f"data/{i:02}.bin", i, 1024**2) for i in range(64)]
+    for name, key, size in files:
+        path = source / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(payload(key, size))
     for i in range(32):
-        (source / f"src/{i:02}.txt").write_text(f"fixture {i}\n")
-    (source / ".gitignore").write_text("build/\n")
+        (source / f"src/{i:02}.txt").write_bytes(f"fixture {i}\n".encode())
+    (source / ".gitignore").write_bytes(b"build/\n")
     run(source, "git", "add", "--", "data", "src", ".gitignore")
     run(source, "git", "-c", "user.name=Benchmark", "-c", "user.email=bench@example.invalid",
         "commit", "-qm", "seed")
@@ -212,6 +216,7 @@ def benchmark(binary, parent, baseline):
                               for k in commands},
             "two_changed_files_exclusive_bytes": different,
             "moved_files_exclusive_bytes": moved,
+            "binary_sha256": digest(binary.read_bytes()).hex(),
             "baseline_sha256": digest(baseline.read_bytes()).hex() if baseline else None,
             "samples": samples}
 

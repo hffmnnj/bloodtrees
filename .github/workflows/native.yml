@@ -52,6 +52,7 @@ jobs:
           python3 tests/journey.py ./bloodtrees
           python3 tests/compat.py ./btree
           python3 tests/convert.py ./bloodtrees
+          python3 bench/race.py ./btree --parent "$RUNNER_TEMP" --git-only --profile mixed > race.json
           tar -czf "$BUNDLE" bloodtrees btree
 
       - name: Build and test (Windows)
@@ -80,7 +81,16 @@ jobs:
           python tests/journey.py ./bloodtrees.exe
           python tests/compat.py ./btree.exe
           python tests/convert.py ./bloodtrees.exe
+          python bench/race.py ./btree.exe --parent "$env:RUNNER_TEMP" --git-only --profile mixed > race.json
           Compress-Archive -Path bloodtrees.exe,btree.exe -DestinationPath $env:BUNDLE
+
+      - name: Save native lifecycle timings
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: race-${{ matrix.os }}
+          path: race.json
+          if-no-files-found: error
+          retention-days: 14
 
       - name: Save tested executable
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

@@ -14,19 +14,29 @@ btree wt list                                   # visible to Git and your IDE
 
 ## The race
 
-**Six worktrees created, 96 files edited and restored, six clean worktrees removed.** On our Linux Btrfs fixture, `btree add --linked` finished first in all six rounds. It took 19% less time overall than Git and 36% less than git twig.
+**Six worktrees created, 96 files edited and restored, six clean worktrees removed.** On a 64 MiB Linux Btrfs fixture, `btree add --linked` finished first in all six rounds. It took **29% less time than Git** and **41% less than git twig** overall.
 
-![Replay of six measured checkout cycles: btree 2.57 seconds, Git 3.18 seconds, git twig 4.05 seconds.](art/race.gif)
+![Replay of six measured checkout cycles: btree 2.34 seconds, Git 3.28 seconds, git twig 3.96 seconds.](art/race.gif)
 
 | Tool | Create | Ready¹ | Remove | All six cycles |
 | --- | ---: | ---: | ---: | ---: |
-| **btree** | **137 ms** | **362 ms** | 80 ms | **2.57 s** |
-| Git | 268 ms | 484 ms | **69 ms** | 3.18 s |
-| git twig | 364 ms | 581 ms | 80 ms | 4.05 s |
+| **btree** | **86 ms** | **304 ms** | 79 ms | **2.34 s** |
+| Git | 267 ms | 483 ms | **67 ms** | 3.28 s |
+| git twig | 340 ms | 555 ms | 80 ms | 3.96 s |
 
 ¹ Ready includes creation **and the first `git status`**. Stage columns are medians. Totals include the edits and restores. Git had the quickest median removal. Each tool ran on the same 64 MiB revision, in all six possible orders. These are measured results on one host, not a universal ranking.
 
 [Every timing](bench/race.json) · [How to reproduce](bench/README.md) · [Race script](bench/race.py)
+
+### What happens with smaller files?
+
+![Six-cycle results on Btrfs. btree finished first on the large, small and mixed fixtures. Git finished first on medium files.](art/field.svg)
+
+`btree` took **696 ms** for the [small-file race](bench/small.json), versus Git's 795 ms. On the [mixed tree](bench/mixed.json), it cloned all eight 1 MiB files and let Git write the tiny ones. The total was close: **1.087 s vs 1.110 s**, with three round wins apiece.
+
+**Where Git won:** On [128 × 32 KiB files](bench/medium.json), sharing and verifying the files took 515 ms across six cycles versus Git's 461 ms. If you prefer speed to sharing, `btree add PATH --linked --copy` took [458 ms vs Git's 479 ms](bench/medium-copy.json) in a separate run. On [tmpfs](bench/tmpfs.json), which rejected reflinks, Git and btree were within 3 ms across all six cycles.
+
+**Tuned Git is a strong alternative.** With [four checkout workers and a lower parallelism threshold](bench/parallel.json), Git won a separate 64 MiB race in 2.31 s against btree's 2.74 s and stock Git's 3.68 s. The tuned checkout writes independent copies.
 
 **Tested on itself.** Eight concurrent worktrees built from one dirty checkout kept nine different edits to the same file isolated. The [dogfood test](tests/dogfood.py) rebuilt and ran `btree` inside one of them. A separate multi-batch stress run checked **5,250 file hashes and link counts** across SHA-1 and SHA-256 Git repositories.
 
@@ -36,15 +46,15 @@ btree wt list                                   # visible to Git and your IDE
 
 | Command | At creation | After edits | Median creation² |
 | --- | ---: | ---: | ---: |
-| `btree add PATH --linked` | 0 B | 64 KiB | 143 ms |
-| `btree add PATH` | 0 B | 64 KiB | 159 ms |
-| `btree wt add --detach PATH` | 0 B | 64 KiB | 1066 ms |
-| `git worktree add --detach PATH` | 64 MiB | 64 MiB | 274 ms |
+| `btree add PATH --linked` | 0 B | 64 KiB | 97 ms |
+| `btree add PATH` | 0 B | 64 KiB | 108 ms |
+| `btree wt add --detach PATH` | 0 B | 64 KiB | 340 ms |
+| `git worktree add --detach PATH` | 64 MiB | 64 MiB | 269 ms |
 
 ² Separate four-round storage run, timed to command exit. The table measures exclusive **working-file extents**. Git files added another 8 KiB per checkout. Btrfs metadata and inline data aren't counted. **0 B does not mean a free checkout.** Editors that replace whole files may allocate more.
 
-- **Compared with the [previous build](https://github.com/hffmnnj/bloodtrees/commit/12b57a934be7da490ed62e5c2215e336c410c4a3):** median linked creation fell from 987 to 143 ms. Independent creation fell from 1,184 to 159 ms.
-- **Renames:** 16 MiB moved to new paths, **0 B** of exclusive file data in both clone-first modes. The previous build copied all 16 MiB.
+- **Compared with the [previous build](https://github.com/hffmnnj/bloodtrees/commit/1eaa4df21bce141516513c0ceca57df6f3d0c3ba):** median linked creation fell from 132 to 97 ms. Independent creation fell from 147 to 108 ms.
+- **Renames:** 16 MiB moved to new paths, **0 B** of exclusive file data in both clone-first modes.
 - **Different revisions:** two files differed by 260 KiB. Git allocated 2 MiB; both clone-first modes used **260 KiB**.
 - **Existing worktrees:** compacting a dirty Git checkout reduced its 64 MiB to **64 KiB** without replacing an inode or changing Git status.
 
@@ -174,8 +184,12 @@ Use the same volume. Typical ext4 and NTFS setups or cross-volume checkouts may 
 
 ![Editing one shared block gives file A a private copy. File B keeps the original.](art/sharing.svg)
 
-A missing path triggers a lookup by Git object ID. The source index is a hint, not proof: up to four Git processes verify the private clones against the requested blobs before publication. For untransformed, fully verified checkouts Git fills its stat cache on first use. Git handles missing files and checkout transforms. On Linux, the kernel can compare and share matching regions down to 4 KiB even when the files differ. It checks large ranges first and bounds the number of comparisons.
+A missing path triggers a lookup by Git object ID. The source index is a hint, not proof. Up to four workers make private clones and up to eight Git processes verify them against the requested blobs before publication. Git fills its stat cache on first use for untransformed checkouts.
+
+Btrfs can store small files directly in metadata. For full trees of at least 256 paths, `btree` uses the target blob sizes to send files below 2 KiB to Git's parallel checkout instead of cloning them individually. This is a heuristic, not a measurement of the volume's inline limit. Git also handles fallback copies and checkout transforms.
+
+On Linux, the kernel can compare and share matching regions down to 4 KiB even when files differ. It checks large ranges first and bounds the number of comparisons. Live compaction compares up to eight tracked files at a time without replacing them.
 
 </details>
 
-[Blood source](checkout.blood) · [Native adapter](native/clone.c) · [Self-hosting test](tests/dogfood.py) · [Illustrations in D](art/draw.d) · [Replay in D](art/race.d)
+[Blood source](checkout.blood) · [Native adapter](native/clone.c) · [Self-hosting test](tests/dogfood.py) · [Illustrations](art/draw.d) · [Field test](art/field.d) · [Replay](art/race.d)
