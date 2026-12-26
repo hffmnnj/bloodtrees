@@ -254,11 +254,14 @@ priv fn publish_linux(temp: str, dest: str, name: str, count: i32) -> bool needs
 
 // Keep small batches in one Git process. Split large batches by bytes,
 // not file count. run_batch returns the outputs in input order.
-priv fn verify_candidates(state: str, files: Vec<Candidate>, slots: Vec<CloneJob>) -> Vec<str>
+priv fn verify_candidates(state: str, files: Vec<Candidate>, slots: Vec<CloneJob>, writers: bool) -> Vec<str>
     needs { std.sys.Process, std.tasks.Tasks } fails { Problem, std.sys.IoError } {
     let bytes: u64 = 0
     for f in files { bytes += f.info.len }
-    let width = std.num.min(8u64, std.tasks.Tasks.width())
+    // On mixed trees checkout-index workers are writing the inline files
+    // at the same time. Share CPU with them instead of adding eight Git
+    // hash processes to the same short interval.
+    let width = std.num.min(if writers { 4u64 } else { 8u64 }, std.tasks.Tasks.width())
     let target = std.num.max((bytes + width - 1) / width, 524288u64)
     let jobs: Vec<std.sys.Command> = []
     let args: Vec<str> = ["hash-object", "--no-filters", "--"]
@@ -390,7 +393,7 @@ priv fn verify_runs(state: str, jobs: Vec<CloneJob>, bytes: u64, oid_len: u64) -
     result
 }
 
-priv fn stage_verified(dest: str, state: str, batch: Vec<Entry>, jobs: Vec<CloneJob>, auto: bool, crlf: bool, attr_free: bool) -> Verified
+priv fn stage_verified(dest: str, state: str, batch: Vec<Entry>, jobs: Vec<CloneJob>, auto: bool, crlf: bool, attr_free: bool, writers: bool) -> Verified
     needs { std.sys.Process, std.sys.Fs, Extents, std.tasks.Tasks } fails { Problem, std.sys.IoError } {
     if attr_free && !auto && !crlf && jobs.len() >= 64 {
         let bytes: u64 = 0
@@ -418,7 +421,7 @@ priv fn stage_verified(dest: str, state: str, batch: Vec<Entry>, jobs: Vec<Clone
         }
         files.push(Candidate { job: j, info })
     }
-    let hashes = if files.is_empty() { [] } else { verify_candidates(state, files, jobs)? }
+    let hashes = if files.is_empty() { [] } else { verify_candidates(state, files, jobs, writers)? }
     Verified { files, hashes, raw: seed.raw }
 }
 
@@ -473,7 +476,7 @@ priv fn patch_misses(state: str, batch: Vec<Entry>, jobs: Vec<CloneJob>, mut ver
         indices.push(j)
     }
     if !patched.is_empty() {
-        let hashes = verify_candidates(state, patched, jobs)?
+        let hashes = verify_candidates(state, patched, jobs, false)?
         for i in 0..patched.len() {
             let e = batch[jobs[patched[i].job].index]
             if hashes[i] != e.oid { fail Problem { message: "failed to verify patched candidate: ${e.path}" } }
@@ -484,6 +487,19 @@ priv fn patch_misses(state: str, batch: Vec<Entry>, jobs: Vec<CloneJob>, mut ver
     total
 }
 
+priv fn grouped_sizes(source: str, batch: Vec<Entry>, mut sizes: [i64]) -> bool needs { Extents } {
+    if std.os.target() != .Linux || batch.len() < 8 { return false }
+    let names = std.bytes.Bytes.new()
+    for item in batch {
+        names.push_str(item.path)
+        names.push_byte(0)
+    }
+    provide { std.mem.Arena } {
+        let dir = std.ffi.CStr.from_str(source) catch { std.Malformed { .. } => return false }
+        Extents.source_lengths(dir, names.view_of(), mut sizes) == 1
+    }
+}
+
 // Stage candidates privately. Compare the clone, not its potentially
 // changing source, with the requested blob. Nothing from a dirty source
 // reaches the new working tree until Git confirms its exact object ID.
@@ -491,10 +507,14 @@ priv fn clone_batch(source: str, dest: str, state: str, batch: Vec<Entry>, last:
     needs { std.sys.Process, std.sys.Fs, Extents, std.tasks.Tasks } fails { Problem, std.sys.IoError } {
     if batch.is_empty() { return }
     let jobs: Vec<CloneJob> = []
+    // Older kernels and other platforms keep the component-by-component walk.
+    let sizes: [i64; 256] = [0; 256]
+    let grouped = batch.len() <= sizes.len() && grouped_sizes(source, batch, mut sizes[0..batch.len()])
     for i in 0..batch.len() {
         let e = batch[i]
         let path = e.path.clone()
-        let size = file_size(source, path)
+        let size: Option<u64> = if !grouped { file_size(source, path) }
+            else if sizes[i] < 0 { .None } else { .Some(sizes[i].to_u64()) }
         if size == .Some(0) { continue }
         if size.is_none() {
             path = other_path(source, e.oid, mut seed)
@@ -515,7 +535,7 @@ priv fn clone_batch(source: str, dest: str, state: str, batch: Vec<Entry>, last:
     let crlf = seed.native_crlf
     let attr_free = seed.attr_free
     let (verified, raw) = all {
-        stage_verified(dest, state, batch, jobs, auto, crlf, attr_free)?,
+        stage_verified(dest, state, batch, jobs, auto, crlf, attr_free, names.len() >= 256)?,
         checkout_paths(dest, names, false, attr_free)?
     }
     if !names.is_empty() { seed.wrote_paths = true }

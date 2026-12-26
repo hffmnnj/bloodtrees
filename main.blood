@@ -1,6 +1,7 @@
 namespace bloodtrees
 
 priv shareable extern service Extents {
+    fn source_lengths(dir: std.ffi.CStr, paths: [u8], mut sizes: [i64]) -> i32 = "bt_source_lengths"
     fn volume(dir: std.ffi.CStr) -> i32 = "bt_volume"
     fn exact_count(dir: std.ffi.CStr, expected: i32) -> i32 = "bt_exact_count"
     fn publish(src: std.ffi.CStr, root: std.ffi.CStr, name: std.ffi.CStr, count: i32) -> i32 = "bt_publish"

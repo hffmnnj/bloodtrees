@@ -955,6 +955,63 @@ printf yes > "$TRIGGER"
                     self.assertEqual((dest / "outer/files/00").read_bytes(), b"keep")
                 self.assertEqual(self._git(repo, "status", "--porcelain"), "")
 
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux grouped metadata")
+    def test_grouped_sizes_do_not_clone_through_symlinked_parent(self):
+        # Even byte-identical files outside the source must not be donors.
+        import fcntl
+        repo = self.scratch / "symlinked parent source"
+        repo.mkdir()
+        self._git(repo, "init", "-q", "-b", "main")
+        leaves = [f"f{i:02}" for i in range(8)]
+        leaves[3] = "f 03"
+        expected = {}
+        for group, parent in enumerate(("data", "data2", "data22")):
+            for i, leaf in enumerate(leaves):
+                expected[f"{parent}/{leaf}"] = bytes([group * 16 + i + 1]) * 8192
+        for rel, data in expected.items():
+            write_file(repo / rel, data)
+        self._commit(repo, "three similarly named parents")
+        with (repo / "data/f00").open("rb") as src, (self.scratch / "clone probe").open("wb") as out:
+            try:
+                fcntl.ioctl(out, 0x40049409, src.fileno())  # Linux FICLONE
+            except OSError:
+                self.skipTest("filesystem does not support FICLONE")
+
+        outside = self.scratch / "outside data2"
+        (repo / "data2").rename(outside)
+        outside_before = {p.name: (p.read_bytes(), p.stat().st_ino) for p in outside.iterdir()}
+
+        os.symlink(outside, repo / "data2", target_is_directory=True)
+        (repo / "data22/f07").rename(repo / "data22/f07-renamed")
+        dirty = self._git(repo, "status", "--porcelain=v1", "--untracked-files=all")
+        self.assertIn("data2", dirty)
+        self.assertIn("data22/f07", dirty)
+
+        dest = self.scratch / "grouped checkout"
+        report = self._bt(repo, "add", dest, "--linked")
+        # data (8) and data22 minus the renamed file (7) clone; none of
+        # data2's eight matching outside files do.
+        self.assertIn("15/24 paths cloned", report)
+        self.assertNotIn("from other paths", report)
+        self.assertEqual(self._git(dest, "status", "--porcelain", "--ignored"), "")
+        for rel, data in expected.items():
+            target = dest / rel
+            self.assertEqual(target.read_bytes(), data, rel)
+            self.assertFalse(target.is_symlink(), rel)
+            self.assertEqual(target.stat().st_nlink, 1, rel)
+        self.assertFalse((dest / "data2").is_symlink())
+        self.assertFalse((dest / "data22/f07-renamed").exists())
+        for leaf in leaves:
+            self.assertNotEqual((dest / "data2" / leaf).stat().st_ino,
+                                (outside / leaf).stat().st_ino, leaf)
+
+        self.assertEqual({p.name: (p.read_bytes(), p.stat().st_ino) for p in outside.iterdir()},
+                         outside_before)
+        self.assertTrue((repo / "data2").is_symlink())
+        self.assertEqual(os.readlink(repo / "data2"), str(outside))
+        self.assertEqual((repo / "data22/f07-renamed").read_bytes(), expected["data22/f07"])
+        self.assertEqual(self._git(repo, "status", "--porcelain=v1", "--untracked-files=all"), dirty)
+
     @unittest.skipUnless(POSIX, "POSIX shell filter")
     def test_noninvertible_filter_does_not_report_clean_creation(self):
         repo = self.scratch / "broken filter"

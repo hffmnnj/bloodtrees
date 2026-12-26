@@ -95,10 +95,22 @@ int bt_clone(const char *from, const char *to, int mode, int verify) {
 #include <sys/syscall.h>
 #include <sys/vfs.h>
 #include <sys/xattr.h>
+
+static int open_source(int dir, const char *from, unsigned flags) {
+    struct open_how how = { .flags = flags, .resolve = RESOLVE_NO_SYMLINKS };
+    if (dir != AT_FDCWD) how.resolve |= RESOLVE_BENEATH;
+    return syscall(SYS_openat2, dir, from, &how, sizeof(how));
+}
 #endif
 
 int bt_clone(const char *from, const char *to, int mode, int verify) {
-    int in = open(from, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+    int flags = O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC;
+#ifdef __linux__
+    int in = verify ? open_source(AT_FDCWD, from, flags) : open(from, flags);
+    if (verify && in < 0 && errno == ENOSYS) in = open(from, flags);
+#else
+    int in = open(from, flags);
+#endif
     if (in < 0) return 0;
     struct stat st;
     if (fstat(in, &st) || !S_ISREG(st.st_mode) || !st.st_size) {
@@ -232,10 +244,55 @@ int bt_volume(const char *dir) {
     return 1;
 }
 
+#include <stdint.h>
+
+// Read one batch of checked, NUL-terminated relative paths. Reuse only
+// the immediately preceding parent descriptor. The lengths are hints for
+// scheduling, not authority to publish a clone or trust a path later.
+int bt_source_lengths(const char *dir, const unsigned char *paths, size_t length,
+                      int64_t *sizes, size_t count) {
+#ifdef __linux__
+    int root = open_source(AT_FDCWD, dir, O_PATH | O_DIRECTORY | O_CLOEXEC);
+    if (root < 0) return 0;
+    int parent = -1;
+    char last[4097] = "";
+    size_t prefix = 0;
+    size_t i = 0;
+    while (length && i < count) {
+        const char *name = (const char *)paths;
+        size_t n = strnlen(name, length);
+        if (!n || n == length || n > 4096 || name[0] == '/') break;
+        const char *slash = strrchr(name, '/');
+        if (slash) {
+            size_t k = slash - name;
+            if (k != prefix || memcmp(last, name, k)) {
+                if (parent >= 0) close(parent);
+                memcpy(last, name, k);
+                last[k] = 0;
+                prefix = k;
+                parent = open_source(root, last, O_PATH | O_DIRECTORY | O_CLOEXEC);
+            }
+        }
+        struct stat st;
+        int p = slash ? parent : root;
+        const char *leaf = slash ? slash + 1 : name;
+        int regular = p >= 0 && !fstatat(p, leaf, &st, AT_SYMLINK_NOFOLLOW) && S_ISREG(st.st_mode);
+        sizes[i++] = regular ? st.st_size : -1;
+        paths += n + 1;
+        length -= n + 1;
+    }
+    if (parent >= 0) close(parent);
+    close(root);
+    return i == count && !length;
+#else
+    (void)dir; (void)paths; (void)length; (void)sizes; (void)count;
+    return 0;
+#endif
+}
+
 // Compare-and-share is deliberately different from a clone: the kernel
 // must compare every byte before remapping an existing destination. Never
 // emulate this with copy, truncate or rename on a live checkout.
-#include <stdint.h>
 #if defined(__linux__)
 static int64_t compare_range(int src, int dst, uint64_t off, uint64_t len) {
     _Alignas(struct file_dedupe_range) unsigned char buf[
