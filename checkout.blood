@@ -815,20 +815,27 @@ priv fn volume_type(path: str) -> i32 needs { Extents } {
     }
 }
 
+priv const SETUP_FAILED: str = "bloodtrees: checkout setup failed; inspect the unfinished destination before retrying"
+
 priv fn claim_destination(source: str, dest: str, copy: bool) -> (u64, i32)
-    needs { std.sys.Fs, Extents } fails { std.sys.IoError } {
+    needs { std.sys.Fs, std.sys.Stdio, Extents } fails { std.sys.IoError } {
     std.sys.Fs.create_dir_mode(dest, 0o700)?
+    errdefer std.sys.Stdio.eprintln(SETUP_FAILED)
     let dev = std.sys.Fs.stat(dest)?.dev
     let volume = if copy || std.sys.Fs.stat(source)?.dev != dev { 0 } else { volume_type(dest) }
     (dev, volume)
 }
 
 priv fn register_locked(source: str, dest: str, tip: Tip, fresh: bool, lock: std.os.Fd)
-    needs { std.sys.Process, std.sys.Fs } fails { Problem, std.sys.IoError } {
-    // The pinned tree listing can outlast registration. Do not keep
-    // other callers waiting on that read. Closing still covers errors.
+    needs { std.sys.Process, std.sys.Fs, std.sys.Stdio } fails { Problem, std.sys.IoError } {
+    // Release before joining the tree listing, even when Git rejects
+    // registration. The caller still owns and closes the handle.
+    defer {
+        std.sys.Fs.lock(lock, .Unlock) catch {
+            std.sys.IoError { kind, .. } => std.sys.Stdio.eprintln("bloodtrees: early unlock failed ($kind); releasing on close"),
+        }
+    }
     register_empty(source, dest, tip, fresh)?
-    std.sys.Fs.lock(lock, .Unlock)?
 }
 
 // Validate the literal ref as well as Git's branch shorthand. Neither
@@ -868,7 +875,7 @@ priv fn add(opt: Add) needs { Shell, Extents, std.tasks.Tasks } fails { Problem,
         defer std.sys.Fs.close_quiet(move lock)
         let fresh = new_branch(source, opt.branch, oid)?
         let setup = claim_destination(source, dest, opt.copy)?
-        errdefer std.sys.Stdio.eprintln("bloodtrees: checkout setup failed; inspect the unfinished destination before retrying")
+        errdefer std.sys.Stdio.eprintln(SETUP_FAILED)
         let (_, tree) = all {
             register_locked(source, dest, tip, fresh, lock)?,
             list_tree(source, tip.oid, setup.1, !opt.cones.is_empty())?
@@ -877,7 +884,7 @@ priv fn add(opt: Add) needs { Shell, Extents, std.tasks.Tasks } fails { Problem,
         setup
     } else {
         let setup = claim_destination(source, dest, opt.copy)?
-        errdefer std.sys.Stdio.eprintln("bloodtrees: checkout setup failed; inspect the unfinished destination before retrying")
+        errdefer std.sys.Stdio.eprintln(SETUP_FAILED)
         independent(source, dest, tip)?
         setup
     }

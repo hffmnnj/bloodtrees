@@ -450,14 +450,19 @@ exec "$REAL_GIT" "$@"
     @unittest.skipUnless(sys.platform.startswith("linux") and shutil.which("flock") and shutil.which("timeout")
                          and len(os.sched_getaffinity(0)) > 1, "concurrent Linux registration")
     def test_listing_does_not_hold_registration_lock(self):
-        # The real registration must finish before ls-tree tries the same
-        # lock. A join inside the critical section would deadlock here.
+        # Signal success or rejection before ls-tree tries the same lock.
+        # Joining the listing inside the critical section deadlocks here.
         fifo = self.scratch / "registered"
         os.mkfifo(fifo)
         wrapper = self.scratch / "bin/git"
         write_file(wrapper, b"""#!/bin/sh
 set -eu
-if [ "$1" = worktree ] && [ "$2" = add ]; then
+if [ "$1" = worktree ] && [ "${2-}" = add ]; then
+    if [ "$REJECT" = yes ]; then
+        echo done > "$FIFO"
+        echo "registration rejected" >&2
+        exit 72
+    fi
     "$REAL_GIT" "$@"
     echo done > "$FIFO"
     exit 0
@@ -465,7 +470,7 @@ fi
 if [ "$1" = ls-tree ]; then
     timeout 10 head -n1 "$FIFO" >/dev/null
     flock -w 3 "$GUARD" true || { echo "listing blocked by registration" >&2; exit 74; }
-    printf acquired > "$PROBE"
+    echo "$REJECT" >> "$PROBE"
 fi
 exec "$REAL_GIT" "$@"
 """)
@@ -475,9 +480,18 @@ exec "$REAL_GIT" "$@"
                    GUARD=str(self.source / ".git/bloodtrees-register"), PATH=f"{wrapper.parent}:{self.env['PATH']}")
         dest = self.scratch / "registered checkout"
         with os.fdopen(os.open(fifo, os.O_RDWR), "rb", buffering=0):
+            env["REJECT"] = "yes"
+            failed = self.scratch / "rejected checkout"
+            rejected = self._bt_proc(self.source, "add", failed, "--linked", "--copy", env=env)
+            self.assertNotEqual(rejected.returncode, 0)
+            self.assertIn("registration rejected", rejected.stderr)
+            self.assertIn("inspect the unfinished destination", rejected.stderr)
+            self.assertFalse((failed / ".git").exists())
+            self.assertTrue(probe.exists(), "listing still blocked after failed registration")
+            env["REJECT"] = "no"
             result = self._bt_proc(self.source, "add", dest, "--linked", "--copy", env=env)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(probe.read_text(), "acquired")
+        self.assertEqual(probe.read_text().splitlines(), ["yes", "no"])
         self.assertEqual(self._git(dest, "status", "--porcelain"), "")
 
     @unittest.skipUnless(sys.platform.startswith("linux"), "Linux grouped clones")
