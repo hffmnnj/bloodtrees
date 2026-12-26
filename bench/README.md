@@ -49,9 +49,9 @@ The [native workflow](../.github/workflows/native.yml) runs the four profiles wi
 
 ### Why test tuned Git on every profile?
 
-![First run against stock Git and git twig. Each row compares six full checkout cycles on Btrfs.](../art/field.svg)
+![Streaming build against stock Git and git twig. Each row compares six full checkout cycles on Btrfs.](../art/field.svg)
 
-![First run with four checkout workers. Each row compares six full cycles of btree, stock Git and tuned Git.](../art/parallel.svg)
+![Streaming build against four checkout workers. Each row compares six full cycles of btree, stock Git and tuned Git.](../art/parallel.svg)
 
 The [first matrix](https://github.com/hffmnnj/bloodtrees/tree/3f4c45a722f31f2fb0c22cbb5df21fd75f4254fd/bench) tested four-worker Git only on the large fixture. Its other comparisons used stock Git and git twig. Extending the test on that same executable exposed three losses. Below are all six-cycle totals in milliseconds from those additional runs, before further optimization.
 
@@ -76,7 +76,7 @@ For any of the four race fixtures, add `--space-only` to measure exclusive worki
 
 Before editing, both copy-on-write tools used zero exclusive non-inline bytes on all four fixtures. Git's measurements were unchanged by the edits. The small files fit in Btrfs metadata, so the counter reports zero for all four tools. It cannot tell us which used less metadata.
 
-Each of four rounds rotates the order of Git, native-compatible `worktree add`, clone-first `add --linked` and independent `add`. The paired run alternates which binary goes first for the two clone-first modes. The baseline is the Linux build of [`9999c61`](https://github.com/hffmnnj/bloodtrees/commit/9999c617bd0ae035e3bc4648a71208ff2524b7e1). The report includes both executable hashes. The [previous run](https://github.com/hffmnnj/bloodtrees/blob/9999c617bd0ae035e3bc4648a71208ff2524b7e1/bench/linux-btrfs.json) used `9d06084` as the baseline.
+Each of four rounds rotates the order of Git, native-compatible `worktree add`, clone-first `add --linked` and independent `add`. The paired run alternates which binary goes first for the two clone-first modes. The baseline is the Linux build of [`f05736f`](https://github.com/hffmnnj/bloodtrees/commit/f05736f43569100060c4667da182828755393c2e). The report includes both executable hashes. The [previous run](https://github.com/hffmnnj/bloodtrees/blob/f05736f43569100060c4667da182828755393c2e/bench/linux-btrfs.json) used `9999c61` as the baseline.
 
 Creation time ends at command exit. This is distinct from the usable-checkout measurement below. Each checkout must have the requested commit, correct file set and hashes, no writable hard links, no ignored build output and clean Git status.
 
@@ -108,9 +108,9 @@ Both the content and name lookups require equal lengths on the same device. For 
 
 [Raw data](race.json) · [Harness](race.py) · [Animation source](../art/race.d)
 
-The first ten comparisons, four-way storage matrix and paired storage test all used the same [Linux binary from 04006e3](https://github.com/hffmnnj/bloodtrees/tree/04006e3002cfc3699f7acb872b80eb38fa272bb7). Its SHA-256 starts with `e77265c412b9`. The separate [pool fixture](pool.json) retains its original build hash; rerunning it on this binary gave identical results across all four scopes.
+The latest ten comparisons, four-way storage matrix and paired storage test all used the same [streaming Linux binary](https://github.com/hffmnnj/bloodtrees/tree/c538f6e852aea9486c81ce5be63f9f6bfb781fe6). Its SHA-256 starts with `1edcb97c6c67`. The separate [pool fixture](pool.json) retains its original build hash.
 
-The [previous matrix](https://github.com/hffmnnj/bloodtrees/tree/267575f3c58a5e82057950580abd12434156698f/bench) recorded 5 totals and 34 rounds, including a 640 ms forced-copy cycle. These runs share a host, not identical background load. The [paired storage test](linux-btrfs.json) found less than half a millisecond between builds for both linked and independent creation. Do not interpret a change in leaderboard totals as a controlled speedup between releases. [Earlier measurements](https://github.com/hffmnnj/bloodtrees/tree/94a0ba1f66d0a2e9967dbe6c399a91ce35310e9d/bench) and a [pre-lock-fix run](race-before-lock-fix.json) are also available.
+The [two previous passes](https://github.com/hffmnnj/bloodtrees/tree/f05736f43569100060c4667da182828755393c2e/bench) recorded seven wins apiece. These runs share a host, not identical background load. Do not interpret a change in leaderboard totals as a controlled speedup between releases. [Earlier measurements](https://github.com/hffmnnj/bloodtrees/tree/94a0ba1f66d0a2e9967dbe6c399a91ce35310e9d/bench) and a [pre-lock-fix run](race-before-lock-fix.json) are also available.
 
 All three tools create a full, detached, registered worktree at the same HEAD. The six rounds use every permutation of execution order. Git, git twig and btree each run six cycles. The commands are:
 
@@ -126,24 +126,24 @@ The reported total sums creation, first `git status --porcelain`, the same 16 in
 
 ## Two complete runs
 
-We repeated all ten comparisons and four storage profiles on [c010928](https://github.com/hffmnnj/bloodtrees/tree/c010928b897b04feac2213ffece74930f6fc73d7) after fixing lock release on rejected registrations. The [second run](confirmation.json) uses the same fixture commits, host, tools, execution orders and edit plans. Its binary hash starts with `62c3c5c1c93f`. The first run is the one in the GIF.
+The [previous run](confirmation.json) used [c010928](https://github.com/hffmnnj/bloodtrees/tree/c010928b897b04feac2213ffece74930f6fc73d7), binary `62c3c5c1c93f…`. We repeated all ten comparisons and four storage profiles with streaming verification on the same host, using the same fixture commits, tools, execution orders and edit plans. The GIF replays the streaming build's large-file race against Git and git twig.
 
-| Six cycles, milliseconds | First btree | First best rival | Second btree | Second best rival |
+| Six cycles, milliseconds | Previous btree | Best rival then | Streaming btree | Best rival now |
 | --- | ---: | ---: | ---: | ---: |
-| [Large](race.json) | **1,867** | 3,131 | **1,973** | 3,810 |
-| [Small](small.json) | **589** | 712 | **651** | 758 |
-| [Medium](medium.json) | 460 | **455** | **437** | 446 |
-| [Mixed](mixed.json) | **976** | 1,269 | **925** | 1,166 |
-| [Tuned, large](parallel.json) | **1,848** | 2,112 | 2,450 | **2,078** |
-| [Tuned, small](parallel-small.json) | 599 | **570** | 626 | **601** |
-| [Tuned, medium](parallel-medium.json) | 423 | **373** | 379 | **376** |
-| [Tuned, mixed](parallel-mixed.json) | **889** | 960 | **932** | 960 |
-| [Forced copy](medium-copy.json) | **416** | 456 | **445** | 479 |
-| [tmpfs](tmpfs.json) | **363** | 391 | **375** | 385 |
+| [Large](race.json) | **1,973** | 3,810 | **2,042** | 3,222 |
+| [Small](small.json) | **651** | 758 | **583** | 691 |
+| [Medium](medium.json) | **437** | 446 | **404** | 434 |
+| [Mixed](mixed.json) | **925** | 1,166 | **935** | 1,096 |
+| [Tuned, large](parallel.json) | 2,450 | **2,078** | 2,613 | **2,011** |
+| [Tuned, small](parallel-small.json) | 626 | **601** | 629 | **589** |
+| [Tuned, medium](parallel-medium.json) | 379 | **376** | 481 | **430** |
+| [Tuned, mixed](parallel-mixed.json) | **932** | 960 | 946 | **913** |
+| [Forced copy](medium-copy.json) | **445** | 479 | **391** | 456 |
+| [tmpfs](tmpfs.json) | **375** | 385 | **375** | 396 |
 
-The fastest rival in each tuned row was Git with four workers. In the other rows it was stock Git. btree won **7 totals in each run**, taking 43 of 60 individual rounds in the first and 39 of 60 in the second. All 16 storage observations matched, before and after edits.
+The fastest rival in each tuned row was Git with four workers. In the other rows it was stock Git. btree won **7 totals previously and 6 with streaming**, taking 39 of 60 individual rounds each time. The streaming build won 33 of 36 rounds against stock Git and git twig, and 6 of 24 in the tuned tests. All 16 storage observations matched, before and after edits.
 
-We retained outliers. In the second tuned large test, one btree cycle took 878.6 ms, including 554.4 ms to create the tree and 110.5 ms to remove it. In the separate large test, Git took 962.7 ms for one cycle and git twig took 2,836.7 ms. These timings do not identify the cause of the delays.
+We retained outliers. In the previous tuned large test, one btree cycle took 878.6 ms, including 554.4 ms to create the tree and 110.5 ms to remove it. The slowest streamed cycle still took 703.2 ms, including 462 ms to create the tree. The median creation time in that test was 166.4 ms, versus 58.2 ms on the same payload in the separate race against stock Git and git twig.
 
 ## Finding the bottleneck
 
@@ -229,6 +229,7 @@ We also tried changing the compiler settings and the distribution of small files
 - On the small fixture, median time through first status was 46.89 ms with the standard build, 47.37 ms with thin LTO and 48.26 ms with full LTO. Both LTO variants used `--opt 3`. Each build ran 12 times.
 - Moving worker boundaries to nearby directory edges slowed median small-file creation from 30.07 to 31.17 ms and mixed creation from 34.78 to 37.23 ms (12 runs per build per fixture).
 - Inferring a short tree from index size and retrying the listing if wrong saved just 0.29 ms through first status on the medium fixture. Handing inline files to Git earlier saved 0.65 ms but increased CPU time from 91.46 to 100.69 ms (18 runs each). Neither closed the gap to four-worker Git.
+- Two further experiments sent path lists to Git over standard input instead of arguments (18 runs per variant and profile). On small files, median time through first status was 47.07 ms for the streaming build, 47.80 ms with `checkout-index --stdin` and 45.96 ms with `check-attr --stdin`. On mixed files both variants lost: 75.40, 77.66 and 76.60 ms respectively.
 
 Preserving an old modification time made Git recheck fewer files at removal. On this host it also made Git report a clean checkout after a same-size edit that restored the previous timestamp. We discarded both that change and an experimental index cache. The [regression test](../tests/journey.py) checks for edits before and after the first status. Only Git writes the index.
 
@@ -242,6 +243,6 @@ Run the CLI against a fresh clone of the current commit with `python3 tests/dogf
 
 This caught an intermittent failure when Git read another registration's still-empty `commondir`. Linked adds and conversions now take an advisory lock on `bloodtrees-register` in the common Git directory. Conversions use a separate `bloodtrees-stage` lock in the source Git admin directory because `write-tree` can take `index.lock` even when the staged files haven't changed.
 
-The empty coordination files stay in place. A busy caller waits up to 15 seconds. Branch syntax checks can run alongside revision lookup. A linked add holds the registry lock through the branch availability checks and Git registration, then releases it even if Git is still listing the pinned tree. The timed build did this on success. A follow-up fix releases it promptly on rejection too. [Registration tests](../tests/journey.py) make the listing acquire the same lock in both cases and confirm that `read-tree` runs outside it. [Conversion tests](../tests/convert.py) mix simultaneous adds and conversions from the same staged source.
+The empty coordination files stay in place. A busy caller waits up to 15 seconds. Branch syntax checks can run alongside revision lookup. A linked add holds the registry lock through branch availability checks and Git registration, then releases it on success or rejection, even if Git is still listing the pinned tree. [Registration tests](../tests/journey.py) make the listing acquire the same lock in both cases and confirm that `read-tree` runs outside it. [Conversion tests](../tests/convert.py) mix simultaneous adds and conversions from the same staged source.
 
 `ldc2 -run art/draw.d` rebuilds the static illustrations. `ldc2 -run art/field.d` draws the [field test](../art/field.svg) and [tuned Git comparison](../art/parallel.svg) from the first eight Btrfs races. `ldc2 -run art/repeat.d` draws the [two-run comparison](../art/repeat.svg) from both sets of timings. Its bars show (fastest rival time − btree time) / fastest rival time. `bash art/replay.sh` renders the recorded race with LDC, librsvg and FFmpeg. It reads `bench/race.json`, writes `art/race.gif` and prints the location of the individual frames.

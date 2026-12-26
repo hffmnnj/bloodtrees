@@ -30,14 +30,14 @@ void main() {
                       "parallel-medium", "parallel-mixed", "medium-copy", "tmpfs"];
     string[] labels = ["Large", "Small", "Medium", "Mixed", "Large", "Small", "Medium", "Mixed",
                        "Forced copy", "tmpfs"];
-    auto followup = parseJSON(readText("bench/confirmation.json"))["races"];
+    auto previous = parseJSON(readText("bench/confirmation.json"))["races"];
     double[2][10] delta;
     double peak = 1;
     int[2] wins;
     string[2] builds;
     foreach (i, file; files) {
-        auto first = parseJSON(readText("bench/" ~ file ~ ".json"));
-        auto second = followup[file];
+        auto first = previous[file];
+        auto second = parseJSON(readText("bench/" ~ file ~ ".json"));
         foreach (key; ["fixture", "filesystem", "copy", "order", "git", "twig", "host"])
             enforce(first[key] == second[key], "inconsistent " ~ key ~ " for " ~ file);
         foreach (j, race; [first, second]) {
@@ -60,11 +60,11 @@ void main() {
 <desc id="desc">Each cell compares six complete cycles against the fastest rival. The center mark is a tie. Bars to the right show time saved by btree; bars to the left show extra time.</desc>
 <rect width="1184" height="702" rx="24" fill="#171210"/>
 <g font-family="Helvetica Neue, Arial, sans-serif">`);
-    text(42, 61, 39, "Does it repeat?", paper, 700);
+    text(42, 61, 39, "Two builds", paper, 700);
     text(389, 54, 23, "Time saved by btree vs the fastest rival in each test.", muted);
     text(42, 120, 20, "RIVALS", muted, 700);
     text(237, 120, 20, "CASE", muted, 700);
-    foreach (j, label; ["First run", "After lock fix"])
+    foreach (j, label; ["Previous", "Streaming"])
         text(429 + cast(int)j * 370, 120, 24, format("%s   ·   %d / 10 wins", label, wins[j]), paper, 700);
     foreach (i, values; delta) {
         int y = 170 + cast(int)i * 45 + (i >= 4 ? 14 : 0) + (i >= 8 ? 14 : 0);
