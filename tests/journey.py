@@ -561,6 +561,31 @@ if busy.returncode == 0:
                     return
             self.assertIn("4 from other paths", report)
 
+    def test_mixed_case_eol_uses_configured_checkout_bytes(self):
+        write_file(self.source / ".gitattributes", b"root.txt text\n")
+        self._commit(self.source, "text attribute")
+        cfg = self.scratch / "crlf.gitconfig"
+        cfg.write_text("[core]\n    autocrlf = false\n    eol = CRLF\n")
+        dest = self.scratch / "configured"
+        self._bt(self.source, "add", dest, env=dict(self.env, GIT_CONFIG_GLOBAL=str(cfg)))
+        self.assertEqual((dest / "root.txt").read_bytes(), b"root data\r\n")
+
+    @unittest.skipUnless(POSIX, "POSIX shell filter")
+    def test_filter_names_that_look_like_missing_attributes(self):
+        write_file(self.source / ".gitattributes", b"root.txt filter=unset\nalpha/one.txt filter=unspecified\n")
+        self._commit(self.source, "literal filter names")
+        for driver in ("unset", "unspecified"):
+            key = f"filter.{driver}"
+            self._git(self.source, "config", key + ".smudge", f"sed 's/^/{driver}:/'")
+            self._git(self.source, "config", key + ".clean",
+                      f"while read -r line; do case $line in {driver}:*) echo \"${{line#{driver}:}}\";; *) exit 1;; esac; done")
+            self._git(self.source, "config", key + ".required", "true")
+        dest = self.scratch / "filtered"
+        self._bt(self.source, "add", dest, "--linked")
+        self.assertEqual((dest / "root.txt").read_bytes(), b"unset:root data\n")
+        self.assertEqual((dest / "alpha/one.txt").read_bytes(), b"unspecified:alpha one\n")
+        self.assertEqual(self._git(dest, "status", "--porcelain"), "")
+
     def test_windows_newlines_do_not_corrupt_binary_or_force_text_to_lf(self):
         binary = b"\x00\n\xff" * 32768
         write_file(self.source / "binary.dat", binary)

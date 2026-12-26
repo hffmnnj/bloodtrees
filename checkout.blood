@@ -120,26 +120,32 @@ priv fn regular_size(source: str, name: str) -> u64 needs { std.sys.Fs } {
 // produced by a filter, $Id$ expansion, encoding or newline conversion.
 priv fn transform_flags(dest: str, batch: Vec<Entry>, mut seed: Seed) -> Vec<bool>
     needs { std.sys.Process } fails { Problem, std.sys.IoError } {
-    let args: Vec<str> = ["check-attr", "--cached", "-z", "filter", "ident", "working-tree-encoding", "eol", "text", "crlf", "--"]
+    // --all omits absent attributes. With a fixed attribute list Git
+    // prints "unspecified" even for an actual filter named unspecified.
+    let args: Vec<str> = ["check-attr", "--cached", "--all", "-z", "--"]
     for e in batch { args.push(e.path.clone()) }
     let fields = git(dest, move args)?.split("\0")
-    if fields.len() < batch.len() * 18 { fail Problem { message: "incomplete Git attribute list" } }
     let flags: Vec<bool> = []
-    for i in 0..batch.len() {
-        let start = i * 18
+    let at: u64 = 0
+    for e in batch {
+        let eol = ""
+        let text = ""
         let changed = false
-        for j in 0..3 {
-            let value = fields[start + j * 3 + 2]
-            if value != "unspecified" && value != "unset" { changed = true }
+        while at + 2 < fields.len() && fields[at] == e.path {
+            let key = fields[at + 1]
+            if key == "eol" { eol = fields[at + 2].clone() }
+            if key == "text" { text = fields[at + 2].clone() }
+            if key == "filter" || key == "ident" || key == "working-tree-encoding" || key == "crlf" {
+                changed = true
+            }
+            at += 3
         }
-        let eol = fields[start + 11]
-        let text = fields[start + 14]
-        let legacy = fields[start + 17]
-        if eol != "unspecified" || text != "unspecified" { seed.raw = false }
-        let binary = batch[i].binary && (text == "auto" || text == "unspecified")
-        let convert = !binary && (seed.auto || (seed.native_crlf && text != "unspecified"))
-        flags.push(changed || legacy != "unspecified" || eol == "crlf" || (convert && eol != "lf" && text != "unset"))
+        if !eol.is_empty() || !text.is_empty() { seed.raw = false }
+        let binary = e.binary && (text == "auto" || text.is_empty())
+        let convert = !binary && (seed.auto || (seed.native_crlf && !text.is_empty()))
+        flags.push(changed || eol == "crlf" || (convert && eol != "lf" && text != "unset"))
     }
+    if at + 1 != fields.len() || !fields[at].is_empty() { fail Problem { message: "unexpected Git attribute list" } }
     flags
 }
 
@@ -256,7 +262,7 @@ priv fn clone_batch(source: str, dest: str, state: str, batch: Vec<Entry>, mut s
 priv fn populate(source: str, dest: str, state: str, copy: bool) -> Counts
     needs { std.sys.Process, std.sys.Fs, Extents } fails { Problem, std.sys.IoError } {
     let autocrlf = git(dest, ["config", "--default", "false", "--get", "core.autocrlf"])?.trim()
-    let eol = git(dest, ["config", "--default", "native", "--get", "core.eol"])?.trim()
+    let eol = std.text.ascii_lower_str(git(dest, ["config", "--default", "native", "--get", "core.eol"])?.trim())
     // "input" only converts at check-in. When checkout conversion is
     // active, ask Git itself which index blobs are binary.
     let setting = std.text.ascii_lower_str(autocrlf)
