@@ -293,24 +293,57 @@ priv struct Verified {
     raw: bool
 }
 
-// Keep the clone and hash work for one run together. An early run can
-// already be in Git while another worker finishes its last reflink.
-priv fn verify_run(state: str, jobs: Vec<CloneJob>, indices: Vec<u64>) -> Verified
+// hash-object --stdin-paths reads one name per line. It only interprets
+// escapes inside double quotes. Preserve CR as well as embedded LF.
+priv fn hash_path(name: str, mut line: std.bytes.Bytes) {
+    line.clear()
+    if name.starts_with("\"") || name.contains("\n") || name.contains("\r") {
+        let escaped = name.replace("\\", "\\\\").replace("\"", "\\\"")
+        line.push_str("\"")
+        line.push_str(escaped.replace("\n", "\\n").replace("\r", "\\r"))
+        line.push_str("\"")
+    } else { line.push_str(name) }
+    line.push_str("\n")
+}
+
+// Start Git before the first clone. Each lane sends only successful
+// private clones, in the same order as the stamps checked at publication.
+priv fn verify_run(state: str, jobs: Vec<CloneJob>, indices: Vec<u64>, oid_len: u64) -> Verified
     needs { Extents, std.sys.Fs, std.sys.Process } fails { Problem, std.sys.IoError } {
-    let args: Vec<str> = ["hash-object", "--no-filters", "--"]
+    let cmd = std.sys.command("git")
+    cmd.cwd = state.clone()
+    cmd.args = ["hash-object", "--no-filters", "--stdin-paths"]
+    let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions {
+        stdin: .Pipe, stdout: .Capture, stderr: .Capture, own_group: true, reset_sigpipe: true
+    })?
     let files: Vec<Candidate> = []
     let raw = true
-    for j in indices {
-        let job = jobs[j]
-        if !duplicate(job.from, job.temp, job.mode, true)? { continue }
-        let info = std.sys.Fs.stat(job.temp)?
-        if info.kind != .File || info.nlink != 1 { fail Problem { message: "unsafe clone: ${job.temp}" } }
-        if (info.mode & 0o100) != (job.mode & 0o100) { raw = false }
-        files.push(Candidate { job: j, info })
-        args.push(job.name.clone())
+    {
+        errdefer child.abort()
+        let line = std.bytes.Bytes.new()
+        for j in indices {
+            let job = jobs[j]
+            if !duplicate(job.from, job.temp, job.mode, true)? { continue }
+            let info = std.sys.Fs.stat(job.temp)?
+            if info.kind != .File || info.nlink != 1 { fail Problem { message: "unsafe clone: ${job.temp}" } }
+            if (info.mode & 0o100) != (job.mode & 0o100) { raw = false }
+            files.push(Candidate { job: j, info })
+            hash_path(job.name, mut line)
+            child.write_all(line.view_of())?
+        }
     }
-    let hashes = if files.is_empty() { [] } else { git(state, move args)?.lines() }
-    if files.len() != hashes.len() { fail Problem { message: "incomplete Git hash list" } }
+    let result = child.close()?
+    if result.status != .Code(0) { fail Problem { message: "git hash-object: ${result.stderr.trim()}" } }
+    let hashes = result.stdout.lines()
+    if files.len() != hashes.len() || result.stdout.len() != files.len() * (oid_len + 1) {
+        fail Problem { message: "incomplete Git hash list" }
+    }
+    for hash in hashes {
+        if hash.len() != oid_len { fail Problem { message: "invalid Git object ID" } }
+        for i in 0..oid_len {
+            if !std.text.is_ascii_hexdigit(hash.byte(i)) { fail Problem { message: "invalid Git object ID" } }
+        }
+    }
     Verified { files, hashes, raw }
 }
 
@@ -334,13 +367,13 @@ priv fn verification_lanes(jobs: Vec<CloneJob>, width: u64) -> Vec<Lane> {
     lanes
 }
 
-priv fn verify_runs(state: str, jobs: Vec<CloneJob>, bytes: u64) -> Verified
+priv fn verify_runs(state: str, jobs: Vec<CloneJob>, bytes: u64, oid_len: u64) -> Verified
     needs { Extents, std.sys.Fs, std.sys.Process, std.tasks.Tasks } fails { Problem } {
-    let width = std.num.min(std.num.min(8u64, std.tasks.Tasks.width()), (bytes + 524287) / 524288)
+    let width = std.num.min(std.num.min(8u64, std.tasks.Tasks.width()), (bytes + 786431) / 786432)
     let lanes = verification_lanes(jobs, width)
     let results = std.tasks.for_n_bounded(width, width, |n: u64| -> Result<Verified, Problem> {
         try {
-            .Ok(verify_run(state, jobs, lanes[n].indices)?)
+            .Ok(verify_run(state, jobs, lanes[n].indices, oid_len)?)
         } catch {
             Problem { message } => .Err(Problem { message }),
             std.sys.IoError { path, kind } => .Err(Problem { message: "$path ($kind)" }),
@@ -361,7 +394,7 @@ priv fn stage_verified(dest: str, state: str, batch: Vec<Entry>, jobs: Vec<Clone
     if attr_free && !auto && !crlf && jobs.len() >= 64 {
         let bytes: u64 = 0
         for job in jobs { bytes += job.bytes }
-        if bytes >= 1048576 { return verify_runs(state, jobs, bytes)? }
+        if bytes >= 1048576 { return verify_runs(state, jobs, bytes, batch[0].oid.len())? }
     }
     let seed = Seed { auto, native_crlf: crlf, raw: true }
     let attrs = if attr_free { "" } else { attributes(dest, batch)? }
@@ -483,8 +516,9 @@ priv fn clone_batch(source: str, dest: str, state: str, batch: Vec<Entry>, last:
 // and overlap Git's path checks as well as the actual file writes.
 priv fn checkout_runs(dest: str, paths: Vec<str>, first: u64, end: u64)
     needs { std.sys.Process, std.tasks.Tasks, Extents } fails { Problem, std.sys.IoError } {
-    let width = std.num.min(8u64, std.tasks.Tasks.width())
-    let count = std.num.max(64u64, (end - first + width - 1) / width)
+    // Each process reopens the index. Amortize that cost on smaller lists.
+    let width = std.num.min(std.num.min(8u64, std.tasks.Tasks.width()), (end - first + 191) / 192)
+    let count = (end - first + width - 1) / width
     let jobs: Vec<std.sys.Command> = []
     let i = first
     while i < end {

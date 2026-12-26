@@ -229,7 +229,7 @@ Use the same volume. Typical ext4 and NTFS setups or cross-volume checkouts may 
 
 ![Editing one shared block gives file A a private copy. File B keeps the original.](art/sharing.svg)
 
-A missing path triggers a lookup by Git object ID. The source index is a hint, not proof. Git checks attributes first, so files that need conversion never enter the cloning pool. On Linux, up to eight workers can each clone a batch of files and ask Git to hash the private copies. The first batch can start verification while others are still cloning.
+A missing path triggers a lookup by Git object ID. The source index is a hint, not proof. Git checks attributes first, so files that need conversion never enter the cloning pool. On Linux, up to eight workers stream private filenames to Git for verification. Git can hash the first copy while the same worker clones the next file.
 
 On Linux, `btree` can publish verified siblings with one directory rename. It rechecks the private files after hashing and moves them without replacing destination names. If Git already created the directory, `btree` moves the verified files individually. Directories with default ACLs or inherited group settings use Git's own checkout so new files inherit local permissions.
 

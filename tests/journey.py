@@ -657,6 +657,14 @@ fi
         write_file(wrapper, b"""#!/bin/sh
 set -eu
 if [ "$1" = hash-object ]; then
+    if [ "${3-}" = --stdin-paths ]; then
+        names=$(cat)
+        case "$names" in
+            *"/f 037"*) printf yes > "$TRIGGER"; exit 3 ;;
+        esac
+        printf '%s\\n' "$names" | "$REAL_GIT" "$@"
+        exit $?
+    fi
     for arg in "$@"; do
         case "$arg" in
             */"f 037") printf yes > "$TRIGGER"; exit 3 ;;
@@ -675,6 +683,56 @@ exec "$REAL_GIT" "$@"
         self._assert_failed(result)
         self.assertFalse((failed / "data").exists())
         self.assertEqual(dirty, self._git(repo, "status", "--porcelain"))
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux Git stream")
+    def test_streamed_verification_preserves_names_and_fails_closed(self):
+        repo = self.scratch / "hash stream"
+        repo.mkdir()
+        self._git(repo, "init", "-q", "-b", "main", "--object-format=sha256")
+        expected = {f"nested/item {i:03}": bytes([i]) * 32768 for i in range(96)}
+        for i, leaf in enumerate(['"quote', "tab\tname", "line\nbreak", "end\r", "-dash"]):
+            expected["nested/" + leaf] = bytes([100 + i]) * 32768
+        for name, contents in expected.items():
+            write_file(repo / name, contents)
+        self._commit(repo, "hash worker paths")
+        if subprocess.run([self.git_bin, "check-attr", "--source=HEAD", "-a", "--", "a"],
+                          cwd=repo, env=self.env, capture_output=True).returncode:
+            self.skipTest("requires git check-attr --source")
+        wrapper = self.scratch / "bin/git"
+        write_file(wrapper, b"""#!/bin/sh
+set -eu
+if [ "$1" = hash-object ] && [ "${3-}" = --stdin-paths ]; then
+    printf yes > "$USED"
+    case "$MODE" in
+        closed) exit 7 ;;
+        short) cat >/dev/null; exit 0 ;;
+        malformed) "$REAL_GIT" "$@" | sed '1s/./!/'; exit 0 ;;
+        extra) "$REAL_GIT" "$@"; printf 'extra\\n'; exit 0 ;;
+    esac
+fi
+exec "$REAL_GIT" "$@"
+""")
+        wrapper.chmod(0o755)
+        for mode in ("valid", "closed", "short", "malformed", "extra"):
+            with self.subTest(mode=mode):
+                dest = self.scratch / mode
+                used = self.scratch / (mode + "-used")
+                env = dict(self.env, USED=str(used), MODE=mode, REAL_GIT=self.git_bin,
+                           PATH=f"{wrapper.parent}:{self.env['PATH']}")
+                result = self._bt_proc(repo, "add", dest, "--linked", env=env)
+                if mode == "valid" and result.returncode == 0 and result.stdout.splitlines()[-1].startswith("0/101 "):
+                    self.skipTest("requires a reflink volume")
+                self.assertTrue(used.is_file(), "Git never received --stdin-paths")
+                if mode == "valid":
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertIn("101/101 paths cloned", result.stdout)
+                    self.assertEqual(self._git(dest, "status", "--porcelain"), "")
+                    for name, contents in expected.items():
+                        self.assertEqual((dest / name).read_bytes(), contents)
+                else:
+                    self._assert_failed(result)
+                    self.assertFalse((dest / "nested").exists())
+        self.assertEqual(self._git(repo, "status", "--porcelain"), "")
 
     @unittest.skipUnless(sys.platform.startswith("linux"), "Linux checkout runs")
     def test_attribute_probe_uses_target_tree_and_falls_back_on_older_git(self):
@@ -765,11 +823,18 @@ if [ "$1" = check-attr ]; then
     esac
 fi
 if [ "$1" != hash-object ]; then exec "$REAL_GIT" "$@"; fi
-"$REAL_GIT" "$@"
+if [ "${3-}" = --stdin-paths ]; then
+    names=$(cat)
+    printf '%s\\n' "$names" | "$REAL_GIT" "$@"
+    first=$(printf '%s\\n' "$names" | head -n1)
+else
+    "$REAL_GIT" "$@"
+    first=$4
+fi
 if mkdir "$TRIGGER" 2>/dev/null; then
     case "$INJECT" in
         extra) printf keep > candidate-999 ;;
-        edit) printf changed > "$4" ;;
+        edit) printf changed > "$first" ;;
         attrs) printf 'f010 text eol=crlf\n' > "$ATTR" ;;
     esac
 fi

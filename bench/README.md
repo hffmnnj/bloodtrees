@@ -147,7 +147,46 @@ We retained outliers. In the second tuned large test, one btree cycle took 878.6
 
 ## Finding the bottleneck
 
-We traced 72 detached adds, rotating the [previous build](https://github.com/hffmnnj/bloodtrees/tree/9999c617bd0ae035e3bc4648a71208ff2524b7e1), the new build and four-worker Git through all six orders on each fixture. These are **median creation times**, not full lifecycle results. [Recorded samples](guarded.json) include the first status, child CPU time for creation, and Git Trace2 event offsets from launch. Tracing adds overhead.
+### Where did the 554 ms creation spike come from?
+
+The [original result](confirmation.json) has phase times, not a syscall trace. It shows a 554.4 ms add in round one of the tuned 64 MiB comparison. To investigate, we alternated 48 fresh checked-out trees per tool on one source with Git Trace2 enabled. [Recorded diagnostics](latency.json) are separate from the leaderboard.
+
+| 64 MiB add | Median | 95th percentile¹ | Slowest |
+| --- | ---: | ---: | ---: |
+| [Previous btree](https://github.com/hffmnnj/bloodtrees/tree/f05736f43569100060c4667da182828755393c2e) | 74 ms | 221 ms | 1,025 ms |
+| Git, four workers | 108 ms | 124 ms | 238 ms |
+
+¹ Nearest rank. In the slowest btree operation, setup took 14.7 ms. The first Git hash process started **958 ms after setup**. Hashing spanned 48.5 ms, followed by 4.0 ms of checks and publication. Other slow samples looked different: excluding that first checkout, the 15 adds over 100 ms had a median hash span of 149 ms, vs 46 ms on the 32 faster ones. Host-wide I/O pressure was higher in those samples. It cannot tell us which process caused the load.
+
+We then timed open, `FICLONE`, read-ahead and close around each individual file in a diagnostic build. We rewrote the same bytes into the 64 source files before every add and alternated between immediate checkout and calling `fsync` on each source file first. Ten pairs showed a material difference:
+
+| Source state | Median add | Slowest add | Slowest single FICLONE |
+| --- | ---: | ---: | ---: |
+| Just written | 111.2 ms | 736.9 ms | 409.8 ms |
+| Flushed before add | 64.7 ms | 81.6 ms | 0.8 ms |
+
+This reproduced a Btrfs stall inside the clone operation. It does **not** prove the cause of the historical sample. The control moved work outside the timer: the flush itself cost a median 165 ms. btree does not force this flush. In a separate eight-pair test with newly written sources under heavier I/O pressure, median creation fell from 973 to 629 ms with streaming, but one streamed checkout still took 1,296 ms.
+
+### Fewer Git processes
+
+Each verification worker now starts one `git hash-object --no-filters --stdin-paths` process **before** cloning. It sends the name of each private copy after checking its type, link count and mode. Git can read the first copy while the worker clones the next. The worker rejects a failed process, malformed object IDs and missing or extra replies. The main thread still rechecks the file stamps and compares every returned ID with the pinned tree before publishing a clone.
+
+We budget about 768 KiB per hash worker and 192 paths per `checkout-index` worker, capped at eight. Both the small and medium fixtures now launch six workers instead of eight. We rotated the old and new builds and four-worker Git through all six orders twice per workload, verifying every tree. These are **medians from tracing**, not the untraced race.
+
+| Creation | Old btree | Streaming btree | Git, four workers | btree CPU time, old → new |
+| --- | ---: | ---: | ---: | ---: |
+| Large | 89.1 ms | 88.2 ms | 108.8 ms | 358 → 345 ms |
+| Small | 39.6 ms | 32.7 ms | 30.8 ms | 116 → 100 ms |
+| Medium | 34.4 ms | 33.2 ms | 20.3 ms | 92 → 88 ms |
+| Mixed | 35.6 ms | 40.7 ms | 42.2 ms | 174 → 165 ms |
+
+On medium files the median first hash start moved from 19.6 to 14.8 ms. Mixed-file creation got slower in this test despite using less CPU. Git status is timed separately; the CPU column sums the creation command and its descendants.
+
+In [latency.json](latency.json), times are milliseconds. `repeated` uses zero-based rounds and alternates which command starts first. `setup` ends at the last of admin, config, index initialization and attribute preflight. `clone0` and `cloneLast` measure from setup to the first and last hash starts on the old build. `hashSpan` runs from first hash start to last exit. `io_full`, `memory_full`, `deviceWrite` and `deviceQueue` are deltas from Linux PSI and device counters, not per-process totals. `controlled` records the per-add maximum syscall lengths and wall time across all clones. `changed_source` repeats the immediate case on both builds. `comparison` records all 144 traced adds, including worker counts and hash offsets from launch. Missing events are null.
+
+### Earlier work: balancing the workers
+
+We traced 72 detached adds, rotating [9999c61](https://github.com/hffmnnj/bloodtrees/tree/9999c617bd0ae035e3bc4648a71208ff2524b7e1), the balanced build and four-worker Git through all six orders on each fixture. These are **median creation times**, not full lifecycle results. [Recorded samples](guarded.json) include the first status, child CPU time for creation, and Git Trace2 event offsets from launch. Tracing adds overhead.
 
 | Detached add | Previous btree | New btree | Git, four workers |
 | --- | ---: | ---: | ---: |
