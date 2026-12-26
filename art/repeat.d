@@ -64,7 +64,7 @@ void main() {
     text(389, 54, 23, "Time saved by btree vs the fastest rival in each test.", muted);
     text(42, 120, 20, "RIVALS", muted, 700);
     text(237, 120, 20, "CASE", muted, 700);
-    foreach (j, label; ["Previous", "Grouped"])
+    foreach (j, label; ["Grouped", "Pipelined"])
         text(429 + cast(int)j * 370, 120, 24, format("%s   ·   %d / 10 wins", label, wins[j]), paper, 700);
     foreach (i, values; delta) {
         int y = 170 + cast(int)i * 45 + (i >= 4 ? 14 : 0) + (i >= 8 ? 14 : 0);

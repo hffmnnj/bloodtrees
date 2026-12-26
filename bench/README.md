@@ -79,7 +79,7 @@ For any of the four race fixtures, add `--space-only` to measure exclusive worki
 
 Before editing, both copy-on-write tools used zero exclusive non-inline bytes on all four fixtures. Git's measurements were unchanged by the edits. The small files fit in Btrfs metadata, so the counter reports zero for all four tools. It cannot tell us which used less metadata.
 
-Each of four rounds rotates the order of Git, native-compatible `worktree add`, clone-first `add --linked` and independent `add`. The paired run alternates which binary goes first for the two clone-first modes. The baseline is the Linux build of [`2c23ad9`](https://github.com/hffmnnj/bloodtrees/commit/2c23ad9c7e1e78a9e76aa3760a422a2f740ab49a). The report includes both executable hashes. The [previous run](https://github.com/hffmnnj/bloodtrees/blob/2c23ad9c7e1e78a9e76aa3760a422a2f740ab49a/bench/linux-btrfs.json) used `1334019` as the baseline.
+Each of four rounds rotates the order of Git, native-compatible `worktree add`, clone-first `add --linked` and independent `add`. The paired run alternates which binary goes first for the two clone-first modes. The baseline is the Linux build of [`bc3932a`](https://github.com/hffmnnj/bloodtrees/commit/bc3932a05382941d6ff50655cf5f3483e577b7d0). The report includes both executable hashes. The [previous run](https://github.com/hffmnnj/bloodtrees/blob/bc3932a05382941d6ff50655cf5f3483e577b7d0/bench/linux-btrfs.json) used `2c23ad9` as the baseline.
 
 Creation time ends at command exit. This is distinct from the usable-checkout measurement below. Each checkout must have the requested commit, correct file set and hashes, no writable hard links, no ignored build output and clean Git status.
 
@@ -97,11 +97,11 @@ We changed one 4 KiB block in every 256 KiB of a 16 MiB binary, committed the ed
 
 | Five rotations | Exclusive file data | Median creation | Median output blocks |
 | --- | ---: | ---: | ---: |
-| btree | **256 KiB** | 198.3 ms | **608** |
-| Before delta patches ([1334019](https://github.com/hffmnnj/bloodtrees/commit/1334019d95056da3e046658ad8d701b2d9c51dc6)) | 16 MiB | 227.3 ms | 33,104 |
-| Git | 16 MiB | **72.3 ms** | 33,128 |
-| Git, four workers | 16 MiB | 74.1 ms | 33,128 |
-| git twig | 16 MiB | 78.2 ms | 33,128 |
+| btree | **256 KiB** | 208.6 ms | **608** |
+| Before delta patches ([1334019](https://github.com/hffmnnj/bloodtrees/commit/1334019d95056da3e046658ad8d701b2d9c51dc6)) | 16 MiB | 407.7 ms | 32,976 |
+| Git | 16 MiB | **71.6 ms** | 33,128 |
+| Git, four workers | 16 MiB | 73.8 ms | 33,128 |
+| git twig | 16 MiB | 77.7 ms | 33,128 |
 
 **Git won on speed, btree on storage.** All five samples per tool agreed on exclusive file data. We timed creation only, not first status or removal. Output blocks are the Linux `ru_oublock` delta for creation and its children, including Git administration. This is a separate counter from file extents, not a measure of physical device writes.
 
@@ -133,7 +133,7 @@ Both the content and name lookups require equal lengths on the same device. For 
 
 [Raw data](race.json) · [Harness](race.py) · [Animation source](../art/race.d)
 
-The latest ten comparisons, four-way storage matrix, paired storage test and scattered edits test all used the same [Linux build](https://github.com/hffmnnj/bloodtrees/tree/f4fb644aa39b5d3d2576de6659379cc3161277dc). Its SHA-256 starts with `b86a2aed99ba`. The separate [pool fixture](pool.json) retains its original build hash.
+The latest ten comparisons, four-way storage matrix, paired storage test and scattered edits test all used the same [Linux build](https://github.com/hffmnnj/bloodtrees/tree/283b548d0194a5acc7f67ba0d35f9718a34f3618). Its SHA-256 starts with `b65d51974eb0`. The separate [pool fixture](pool.json) retains its original build hash.
 
 The [streaming build](https://github.com/hffmnnj/bloodtrees/tree/1334019d95056da3e046658ad8d701b2d9c51dc6/bench) won six comparisons and 39 of 60 rounds. [Two earlier passes](https://github.com/hffmnnj/bloodtrees/tree/f05736f43569100060c4667da182828755393c2e/bench) recorded seven wins apiece. These runs share a host, not identical background load. Do not interpret a change in leaderboard totals as a controlled speedup between releases.
 
@@ -151,26 +151,57 @@ The reported total sums creation, first `git status --porcelain`, the same 16 in
 
 ## Two complete runs
 
-The [previous run](confirmation.json) used [2c23ad9](https://github.com/hffmnnj/bloodtrees/tree/2c23ad9c7e1e78a9e76aa3760a422a2f740ab49a), binary `5ce45f87e0f6…`. We repeated all ten comparisons and four storage profiles with grouped source lookups on the same host, using the same fixture commits, tools, execution orders and edit plans. The GIF replays the latest large-file race against Git and git twig.
+The [previous run](confirmation.json) used [bc3932a](https://github.com/hffmnnj/bloodtrees/tree/bc3932a05382941d6ff50655cf5f3483e577b7d0), binary `b86a2aed99ba…`. We repeated all ten comparisons and four storage profiles with early private cloning on the same host, using the same fixture commits, tools, execution orders and edit plans. The GIF replays the latest large-file race against Git and git twig.
 
-| Six cycles, milliseconds | Previous btree | Best rival then | Grouped btree | Best rival now |
+| Six cycles, milliseconds | Grouped btree | Best rival then | Pipelined btree | Best rival now |
 | --- | ---: | ---: | ---: | ---: |
-| [Large](race.json) | **2,145** | 3,432 | **1,833** | 3,311 |
-| [Small](small.json) | **630** | 706 | **588** | 679 |
-| [Medium](medium.json) | **438** | 440 | **392** | 439 |
-| [Mixed](mixed.json) | **1,096** | 1,513 | **948** | 1,066 |
-| [Tuned, large](parallel.json) | **2,074** | 2,177 | **2,439** | 2,760 |
-| [Tuned, small](parallel-small.json) | **590** | 664 | **578** | 587 |
-| [Tuned, medium](parallel-medium.json) | 743 | **428** | 464 | **365** |
-| [Tuned, mixed](parallel-mixed.json) | 1,620 | **1,077** | 1,104 | **1,083** |
-| [Forced copy](medium-copy.json) | **401** | 456 | **408** | 439 |
-| [tmpfs](tmpfs.json) | **388** | 400 | **372** | 385 |
+| [Large](race.json) | **1,833** | 3,311 | **2,397** | 3,299 |
+| [Small](small.json) | **588** | 679 | **572** | 709 |
+| [Medium](medium.json) | **392** | 439 | **390** | 438 |
+| [Mixed](mixed.json) | **948** | 1,066 | **1,069** | 1,270 |
+| [Tuned, large](parallel.json) | **2,439** | 2,760 | 3,552 | **2,145** |
+| [Tuned, small](parallel-small.json) | **578** | 587 | 576 | **575** |
+| [Tuned, medium](parallel-medium.json) | 464 | **365** | 583 | **411** |
+| [Tuned, mixed](parallel-mixed.json) | 1,104 | **1,083** | **1,201** | 1,280 |
+| [Forced copy](medium-copy.json) | **408** | 439 | **433** | 460 |
+| [tmpfs](tmpfs.json) | **372** | 385 | **348** | 392 |
 
-btree won **8 of 10 totals in each run**, taking 43 and 44 of 60 individual rounds respectively. The grouped build won 33 of 36 rounds against stock Git and git twig, and 11 of 24 in the tuned tests. All 16 storage observations matched, before and after edits.
+btree won **8 of 10 totals with grouped lookups and 7 of 10 with pipelining**, taking 44 and 41 of 60 individual rounds respectively. The pipelined build won 31 of 36 rounds against stock Git and git twig, and 10 of 24 in the tuned tests. All 16 storage observations matched, before and after edits.
 
-In the latest tuned mixed test, btree and four-worker Git each won three rounds, yet **stock Git had the lowest total**. A btree add took 149 ms and a four-worker Git status took 240 ms. Stock Git's slowest complete cycle took 211 ms. In the tuned medium test, btree lost all six rounds: even its fastest creation (21.0 ms) took longer than four-worker Git's slowest (19.5 ms). The totals include every sample.
+In the latest tuned tests the first btree add took **1,287 ms on large files, 155 ms on medium and 122 ms on mixed**. On small files it won four rounds but lost the total by 1.36 ms. All samples count. Only the two Btrfs medium races without forced copies qualified for early cloning. The large fixture used the ordinary streaming path.
 
 ## Finding the bottleneck
+
+### Starting private clones during registration
+
+The medium fixture was small enough that waiting for Git to finish setup cost nearly as much time as copying and verifying the files. We tried reading the list of paths alongside `rev-parse` and starting private clones while Git registers the checkout. [Trace2 samples](pipeline.json) show the first hash worker started before registration finished on **18 of 18** pipelined adds and **none of 18** with grouped lookups alone. The diagnostics in this section use the first integrated build (`ee5000fffae7…`), before the registration failure fixes.
+
+| Medium, traced medians | First hash started | Creation | Through first status | CPU during creation |
+| --- | ---: | ---: | ---: | ---: |
+| Grouped lookups | 12.53 ms | 26.27 ms | 44.29 ms | 88.57 ms |
+| Pipelined | 5.80 ms | 21.64 ms | 39.27 ms | 97.57 ms |
+| Git, four workers | N/A | 19.57 ms | 37.13 ms | 41.89 ms |
+
+The new build saved about 5 ms through first status at the cost of 9 ms more CPU across processes. The winner changed with load. In another rotation, the pipelined build took 18.13 ms to create a checkout versus 18.91 ms for tuned Git. Omitting the pinned blob sizes from the second listing took 19.25 ms, so we kept them.
+
+We then ran both binaries without tracing on the same source, rotating all six orders twice per condition. For the first condition we flushed the source once before the whole test. For the second we rewrote the same bytes of every file at least 4 KiB long before **each** creation. No changes to the source are part of the timed command. Each row includes 36 full lifecycles, 12 per tool. [All samples](paired.json).
+
+| Median creation | Grouped | Pipelined | Git, four workers |
+| --- | ---: | ---: | ---: |
+| Medium, settled | 20.63 ms | **16.59 ms** | 17.71 ms |
+| Medium, just rewritten | 124.07 ms | 100.82 ms | **18.41 ms** |
+| Mixed, settled | 30.82 ms | **30.31 ms** | 33.89 ms |
+| Mixed, just rewritten | 34.88 ms | 33.85 ms | **33.65 ms** |
+
+On settled medium files the pipelined build won 10 of 12 full cycles against the previous build and 7 against tuned Git. On rewritten medium files it won 8 against the previous build and **none** against tuned Git. The mixed fixture bypasses early cloning. We also tried asking Linux to begin writeback with `sync_file_range` before cloning. On rewritten medium files the experiment took 68.43 ms versus 60.38 ms without it in the same rotation. We rejected that change. Neither build forces a flush.
+
+The [trace file](pipeline.json) has three separate 54-add diagnostics: `prototype`, `releases` and `listingStudy`. Each rotates three executables through every order three times. `prototypeRaces` contains three additional untraced, six-round medium races. That experimental build beat tuned Git in all three (1,024 vs 1,134 ms combined), but supported only clean, regular files. It is **not** the binary in the leaderboard.
+
+The [first integrated build](pipeline-trial.json) won only 5 of 10 comparisons and 41 of 60 rounds. In the tuned races its first large, medium and mixed checkouts took 567, 240 and 297 ms respectively. We retained all those samples. The next revision handled attributes introduced during registration, a failed directory move across mount boundaries and a cleanup error during a rejected registration.
+
+The shipping path is for detached `HEAD` on Linux Btrfs. An index size of 4–24 KiB is only a hint that the tree fits in one batch. Staging is limited to 64–255 regular files totaling 1–16 MiB. If the authoritative listing by commit ID disagrees on even one path, mode or object ID, or conversion is needed, btree discards its verified private copies and takes the normal path. Failed conversions or interrupted creation can leave a private stage for inspection.
+
+Run `TMPDIR=/path/on/btrfs python3 tests/pipeline.py ./bloodtrees` on Linux with Git, `timeout` and multiple cores. The [test](../tests/pipeline.py) makes registration wait for a hash worker, forces a registration failure and checks external CRLF attributes. It also supplies an obsolete file list whose hashes **all match** the dirty source and checks that only the requested revision reaches the destination.
 
 ### Grouped metadata and hash workers
 
