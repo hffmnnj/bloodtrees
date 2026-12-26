@@ -690,7 +690,7 @@ exec "$REAL_GIT" "$@"
         repo.mkdir()
         self._git(repo, "init", "-q", "-b", "main", "--object-format=sha256")
         expected = {f"nested/item {i:03}": bytes([i]) * 32768 for i in range(96)}
-        for i, leaf in enumerate(['"quote', "tab\tname", "line\nbreak", "end\r", "-dash"]):
+        for i, leaf in enumerate(['"quote', "tab\tname", 'line\n"break', "end\r", "-dash"]):
             expected["nested/" + leaf] = bytes([100 + i]) * 32768
         for name, contents in expected.items():
             write_file(repo / name, contents)

@@ -1,5 +1,15 @@
 namespace bloodtrees
 
+test "Git's line protocol keeps each hash path in a single record" {
+    let line = std.bytes.Bytes.new()
+    hash_path("\"quoted\\path\r\n", mut line)
+    assert line.to_str()? == "\"\\\"quoted\\\\path\\r\\n\"\n"
+    hash_path("siblings-2/a\tname", mut line)
+    assert line.to_str()? == "siblings-2/a\tname\n"
+    hash_path("candidate-7", mut line)
+    assert line.to_str()? == "candidate-7\n"
+}
+
 test "verification lanes cover every clone once without rounding whole blobs into one lane" {
     let jobs: Vec<CloneJob> = []
     for i in 0..97 {
