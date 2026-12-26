@@ -19,250 +19,52 @@
       "edits": 16,
       "files": 97,
       "order": [
-        [
-          "Git",
-          "git twig",
-          "btree"
-        ],
-        [
-          "Git",
-          "btree",
-          "git twig"
-        ],
-        [
-          "git twig",
-          "Git",
-          "btree"
-        ],
-        [
-          "git twig",
-          "btree",
-          "Git"
-        ],
-        [
-          "btree",
-          "Git",
-          "git twig"
-        ],
-        [
-          "btree",
-          "git twig",
-          "Git"
-        ]
+        ["Git", "git twig", "btree"],
+        ["Git", "btree", "git twig"],
+        ["git twig", "Git", "btree"],
+        ["git twig", "btree", "Git"],
+        ["btree", "Git", "git twig"],
+        ["btree", "git twig", "Git"]
       ],
       "results": [
         {
           "name": "Git",
           "cycles": [
-            {
-              "create_ms": 267.593,
-              "status_ms": 428.425,
-              "edit_ms": 0.435,
-              "restore_ms": 0.381,
-              "remove_ms": 265.835,
-              "total_ms": 962.669,
-              "ready_ms": 696.018
-            },
-            {
-              "create_ms": 266.52,
-              "status_ms": 206.667,
-              "edit_ms": 0.41,
-              "restore_ms": 0.376,
-              "remove_ms": 66.215,
-              "total_ms": 540.188,
-              "ready_ms": 473.187
-            },
-            {
-              "create_ms": 279.279,
-              "status_ms": 122.536,
-              "edit_ms": 0.546,
-              "restore_ms": 0.476,
-              "remove_ms": 153.9,
-              "total_ms": 556.737,
-              "ready_ms": 401.815
-            },
-            {
-              "create_ms": 401.5,
-              "status_ms": 216.451,
-              "edit_ms": 0.434,
-              "restore_ms": 0.391,
-              "remove_ms": 70.464,
-              "total_ms": 689.24,
-              "ready_ms": 617.951
-            },
-            {
-              "create_ms": 264.146,
-              "status_ms": 213.589,
-              "edit_ms": 0.409,
-              "restore_ms": 0.392,
-              "remove_ms": 93.747,
-              "total_ms": 572.283,
-              "ready_ms": 477.735
-            },
-            {
-              "create_ms": 265.771,
-              "status_ms": 209.013,
-              "edit_ms": 0.489,
-              "restore_ms": 0.37,
-              "remove_ms": 13.658,
-              "total_ms": 489.301,
-              "ready_ms": 474.784
-            }
+            {"create_ms": 267.593, "status_ms": 428.425, "edit_ms": 0.435, "restore_ms": 0.381, "remove_ms": 265.835, "total_ms": 962.669, "ready_ms": 696.018},
+            {"create_ms": 266.52, "status_ms": 206.667, "edit_ms": 0.41, "restore_ms": 0.376, "remove_ms": 66.215, "total_ms": 540.188, "ready_ms": 473.187},
+            {"create_ms": 279.279, "status_ms": 122.536, "edit_ms": 0.546, "restore_ms": 0.476, "remove_ms": 153.9, "total_ms": 556.737, "ready_ms": 401.815},
+            {"create_ms": 401.5, "status_ms": 216.451, "edit_ms": 0.434, "restore_ms": 0.391, "remove_ms": 70.464, "total_ms": 689.24, "ready_ms": 617.951},
+            {"create_ms": 264.146, "status_ms": 213.589, "edit_ms": 0.409, "restore_ms": 0.392, "remove_ms": 93.747, "total_ms": 572.283, "ready_ms": 477.735},
+            {"create_ms": 265.771, "status_ms": 209.013, "edit_ms": 0.489, "restore_ms": 0.37, "remove_ms": 13.658, "total_ms": 489.301, "ready_ms": 474.784}
           ],
           "elapsed_ms": 3810.418,
-          "medians": {
-            "create_ms": 267.057,
-            "status_ms": 211.301,
-            "edit_ms": 0.434,
-            "restore_ms": 0.386,
-            "remove_ms": 82.106,
-            "total_ms": 564.51,
-            "ready_ms": 476.26
-          }
+          "medians": {"create_ms": 267.057, "status_ms": 211.301, "edit_ms": 0.434, "restore_ms": 0.386, "remove_ms": 82.106, "total_ms": 564.51, "ready_ms": 476.26}
         },
         {
           "name": "git twig",
           "cycles": [
-            {
-              "create_ms": 2541.055,
-              "status_ms": 217.12,
-              "edit_ms": 0.494,
-              "restore_ms": 0.441,
-              "remove_ms": 77.601,
-              "total_ms": 2836.711,
-              "ready_ms": 2758.175
-            },
-            {
-              "create_ms": 438.464,
-              "status_ms": 215.926,
-              "edit_ms": 0.345,
-              "restore_ms": 0.346,
-              "remove_ms": 83.202,
-              "total_ms": 738.283,
-              "ready_ms": 654.39
-            },
-            {
-              "create_ms": 707.972,
-              "status_ms": 234.771,
-              "edit_ms": 0.378,
-              "restore_ms": 0.352,
-              "remove_ms": 79.069,
-              "total_ms": 1022.542,
-              "ready_ms": 942.743
-            },
-            {
-              "create_ms": 574.532,
-              "status_ms": 214.687,
-              "edit_ms": 0.356,
-              "restore_ms": 0.352,
-              "remove_ms": 82.181,
-              "total_ms": 872.108,
-              "ready_ms": 789.219
-            },
-            {
-              "create_ms": 529.264,
-              "status_ms": 232.764,
-              "edit_ms": 0.374,
-              "restore_ms": 0.382,
-              "remove_ms": 24.281,
-              "total_ms": 787.065,
-              "ready_ms": 762.028
-            },
-            {
-              "create_ms": 450.119,
-              "status_ms": 215.808,
-              "edit_ms": 0.39,
-              "restore_ms": 0.346,
-              "remove_ms": 24.393,
-              "total_ms": 691.056,
-              "ready_ms": 665.927
-            }
+            {"create_ms": 2541.055, "status_ms": 217.12, "edit_ms": 0.494, "restore_ms": 0.441, "remove_ms": 77.601, "total_ms": 2836.711, "ready_ms": 2758.175},
+            {"create_ms": 438.464, "status_ms": 215.926, "edit_ms": 0.345, "restore_ms": 0.346, "remove_ms": 83.202, "total_ms": 738.283, "ready_ms": 654.39},
+            {"create_ms": 707.972, "status_ms": 234.771, "edit_ms": 0.378, "restore_ms": 0.352, "remove_ms": 79.069, "total_ms": 1022.542, "ready_ms": 942.743},
+            {"create_ms": 574.532, "status_ms": 214.687, "edit_ms": 0.356, "restore_ms": 0.352, "remove_ms": 82.181, "total_ms": 872.108, "ready_ms": 789.219},
+            {"create_ms": 529.264, "status_ms": 232.764, "edit_ms": 0.374, "restore_ms": 0.382, "remove_ms": 24.281, "total_ms": 787.065, "ready_ms": 762.028},
+            {"create_ms": 450.119, "status_ms": 215.808, "edit_ms": 0.39, "restore_ms": 0.346, "remove_ms": 24.393, "total_ms": 691.056, "ready_ms": 665.927}
           ],
           "elapsed_ms": 6947.765,
-          "medians": {
-            "create_ms": 551.898,
-            "status_ms": 216.523,
-            "edit_ms": 0.376,
-            "restore_ms": 0.352,
-            "remove_ms": 78.335,
-            "total_ms": 829.587,
-            "ready_ms": 775.624
-          }
+          "medians": {"create_ms": 551.898, "status_ms": 216.523, "edit_ms": 0.376, "restore_ms": 0.352, "remove_ms": 78.335, "total_ms": 829.587, "ready_ms": 775.624}
         },
         {
           "name": "btree",
           "cycles": [
-            {
-              "create_ms": 65.222,
-              "status_ms": 216.37,
-              "edit_ms": 0.365,
-              "restore_ms": 0.381,
-              "remove_ms": 24.2,
-              "total_ms": 306.538,
-              "ready_ms": 281.592,
-              "clone_report": "97/97 paths cloned (67109213 logical bytes), 0 outside sparse cones"
-            },
-            {
-              "create_ms": 60.033,
-              "status_ms": 214.592,
-              "edit_ms": 0.35,
-              "restore_ms": 0.347,
-              "remove_ms": 21.337,
-              "total_ms": 296.659,
-              "ready_ms": 274.625,
-              "clone_report": "97/97 paths cloned (67109213 logical bytes), 0 outside sparse cones"
-            },
-            {
-              "create_ms": 67.54,
-              "status_ms": 221.266,
-              "edit_ms": 0.373,
-              "restore_ms": 0.354,
-              "remove_ms": 22.202,
-              "total_ms": 311.735,
-              "ready_ms": 288.806,
-              "clone_report": "97/97 paths cloned (67109213 logical bytes), 0 outside sparse cones"
-            },
-            {
-              "create_ms": 71.494,
-              "status_ms": 215.042,
-              "edit_ms": 0.359,
-              "restore_ms": 0.371,
-              "remove_ms": 24.83,
-              "total_ms": 312.096,
-              "ready_ms": 286.536,
-              "clone_report": "97/97 paths cloned (67109213 logical bytes), 0 outside sparse cones"
-            },
-            {
-              "create_ms": 71.082,
-              "status_ms": 225.863,
-              "edit_ms": 0.368,
-              "restore_ms": 0.369,
-              "remove_ms": 148.812,
-              "total_ms": 446.494,
-              "ready_ms": 296.945,
-              "clone_report": "97/97 paths cloned (67109213 logical bytes), 0 outside sparse cones"
-            },
-            {
-              "create_ms": 62.14,
-              "status_ms": 213.626,
-              "edit_ms": 0.382,
-              "restore_ms": 0.358,
-              "remove_ms": 23.145,
-              "total_ms": 299.651,
-              "ready_ms": 275.766,
-              "clone_report": "97/97 paths cloned (67109213 logical bytes), 0 outside sparse cones"
-            }
+            {"create_ms": 65.222, "status_ms": 216.37, "edit_ms": 0.365, "restore_ms": 0.381, "remove_ms": 24.2, "total_ms": 306.538, "ready_ms": 281.592, "clone_report": "97/97 paths cloned (67109213 logical bytes), 0 outside sparse cones"},
+            {"create_ms": 60.033, "status_ms": 214.592, "edit_ms": 0.35, "restore_ms": 0.347, "remove_ms": 21.337, "total_ms": 296.659, "ready_ms": 274.625, "clone_report": "97/97 paths cloned (67109213 logical bytes), 0 outside sparse cones"},
+            {"create_ms": 67.54, "status_ms": 221.266, "edit_ms": 0.373, "restore_ms": 0.354, "remove_ms": 22.202, "total_ms": 311.735, "ready_ms": 288.806, "clone_report": "97/97 paths cloned (67109213 logical bytes), 0 outside sparse cones"},
+            {"create_ms": 71.494, "status_ms": 215.042, "edit_ms": 0.359, "restore_ms": 0.371, "remove_ms": 24.83, "total_ms": 312.096, "ready_ms": 286.536, "clone_report": "97/97 paths cloned (67109213 logical bytes), 0 outside sparse cones"},
+            {"create_ms": 71.082, "status_ms": 225.863, "edit_ms": 0.368, "restore_ms": 0.369, "remove_ms": 148.812, "total_ms": 446.494, "ready_ms": 296.945, "clone_report": "97/97 paths cloned (67109213 logical bytes), 0 outside sparse cones"},
+            {"create_ms": 62.14, "status_ms": 213.626, "edit_ms": 0.382, "restore_ms": 0.358, "remove_ms": 23.145, "total_ms": 299.651, "ready_ms": 275.766, "clone_report": "97/97 paths cloned (67109213 logical bytes), 0 outside sparse cones"}
           ],
           "elapsed_ms": 1973.173,
-          "medians": {
-            "create_ms": 66.381,
-            "status_ms": 215.706,
-            "edit_ms": 0.366,
-            "restore_ms": 0.363,
-            "remove_ms": 23.672,
-            "total_ms": 309.137,
-            "ready_ms": 284.064
-          }
+          "medians": {"create_ms": 66.381, "status_ms": 215.706, "edit_ms": 0.366, "restore_ms": 0.363, "remove_ms": 23.672, "total_ms": 309.137, "ready_ms": 284.064}
         }
       ]
     },
@@ -283,250 +85,52 @@
       "edits": 16,
       "files": 1057,
       "order": [
-        [
-          "Git",
-          "git twig",
-          "btree"
-        ],
-        [
-          "Git",
-          "btree",
-          "git twig"
-        ],
-        [
-          "git twig",
-          "Git",
-          "btree"
-        ],
-        [
-          "git twig",
-          "btree",
-          "Git"
-        ],
-        [
-          "btree",
-          "Git",
-          "git twig"
-        ],
-        [
-          "btree",
-          "git twig",
-          "Git"
-        ]
+        ["Git", "git twig", "btree"],
+        ["Git", "btree", "git twig"],
+        ["git twig", "Git", "btree"],
+        ["git twig", "btree", "Git"],
+        ["btree", "Git", "git twig"],
+        ["btree", "git twig", "Git"]
       ],
       "results": [
         {
           "name": "Git",
           "cycles": [
-            {
-              "create_ms": 85.851,
-              "status_ms": 39.036,
-              "edit_ms": 0.393,
-              "restore_ms": 0.348,
-              "remove_ms": 52.978,
-              "total_ms": 178.606,
-              "ready_ms": 124.887
-            },
-            {
-              "create_ms": 48.337,
-              "status_ms": 15.169,
-              "edit_ms": 0.637,
-              "restore_ms": 0.536,
-              "remove_ms": 56.202,
-              "total_ms": 120.881,
-              "ready_ms": 63.506
-            },
-            {
-              "create_ms": 45.674,
-              "status_ms": 15.482,
-              "edit_ms": 0.393,
-              "restore_ms": 0.489,
-              "remove_ms": 55.795,
-              "total_ms": 117.833,
-              "ready_ms": 61.156
-            },
-            {
-              "create_ms": 45.92,
-              "status_ms": 16.586,
-              "edit_ms": 0.396,
-              "restore_ms": 0.372,
-              "remove_ms": 54.735,
-              "total_ms": 118.009,
-              "ready_ms": 62.506
-            },
-            {
-              "create_ms": 44.554,
-              "status_ms": 15.879,
-              "edit_ms": 0.393,
-              "restore_ms": 0.338,
-              "remove_ms": 54.554,
-              "total_ms": 115.718,
-              "ready_ms": 60.433
-            },
-            {
-              "create_ms": 45.546,
-              "status_ms": 15.253,
-              "edit_ms": 0.393,
-              "restore_ms": 0.345,
-              "remove_ms": 45.273,
-              "total_ms": 106.81,
-              "ready_ms": 60.799
-            }
+            {"create_ms": 85.851, "status_ms": 39.036, "edit_ms": 0.393, "restore_ms": 0.348, "remove_ms": 52.978, "total_ms": 178.606, "ready_ms": 124.887},
+            {"create_ms": 48.337, "status_ms": 15.169, "edit_ms": 0.637, "restore_ms": 0.536, "remove_ms": 56.202, "total_ms": 120.881, "ready_ms": 63.506},
+            {"create_ms": 45.674, "status_ms": 15.482, "edit_ms": 0.393, "restore_ms": 0.489, "remove_ms": 55.795, "total_ms": 117.833, "ready_ms": 61.156},
+            {"create_ms": 45.92, "status_ms": 16.586, "edit_ms": 0.396, "restore_ms": 0.372, "remove_ms": 54.735, "total_ms": 118.009, "ready_ms": 62.506},
+            {"create_ms": 44.554, "status_ms": 15.879, "edit_ms": 0.393, "restore_ms": 0.338, "remove_ms": 54.554, "total_ms": 115.718, "ready_ms": 60.433},
+            {"create_ms": 45.546, "status_ms": 15.253, "edit_ms": 0.393, "restore_ms": 0.345, "remove_ms": 45.273, "total_ms": 106.81, "ready_ms": 60.799}
           ],
           "elapsed_ms": 757.857,
-          "medians": {
-            "create_ms": 45.797,
-            "status_ms": 15.68,
-            "edit_ms": 0.393,
-            "restore_ms": 0.36,
-            "remove_ms": 54.645,
-            "total_ms": 117.921,
-            "ready_ms": 61.831
-          }
+          "medians": {"create_ms": 45.797, "status_ms": 15.68, "edit_ms": 0.393, "restore_ms": 0.36, "remove_ms": 54.645, "total_ms": 117.921, "ready_ms": 61.831}
         },
         {
           "name": "git twig",
           "cycles": [
-            {
-              "create_ms": 161.628,
-              "status_ms": 13.262,
-              "edit_ms": 0.345,
-              "restore_ms": 0.358,
-              "remove_ms": 55.59,
-              "total_ms": 231.183,
-              "ready_ms": 174.89
-            },
-            {
-              "create_ms": 165.486,
-              "status_ms": 14.105,
-              "edit_ms": 0.512,
-              "restore_ms": 0.344,
-              "remove_ms": 59.394,
-              "total_ms": 239.841,
-              "ready_ms": 179.591
-            },
-            {
-              "create_ms": 128.861,
-              "status_ms": 13.234,
-              "edit_ms": 0.375,
-              "restore_ms": 0.363,
-              "remove_ms": 52.148,
-              "total_ms": 194.981,
-              "ready_ms": 142.095
-            },
-            {
-              "create_ms": 127.255,
-              "status_ms": 14.379,
-              "edit_ms": 0.357,
-              "restore_ms": 0.349,
-              "remove_ms": 53.714,
-              "total_ms": 196.054,
-              "ready_ms": 141.634
-            },
-            {
-              "create_ms": 126.008,
-              "status_ms": 14.5,
-              "edit_ms": 0.334,
-              "restore_ms": 0.35,
-              "remove_ms": 48.24,
-              "total_ms": 189.432,
-              "ready_ms": 140.508
-            },
-            {
-              "create_ms": 128.514,
-              "status_ms": 23.651,
-              "edit_ms": 0.349,
-              "restore_ms": 0.388,
-              "remove_ms": 52.812,
-              "total_ms": 205.714,
-              "ready_ms": 152.165
-            }
+            {"create_ms": 161.628, "status_ms": 13.262, "edit_ms": 0.345, "restore_ms": 0.358, "remove_ms": 55.59, "total_ms": 231.183, "ready_ms": 174.89},
+            {"create_ms": 165.486, "status_ms": 14.105, "edit_ms": 0.512, "restore_ms": 0.344, "remove_ms": 59.394, "total_ms": 239.841, "ready_ms": 179.591},
+            {"create_ms": 128.861, "status_ms": 13.234, "edit_ms": 0.375, "restore_ms": 0.363, "remove_ms": 52.148, "total_ms": 194.981, "ready_ms": 142.095},
+            {"create_ms": 127.255, "status_ms": 14.379, "edit_ms": 0.357, "restore_ms": 0.349, "remove_ms": 53.714, "total_ms": 196.054, "ready_ms": 141.634},
+            {"create_ms": 126.008, "status_ms": 14.5, "edit_ms": 0.334, "restore_ms": 0.35, "remove_ms": 48.24, "total_ms": 189.432, "ready_ms": 140.508},
+            {"create_ms": 128.514, "status_ms": 23.651, "edit_ms": 0.349, "restore_ms": 0.388, "remove_ms": 52.812, "total_ms": 205.714, "ready_ms": 152.165}
           ],
           "elapsed_ms": 1257.205,
-          "medians": {
-            "create_ms": 128.688,
-            "status_ms": 14.242,
-            "edit_ms": 0.353,
-            "restore_ms": 0.354,
-            "remove_ms": 53.263,
-            "total_ms": 200.884,
-            "ready_ms": 147.13
-          }
+          "medians": {"create_ms": 128.688, "status_ms": 14.242, "edit_ms": 0.353, "restore_ms": 0.354, "remove_ms": 53.263, "total_ms": 200.884, "ready_ms": 147.13}
         },
         {
           "name": "btree",
           "cycles": [
-            {
-              "create_ms": 31.008,
-              "status_ms": 16.416,
-              "edit_ms": 0.417,
-              "restore_ms": 0.368,
-              "remove_ms": 59.349,
-              "total_ms": 107.558,
-              "ready_ms": 47.424,
-              "clone_report": "0/1057 paths cloned (0 logical bytes), 0 outside sparse cones"
-            },
-            {
-              "create_ms": 53.477,
-              "status_ms": 19.801,
-              "edit_ms": 0.58,
-              "restore_ms": 0.475,
-              "remove_ms": 61.628,
-              "total_ms": 135.961,
-              "ready_ms": 73.278,
-              "clone_report": "0/1057 paths cloned (0 logical bytes), 0 outside sparse cones"
-            },
-            {
-              "create_ms": 34.067,
-              "status_ms": 16.795,
-              "edit_ms": 0.455,
-              "restore_ms": 0.464,
-              "remove_ms": 56.108,
-              "total_ms": 107.889,
-              "ready_ms": 50.862,
-              "clone_report": "0/1057 paths cloned (0 logical bytes), 0 outside sparse cones"
-            },
-            {
-              "create_ms": 28.726,
-              "status_ms": 16.157,
-              "edit_ms": 0.4,
-              "restore_ms": 0.358,
-              "remove_ms": 46.062,
-              "total_ms": 91.703,
-              "ready_ms": 44.883,
-              "clone_report": "0/1057 paths cloned (0 logical bytes), 0 outside sparse cones"
-            },
-            {
-              "create_ms": 29.55,
-              "status_ms": 16.165,
-              "edit_ms": 0.391,
-              "restore_ms": 0.361,
-              "remove_ms": 54.182,
-              "total_ms": 100.649,
-              "ready_ms": 45.715,
-              "clone_report": "0/1057 paths cloned (0 logical bytes), 0 outside sparse cones"
-            },
-            {
-              "create_ms": 33.025,
-              "status_ms": 16.682,
-              "edit_ms": 0.437,
-              "restore_ms": 0.341,
-              "remove_ms": 57.062,
-              "total_ms": 107.547,
-              "ready_ms": 49.707,
-              "clone_report": "0/1057 paths cloned (0 logical bytes), 0 outside sparse cones"
-            }
+            {"create_ms": 31.008, "status_ms": 16.416, "edit_ms": 0.417, "restore_ms": 0.368, "remove_ms": 59.349, "total_ms": 107.558, "ready_ms": 47.424, "clone_report": "0/1057 paths cloned (0 logical bytes), 0 outside sparse cones"},
+            {"create_ms": 53.477, "status_ms": 19.801, "edit_ms": 0.58, "restore_ms": 0.475, "remove_ms": 61.628, "total_ms": 135.961, "ready_ms": 73.278, "clone_report": "0/1057 paths cloned (0 logical bytes), 0 outside sparse cones"},
+            {"create_ms": 34.067, "status_ms": 16.795, "edit_ms": 0.455, "restore_ms": 0.464, "remove_ms": 56.108, "total_ms": 107.889, "ready_ms": 50.862, "clone_report": "0/1057 paths cloned (0 logical bytes), 0 outside sparse cones"},
+            {"create_ms": 28.726, "status_ms": 16.157, "edit_ms": 0.4, "restore_ms": 0.358, "remove_ms": 46.062, "total_ms": 91.703, "ready_ms": 44.883, "clone_report": "0/1057 paths cloned (0 logical bytes), 0 outside sparse cones"},
+            {"create_ms": 29.55, "status_ms": 16.165, "edit_ms": 0.391, "restore_ms": 0.361, "remove_ms": 54.182, "total_ms": 100.649, "ready_ms": 45.715, "clone_report": "0/1057 paths cloned (0 logical bytes), 0 outside sparse cones"},
+            {"create_ms": 33.025, "status_ms": 16.682, "edit_ms": 0.437, "restore_ms": 0.341, "remove_ms": 57.062, "total_ms": 107.547, "ready_ms": 49.707, "clone_report": "0/1057 paths cloned (0 logical bytes), 0 outside sparse cones"}
           ],
           "elapsed_ms": 651.307,
-          "medians": {
-            "create_ms": 32.017,
-            "status_ms": 16.549,
-            "edit_ms": 0.427,
-            "restore_ms": 0.364,
-            "remove_ms": 56.585,
-            "total_ms": 107.553,
-            "ready_ms": 48.566
-          }
+          "medians": {"create_ms": 32.017, "status_ms": 16.549, "edit_ms": 0.427, "restore_ms": 0.364, "remove_ms": 56.585, "total_ms": 107.553, "ready_ms": 48.566}
         }
       ]
     },
@@ -547,250 +151,52 @@
       "edits": 16,
       "files": 161,
       "order": [
-        [
-          "Git",
-          "git twig",
-          "btree"
-        ],
-        [
-          "Git",
-          "btree",
-          "git twig"
-        ],
-        [
-          "git twig",
-          "Git",
-          "btree"
-        ],
-        [
-          "git twig",
-          "btree",
-          "Git"
-        ],
-        [
-          "btree",
-          "Git",
-          "git twig"
-        ],
-        [
-          "btree",
-          "git twig",
-          "Git"
-        ]
+        ["Git", "git twig", "btree"],
+        ["Git", "btree", "git twig"],
+        ["git twig", "Git", "btree"],
+        ["git twig", "btree", "Git"],
+        ["btree", "Git", "git twig"],
+        ["btree", "git twig", "Git"]
       ],
       "results": [
         {
           "name": "Git",
           "cycles": [
-            {
-              "create_ms": 30.611,
-              "status_ms": 17.985,
-              "edit_ms": 0.42,
-              "restore_ms": 0.358,
-              "remove_ms": 24.842,
-              "total_ms": 74.216,
-              "ready_ms": 48.596
-            },
-            {
-              "create_ms": 32.08,
-              "status_ms": 17.188,
-              "edit_ms": 0.39,
-              "restore_ms": 0.36,
-              "remove_ms": 25.4,
-              "total_ms": 75.418,
-              "ready_ms": 49.268
-            },
-            {
-              "create_ms": 29.792,
-              "status_ms": 17.195,
-              "edit_ms": 0.409,
-              "restore_ms": 0.353,
-              "remove_ms": 28.703,
-              "total_ms": 76.452,
-              "ready_ms": 46.987
-            },
-            {
-              "create_ms": 29.212,
-              "status_ms": 17.212,
-              "edit_ms": 0.387,
-              "restore_ms": 0.365,
-              "remove_ms": 25.146,
-              "total_ms": 72.322,
-              "ready_ms": 46.424
-            },
-            {
-              "create_ms": 28.539,
-              "status_ms": 17.074,
-              "edit_ms": 0.395,
-              "restore_ms": 0.503,
-              "remove_ms": 25.543,
-              "total_ms": 72.054,
-              "ready_ms": 45.613
-            },
-            {
-              "create_ms": 31.063,
-              "status_ms": 18.238,
-              "edit_ms": 0.394,
-              "restore_ms": 0.345,
-              "remove_ms": 25.847,
-              "total_ms": 75.887,
-              "ready_ms": 49.301
-            }
+            {"create_ms": 30.611, "status_ms": 17.985, "edit_ms": 0.42, "restore_ms": 0.358, "remove_ms": 24.842, "total_ms": 74.216, "ready_ms": 48.596},
+            {"create_ms": 32.08, "status_ms": 17.188, "edit_ms": 0.39, "restore_ms": 0.36, "remove_ms": 25.4, "total_ms": 75.418, "ready_ms": 49.268},
+            {"create_ms": 29.792, "status_ms": 17.195, "edit_ms": 0.409, "restore_ms": 0.353, "remove_ms": 28.703, "total_ms": 76.452, "ready_ms": 46.987},
+            {"create_ms": 29.212, "status_ms": 17.212, "edit_ms": 0.387, "restore_ms": 0.365, "remove_ms": 25.146, "total_ms": 72.322, "ready_ms": 46.424},
+            {"create_ms": 28.539, "status_ms": 17.074, "edit_ms": 0.395, "restore_ms": 0.503, "remove_ms": 25.543, "total_ms": 72.054, "ready_ms": 45.613},
+            {"create_ms": 31.063, "status_ms": 18.238, "edit_ms": 0.394, "restore_ms": 0.345, "remove_ms": 25.847, "total_ms": 75.887, "ready_ms": 49.301}
           ],
           "elapsed_ms": 446.349,
-          "medians": {
-            "create_ms": 30.202,
-            "status_ms": 17.203,
-            "edit_ms": 0.395,
-            "restore_ms": 0.359,
-            "remove_ms": 25.471,
-            "total_ms": 74.817,
-            "ready_ms": 47.791
-          }
+          "medians": {"create_ms": 30.202, "status_ms": 17.203, "edit_ms": 0.395, "restore_ms": 0.359, "remove_ms": 25.471, "total_ms": 74.817, "ready_ms": 47.791}
         },
         {
           "name": "git twig",
           "cycles": [
-            {
-              "create_ms": 151.333,
-              "status_ms": 16.976,
-              "edit_ms": 0.33,
-              "restore_ms": 0.334,
-              "remove_ms": 29.265,
-              "total_ms": 198.238,
-              "ready_ms": 168.309
-            },
-            {
-              "create_ms": 173.765,
-              "status_ms": 17.94,
-              "edit_ms": 0.342,
-              "restore_ms": 0.367,
-              "remove_ms": 28.069,
-              "total_ms": 220.483,
-              "ready_ms": 191.705
-            },
-            {
-              "create_ms": 222.417,
-              "status_ms": 18.269,
-              "edit_ms": 0.344,
-              "restore_ms": 0.342,
-              "remove_ms": 13.862,
-              "total_ms": 255.234,
-              "ready_ms": 240.686
-            },
-            {
-              "create_ms": 141.341,
-              "status_ms": 17.812,
-              "edit_ms": 0.338,
-              "restore_ms": 0.347,
-              "remove_ms": 28.807,
-              "total_ms": 188.645,
-              "ready_ms": 159.153
-            },
-            {
-              "create_ms": 187.984,
-              "status_ms": 24.539,
-              "edit_ms": 0.583,
-              "restore_ms": 0.492,
-              "remove_ms": 32.052,
-              "total_ms": 245.65,
-              "ready_ms": 212.523
-            },
-            {
-              "create_ms": 132.236,
-              "status_ms": 17.154,
-              "edit_ms": 0.479,
-              "restore_ms": 0.56,
-              "remove_ms": 16.079,
-              "total_ms": 166.508,
-              "ready_ms": 149.39
-            }
+            {"create_ms": 151.333, "status_ms": 16.976, "edit_ms": 0.33, "restore_ms": 0.334, "remove_ms": 29.265, "total_ms": 198.238, "ready_ms": 168.309},
+            {"create_ms": 173.765, "status_ms": 17.94, "edit_ms": 0.342, "restore_ms": 0.367, "remove_ms": 28.069, "total_ms": 220.483, "ready_ms": 191.705},
+            {"create_ms": 222.417, "status_ms": 18.269, "edit_ms": 0.344, "restore_ms": 0.342, "remove_ms": 13.862, "total_ms": 255.234, "ready_ms": 240.686},
+            {"create_ms": 141.341, "status_ms": 17.812, "edit_ms": 0.338, "restore_ms": 0.347, "remove_ms": 28.807, "total_ms": 188.645, "ready_ms": 159.153},
+            {"create_ms": 187.984, "status_ms": 24.539, "edit_ms": 0.583, "restore_ms": 0.492, "remove_ms": 32.052, "total_ms": 245.65, "ready_ms": 212.523},
+            {"create_ms": 132.236, "status_ms": 17.154, "edit_ms": 0.479, "restore_ms": 0.56, "remove_ms": 16.079, "total_ms": 166.508, "ready_ms": 149.39}
           ],
           "elapsed_ms": 1274.758,
-          "medians": {
-            "create_ms": 162.549,
-            "status_ms": 17.876,
-            "edit_ms": 0.343,
-            "restore_ms": 0.357,
-            "remove_ms": 28.438,
-            "total_ms": 209.361,
-            "ready_ms": 180.007
-          }
+          "medians": {"create_ms": 162.549, "status_ms": 17.876, "edit_ms": 0.343, "restore_ms": 0.357, "remove_ms": 28.438, "total_ms": 209.361, "ready_ms": 180.007}
         },
         {
           "name": "btree",
           "cycles": [
-            {
-              "create_ms": 24.91,
-              "status_ms": 17.366,
-              "edit_ms": 0.342,
-              "restore_ms": 0.344,
-              "remove_ms": 12.385,
-              "total_ms": 55.347,
-              "ready_ms": 42.276,
-              "clone_report": "161/161 paths cloned (4194653 logical bytes), 0 outside sparse cones"
-            },
-            {
-              "create_ms": 32.978,
-              "status_ms": 22.515,
-              "edit_ms": 0.336,
-              "restore_ms": 0.345,
-              "remove_ms": 36.489,
-              "total_ms": 92.663,
-              "ready_ms": 55.493,
-              "clone_report": "161/161 paths cloned (4194653 logical bytes), 0 outside sparse cones"
-            },
-            {
-              "create_ms": 36.135,
-              "status_ms": 18.668,
-              "edit_ms": 0.349,
-              "restore_ms": 0.34,
-              "remove_ms": 28.608,
-              "total_ms": 84.1,
-              "ready_ms": 54.803,
-              "clone_report": "161/161 paths cloned (4194653 logical bytes), 0 outside sparse cones"
-            },
-            {
-              "create_ms": 23.637,
-              "status_ms": 17.489,
-              "edit_ms": 0.373,
-              "restore_ms": 0.389,
-              "remove_ms": 28.296,
-              "total_ms": 70.184,
-              "ready_ms": 41.126,
-              "clone_report": "161/161 paths cloned (4194653 logical bytes), 0 outside sparse cones"
-            },
-            {
-              "create_ms": 30.307,
-              "status_ms": 18.001,
-              "edit_ms": 0.345,
-              "restore_ms": 0.345,
-              "remove_ms": 14.471,
-              "total_ms": 63.469,
-              "ready_ms": 48.308,
-              "clone_report": "161/161 paths cloned (4194653 logical bytes), 0 outside sparse cones"
-            },
-            {
-              "create_ms": 23.326,
-              "status_ms": 17.504,
-              "edit_ms": 0.355,
-              "restore_ms": 0.342,
-              "remove_ms": 29.989,
-              "total_ms": 71.516,
-              "ready_ms": 40.83,
-              "clone_report": "161/161 paths cloned (4194653 logical bytes), 0 outside sparse cones"
-            }
+            {"create_ms": 24.91, "status_ms": 17.366, "edit_ms": 0.342, "restore_ms": 0.344, "remove_ms": 12.385, "total_ms": 55.347, "ready_ms": 42.276, "clone_report": "161/161 paths cloned (4194653 logical bytes), 0 outside sparse cones"},
+            {"create_ms": 32.978, "status_ms": 22.515, "edit_ms": 0.336, "restore_ms": 0.345, "remove_ms": 36.489, "total_ms": 92.663, "ready_ms": 55.493, "clone_report": "161/161 paths cloned (4194653 logical bytes), 0 outside sparse cones"},
+            {"create_ms": 36.135, "status_ms": 18.668, "edit_ms": 0.349, "restore_ms": 0.34, "remove_ms": 28.608, "total_ms": 84.1, "ready_ms": 54.803, "clone_report": "161/161 paths cloned (4194653 logical bytes), 0 outside sparse cones"},
+            {"create_ms": 23.637, "status_ms": 17.489, "edit_ms": 0.373, "restore_ms": 0.389, "remove_ms": 28.296, "total_ms": 70.184, "ready_ms": 41.126, "clone_report": "161/161 paths cloned (4194653 logical bytes), 0 outside sparse cones"},
+            {"create_ms": 30.307, "status_ms": 18.001, "edit_ms": 0.345, "restore_ms": 0.345, "remove_ms": 14.471, "total_ms": 63.469, "ready_ms": 48.308, "clone_report": "161/161 paths cloned (4194653 logical bytes), 0 outside sparse cones"},
+            {"create_ms": 23.326, "status_ms": 17.504, "edit_ms": 0.355, "restore_ms": 0.342, "remove_ms": 29.989, "total_ms": 71.516, "ready_ms": 40.83, "clone_report": "161/161 paths cloned (4194653 logical bytes), 0 outside sparse cones"}
           ],
           "elapsed_ms": 437.279,
-          "medians": {
-            "create_ms": 27.608,
-            "status_ms": 17.753,
-            "edit_ms": 0.347,
-            "restore_ms": 0.344,
-            "remove_ms": 28.452,
-            "total_ms": 70.85,
-            "ready_ms": 45.292
-          }
+          "medians": {"create_ms": 27.608, "status_ms": 17.753, "edit_ms": 0.347, "restore_ms": 0.344, "remove_ms": 28.452, "total_ms": 70.85, "ready_ms": 45.292}
         }
       ]
     },
@@ -811,250 +217,52 @@
       "edits": 16,
       "files": 1065,
       "order": [
-        [
-          "Git",
-          "git twig",
-          "btree"
-        ],
-        [
-          "Git",
-          "btree",
-          "git twig"
-        ],
-        [
-          "git twig",
-          "Git",
-          "btree"
-        ],
-        [
-          "git twig",
-          "btree",
-          "Git"
-        ],
-        [
-          "btree",
-          "Git",
-          "git twig"
-        ],
-        [
-          "btree",
-          "git twig",
-          "Git"
-        ]
+        ["Git", "git twig", "btree"],
+        ["Git", "btree", "git twig"],
+        ["git twig", "Git", "btree"],
+        ["git twig", "btree", "Git"],
+        ["btree", "Git", "git twig"],
+        ["btree", "git twig", "Git"]
       ],
       "results": [
         {
           "name": "Git",
           "cycles": [
-            {
-              "create_ms": 89.844,
-              "status_ms": 41.718,
-              "edit_ms": 0.568,
-              "restore_ms": 0.365,
-              "remove_ms": 83.939,
-              "total_ms": 216.434,
-              "ready_ms": 131.562
-            },
-            {
-              "create_ms": 51.554,
-              "status_ms": 46.492,
-              "edit_ms": 0.409,
-              "restore_ms": 0.369,
-              "remove_ms": 81.665,
-              "total_ms": 180.489,
-              "ready_ms": 98.046
-            },
-            {
-              "create_ms": 50.921,
-              "status_ms": 39.995,
-              "edit_ms": 0.409,
-              "restore_ms": 0.384,
-              "remove_ms": 187.246,
-              "total_ms": 278.955,
-              "ready_ms": 90.916
-            },
-            {
-              "create_ms": 50.944,
-              "status_ms": 41.465,
-              "edit_ms": 0.436,
-              "restore_ms": 0.373,
-              "remove_ms": 87.418,
-              "total_ms": 180.636,
-              "ready_ms": 92.409
-            },
-            {
-              "create_ms": 51.33,
-              "status_ms": 42.987,
-              "edit_ms": 0.404,
-              "restore_ms": 0.361,
-              "remove_ms": 73.848,
-              "total_ms": 168.93,
-              "ready_ms": 94.317
-            },
-            {
-              "create_ms": 50.015,
-              "status_ms": 40.456,
-              "edit_ms": 0.403,
-              "restore_ms": 0.41,
-              "remove_ms": 49.179,
-              "total_ms": 140.463,
-              "ready_ms": 90.471
-            }
+            {"create_ms": 89.844, "status_ms": 41.718, "edit_ms": 0.568, "restore_ms": 0.365, "remove_ms": 83.939, "total_ms": 216.434, "ready_ms": 131.562},
+            {"create_ms": 51.554, "status_ms": 46.492, "edit_ms": 0.409, "restore_ms": 0.369, "remove_ms": 81.665, "total_ms": 180.489, "ready_ms": 98.046},
+            {"create_ms": 50.921, "status_ms": 39.995, "edit_ms": 0.409, "restore_ms": 0.384, "remove_ms": 187.246, "total_ms": 278.955, "ready_ms": 90.916},
+            {"create_ms": 50.944, "status_ms": 41.465, "edit_ms": 0.436, "restore_ms": 0.373, "remove_ms": 87.418, "total_ms": 180.636, "ready_ms": 92.409},
+            {"create_ms": 51.33, "status_ms": 42.987, "edit_ms": 0.404, "restore_ms": 0.361, "remove_ms": 73.848, "total_ms": 168.93, "ready_ms": 94.317},
+            {"create_ms": 50.015, "status_ms": 40.456, "edit_ms": 0.403, "restore_ms": 0.41, "remove_ms": 49.179, "total_ms": 140.463, "ready_ms": 90.471}
           ],
           "elapsed_ms": 1165.907,
-          "medians": {
-            "create_ms": 51.137,
-            "status_ms": 41.592,
-            "edit_ms": 0.409,
-            "restore_ms": 0.371,
-            "remove_ms": 82.802,
-            "total_ms": 180.562,
-            "ready_ms": 93.363
-          }
+          "medians": {"create_ms": 51.137, "status_ms": 41.592, "edit_ms": 0.409, "restore_ms": 0.371, "remove_ms": 82.802, "total_ms": 180.562, "ready_ms": 93.363}
         },
         {
           "name": "git twig",
           "cycles": [
-            {
-              "create_ms": 344.967,
-              "status_ms": 40.002,
-              "edit_ms": 0.365,
-              "restore_ms": 0.361,
-              "remove_ms": 80.912,
-              "total_ms": 466.607,
-              "ready_ms": 384.969
-            },
-            {
-              "create_ms": 165.164,
-              "status_ms": 39.46,
-              "edit_ms": 0.351,
-              "restore_ms": 0.347,
-              "remove_ms": 79.965,
-              "total_ms": 285.287,
-              "ready_ms": 204.624
-            },
-            {
-              "create_ms": 182.361,
-              "status_ms": 39.389,
-              "edit_ms": 0.365,
-              "restore_ms": 0.434,
-              "remove_ms": 47.557,
-              "total_ms": 270.106,
-              "ready_ms": 221.75
-            },
-            {
-              "create_ms": 198.088,
-              "status_ms": 44.195,
-              "edit_ms": 0.343,
-              "restore_ms": 0.344,
-              "remove_ms": 88.381,
-              "total_ms": 331.351,
-              "ready_ms": 242.283
-            },
-            {
-              "create_ms": 174.063,
-              "status_ms": 39.238,
-              "edit_ms": 0.421,
-              "restore_ms": 0.375,
-              "remove_ms": 89.392,
-              "total_ms": 303.489,
-              "ready_ms": 213.301
-            },
-            {
-              "create_ms": 175.313,
-              "status_ms": 39.683,
-              "edit_ms": 0.581,
-              "restore_ms": 0.354,
-              "remove_ms": 84.136,
-              "total_ms": 300.067,
-              "ready_ms": 214.996
-            }
+            {"create_ms": 344.967, "status_ms": 40.002, "edit_ms": 0.365, "restore_ms": 0.361, "remove_ms": 80.912, "total_ms": 466.607, "ready_ms": 384.969},
+            {"create_ms": 165.164, "status_ms": 39.46, "edit_ms": 0.351, "restore_ms": 0.347, "remove_ms": 79.965, "total_ms": 285.287, "ready_ms": 204.624},
+            {"create_ms": 182.361, "status_ms": 39.389, "edit_ms": 0.365, "restore_ms": 0.434, "remove_ms": 47.557, "total_ms": 270.106, "ready_ms": 221.75},
+            {"create_ms": 198.088, "status_ms": 44.195, "edit_ms": 0.343, "restore_ms": 0.344, "remove_ms": 88.381, "total_ms": 331.351, "ready_ms": 242.283},
+            {"create_ms": 174.063, "status_ms": 39.238, "edit_ms": 0.421, "restore_ms": 0.375, "remove_ms": 89.392, "total_ms": 303.489, "ready_ms": 213.301},
+            {"create_ms": 175.313, "status_ms": 39.683, "edit_ms": 0.581, "restore_ms": 0.354, "remove_ms": 84.136, "total_ms": 300.067, "ready_ms": 214.996}
           ],
           "elapsed_ms": 1956.907,
-          "medians": {
-            "create_ms": 178.837,
-            "status_ms": 39.572,
-            "edit_ms": 0.365,
-            "restore_ms": 0.357,
-            "remove_ms": 82.524,
-            "total_ms": 301.778,
-            "ready_ms": 218.373
-          }
+          "medians": {"create_ms": 178.837, "status_ms": 39.572, "edit_ms": 0.365, "restore_ms": 0.357, "remove_ms": 82.524, "total_ms": 301.778, "ready_ms": 218.373}
         },
         {
           "name": "btree",
           "cycles": [
-            {
-              "create_ms": 35.028,
-              "status_ms": 41.565,
-              "edit_ms": 0.386,
-              "restore_ms": 0.358,
-              "remove_ms": 73.975,
-              "total_ms": 151.312,
-              "ready_ms": 76.593,
-              "clone_report": "8/1065 paths cloned (8388608 logical bytes), 0 outside sparse cones"
-            },
-            {
-              "create_ms": 36.583,
-              "status_ms": 41.9,
-              "edit_ms": 0.55,
-              "restore_ms": 0.365,
-              "remove_ms": 51.696,
-              "total_ms": 131.094,
-              "ready_ms": 78.483,
-              "clone_report": "8/1065 paths cloned (8388608 logical bytes), 0 outside sparse cones"
-            },
-            {
-              "create_ms": 31.766,
-              "status_ms": 65.848,
-              "edit_ms": 0.425,
-              "restore_ms": 0.362,
-              "remove_ms": 87.723,
-              "total_ms": 186.124,
-              "ready_ms": 97.614,
-              "clone_report": "8/1065 paths cloned (8388608 logical bytes), 0 outside sparse cones"
-            },
-            {
-              "create_ms": 32.013,
-              "status_ms": 58.101,
-              "edit_ms": 0.37,
-              "restore_ms": 0.353,
-              "remove_ms": 46.967,
-              "total_ms": 137.804,
-              "ready_ms": 90.114,
-              "clone_report": "8/1065 paths cloned (8388608 logical bytes), 0 outside sparse cones"
-            },
-            {
-              "create_ms": 39.042,
-              "status_ms": 41.176,
-              "edit_ms": 0.395,
-              "restore_ms": 0.362,
-              "remove_ms": 83.121,
-              "total_ms": 164.096,
-              "ready_ms": 80.218,
-              "clone_report": "8/1065 paths cloned (8388608 logical bytes), 0 outside sparse cones"
-            },
-            {
-              "create_ms": 32.02,
-              "status_ms": 46.372,
-              "edit_ms": 0.493,
-              "restore_ms": 0.349,
-              "remove_ms": 74.947,
-              "total_ms": 154.181,
-              "ready_ms": 78.392,
-              "clone_report": "8/1065 paths cloned (8388608 logical bytes), 0 outside sparse cones"
-            }
+            {"create_ms": 35.028, "status_ms": 41.565, "edit_ms": 0.386, "restore_ms": 0.358, "remove_ms": 73.975, "total_ms": 151.312, "ready_ms": 76.593, "clone_report": "8/1065 paths cloned (8388608 logical bytes), 0 outside sparse cones"},
+            {"create_ms": 36.583, "status_ms": 41.9, "edit_ms": 0.55, "restore_ms": 0.365, "remove_ms": 51.696, "total_ms": 131.094, "ready_ms": 78.483, "clone_report": "8/1065 paths cloned (8388608 logical bytes), 0 outside sparse cones"},
+            {"create_ms": 31.766, "status_ms": 65.848, "edit_ms": 0.425, "restore_ms": 0.362, "remove_ms": 87.723, "total_ms": 186.124, "ready_ms": 97.614, "clone_report": "8/1065 paths cloned (8388608 logical bytes), 0 outside sparse cones"},
+            {"create_ms": 32.013, "status_ms": 58.101, "edit_ms": 0.37, "restore_ms": 0.353, "remove_ms": 46.967, "total_ms": 137.804, "ready_ms": 90.114, "clone_report": "8/1065 paths cloned (8388608 logical bytes), 0 outside sparse cones"},
+            {"create_ms": 39.042, "status_ms": 41.176, "edit_ms": 0.395, "restore_ms": 0.362, "remove_ms": 83.121, "total_ms": 164.096, "ready_ms": 80.218, "clone_report": "8/1065 paths cloned (8388608 logical bytes), 0 outside sparse cones"},
+            {"create_ms": 32.02, "status_ms": 46.372, "edit_ms": 0.493, "restore_ms": 0.349, "remove_ms": 74.947, "total_ms": 154.181, "ready_ms": 78.392, "clone_report": "8/1065 paths cloned (8388608 logical bytes), 0 outside sparse cones"}
           ],
           "elapsed_ms": 924.611,
-          "medians": {
-            "create_ms": 33.524,
-            "status_ms": 44.136,
-            "edit_ms": 0.41,
-            "restore_ms": 0.36,
-            "remove_ms": 74.461,
-            "total_ms": 152.747,
-            "ready_ms": 79.351
-          }
+          "medians": {"create_ms": 33.524, "status_ms": 44.136, "edit_ms": 0.41, "restore_ms": 0.36, "remove_ms": 74.461, "total_ms": 152.747, "ready_ms": 79.351}
         }
       ]
     },
@@ -1075,250 +283,52 @@
       "edits": 16,
       "files": 97,
       "order": [
-        [
-          "Git",
-          "Git (4 workers)",
-          "btree"
-        ],
-        [
-          "Git",
-          "btree",
-          "Git (4 workers)"
-        ],
-        [
-          "Git (4 workers)",
-          "Git",
-          "btree"
-        ],
-        [
-          "Git (4 workers)",
-          "btree",
-          "Git"
-        ],
-        [
-          "btree",
-          "Git",
-          "Git (4 workers)"
-        ],
-        [
-          "btree",
-          "Git (4 workers)",
-          "Git"
-        ]
+        ["Git", "Git (4 workers)", "btree"],
+        ["Git", "btree", "Git (4 workers)"],
+        ["Git (4 workers)", "Git", "btree"],
+        ["Git (4 workers)", "btree", "Git"],
+        ["btree", "Git", "Git (4 workers)"],
+        ["btree", "Git (4 workers)", "Git"]
       ],
       "results": [
         {
           "name": "Git",
           "cycles": [
-            {
-              "create_ms": 260.989,
-              "status_ms": 35.65,
-              "edit_ms": 0.42,
-              "restore_ms": 0.375,
-              "remove_ms": 94.626,
-              "total_ms": 392.06,
-              "ready_ms": 296.639
-            },
-            {
-              "create_ms": 264.72,
-              "status_ms": 182.655,
-              "edit_ms": 0.529,
-              "restore_ms": 0.382,
-              "remove_ms": 13.601,
-              "total_ms": 461.887,
-              "ready_ms": 447.375
-            },
-            {
-              "create_ms": 265.705,
-              "status_ms": 218.319,
-              "edit_ms": 0.423,
-              "restore_ms": 0.376,
-              "remove_ms": 15.155,
-              "total_ms": 499.978,
-              "ready_ms": 484.024
-            },
-            {
-              "create_ms": 259.614,
-              "status_ms": 212.888,
-              "edit_ms": 0.422,
-              "restore_ms": 0.391,
-              "remove_ms": 12.932,
-              "total_ms": 486.247,
-              "ready_ms": 472.502
-            },
-            {
-              "create_ms": 259.442,
-              "status_ms": 224.45,
-              "edit_ms": 0.422,
-              "restore_ms": 0.377,
-              "remove_ms": 14.812,
-              "total_ms": 499.503,
-              "ready_ms": 483.892
-            },
-            {
-              "create_ms": 259.235,
-              "status_ms": 210.849,
-              "edit_ms": 0.679,
-              "restore_ms": 0.425,
-              "remove_ms": 14.037,
-              "total_ms": 485.225,
-              "ready_ms": 470.084
-            }
+            {"create_ms": 260.989, "status_ms": 35.65, "edit_ms": 0.42, "restore_ms": 0.375, "remove_ms": 94.626, "total_ms": 392.06, "ready_ms": 296.639},
+            {"create_ms": 264.72, "status_ms": 182.655, "edit_ms": 0.529, "restore_ms": 0.382, "remove_ms": 13.601, "total_ms": 461.887, "ready_ms": 447.375},
+            {"create_ms": 265.705, "status_ms": 218.319, "edit_ms": 0.423, "restore_ms": 0.376, "remove_ms": 15.155, "total_ms": 499.978, "ready_ms": 484.024},
+            {"create_ms": 259.614, "status_ms": 212.888, "edit_ms": 0.422, "restore_ms": 0.391, "remove_ms": 12.932, "total_ms": 486.247, "ready_ms": 472.502},
+            {"create_ms": 259.442, "status_ms": 224.45, "edit_ms": 0.422, "restore_ms": 0.377, "remove_ms": 14.812, "total_ms": 499.503, "ready_ms": 483.892},
+            {"create_ms": 259.235, "status_ms": 210.849, "edit_ms": 0.679, "restore_ms": 0.425, "remove_ms": 14.037, "total_ms": 485.225, "ready_ms": 470.084}
           ],
           "elapsed_ms": 2824.9,
-          "medians": {
-            "create_ms": 260.301,
-            "status_ms": 211.868,
-            "edit_ms": 0.422,
-            "restore_ms": 0.38,
-            "remove_ms": 14.425,
-            "total_ms": 485.736,
-            "ready_ms": 471.293
-          }
+          "medians": {"create_ms": 260.301, "status_ms": 211.868, "edit_ms": 0.422, "restore_ms": 0.38, "remove_ms": 14.425, "total_ms": 485.736, "ready_ms": 471.293}
         },
         {
           "name": "Git (4 workers)",
           "cycles": [
-            {
-              "create_ms": 106.449,
-              "status_ms": 209.411,
-              "edit_ms": 0.43,
-              "restore_ms": 0.529,
-              "remove_ms": 69.612,
-              "total_ms": 386.431,
-              "ready_ms": 315.86
-            },
-            {
-              "create_ms": 111.015,
-              "status_ms": 225.328,
-              "edit_ms": 0.423,
-              "restore_ms": 0.386,
-              "remove_ms": 14.453,
-              "total_ms": 351.605,
-              "ready_ms": 336.343
-            },
-            {
-              "create_ms": 105.439,
-              "status_ms": 214.184,
-              "edit_ms": 0.414,
-              "restore_ms": 0.377,
-              "remove_ms": 13.43,
-              "total_ms": 333.844,
-              "ready_ms": 319.623
-            },
-            {
-              "create_ms": 107.25,
-              "status_ms": 213.263,
-              "edit_ms": 0.408,
-              "restore_ms": 0.361,
-              "remove_ms": 15.417,
-              "total_ms": 336.699,
-              "ready_ms": 320.513
-            },
-            {
-              "create_ms": 108.05,
-              "status_ms": 212.978,
-              "edit_ms": 0.461,
-              "restore_ms": 0.371,
-              "remove_ms": 13.247,
-              "total_ms": 335.107,
-              "ready_ms": 321.028
-            },
-            {
-              "create_ms": 104.557,
-              "status_ms": 215.025,
-              "edit_ms": 0.418,
-              "restore_ms": 0.364,
-              "remove_ms": 14.262,
-              "total_ms": 334.626,
-              "ready_ms": 319.582
-            }
+            {"create_ms": 106.449, "status_ms": 209.411, "edit_ms": 0.43, "restore_ms": 0.529, "remove_ms": 69.612, "total_ms": 386.431, "ready_ms": 315.86},
+            {"create_ms": 111.015, "status_ms": 225.328, "edit_ms": 0.423, "restore_ms": 0.386, "remove_ms": 14.453, "total_ms": 351.605, "ready_ms": 336.343},
+            {"create_ms": 105.439, "status_ms": 214.184, "edit_ms": 0.414, "restore_ms": 0.377, "remove_ms": 13.43, "total_ms": 333.844, "ready_ms": 319.623},
+            {"create_ms": 107.25, "status_ms": 213.263, "edit_ms": 0.408, "restore_ms": 0.361, "remove_ms": 15.417, "total_ms": 336.699, "ready_ms": 320.513},
+            {"create_ms": 108.05, "status_ms": 212.978, "edit_ms": 0.461, "restore_ms": 0.371, "remove_ms": 13.247, "total_ms": 335.107, "ready_ms": 321.028},
+            {"create_ms": 104.557, "status_ms": 215.025, "edit_ms": 0.418, "restore_ms": 0.364, "remove_ms": 14.262, "total_ms": 334.626, "ready_ms": 319.582}
           ],
           "elapsed_ms": 2078.312,
-          "medians": {
-            "create_ms": 106.85,
-            "status_ms": 213.724,
-            "edit_ms": 0.42,
-            "restore_ms": 0.374,
-            "remove_ms": 14.357,
-            "total_ms": 335.903,
-            "ready_ms": 320.068
-          }
+          "medians": {"create_ms": 106.85, "status_ms": 213.724, "edit_ms": 0.42, "restore_ms": 0.374, "remove_ms": 14.357, "total_ms": 335.903, "ready_ms": 320.068}
         },
         {
           "name": "btree",
           "cycles": [
-            {
-              "create_ms": 554.417,
-              "status_ms": 212.935,
-              "edit_ms": 0.384,
-              "restore_ms": 0.366,
-              "remove_ms": 110.506,
-              "total_ms": 878.608,
-              "ready_ms": 767.352,
-              "clone_report": "97/97 paths cloned (67109213 logical bytes), 0 outside sparse cones"
-            },
-            {
-              "create_ms": 125.182,
-              "status_ms": 214.918,
-              "edit_ms": 0.348,
-              "restore_ms": 0.343,
-              "remove_ms": 24.575,
-              "total_ms": 365.366,
-              "ready_ms": 340.1,
-              "clone_report": "97/97 paths cloned (67109213 logical bytes), 0 outside sparse cones"
-            },
-            {
-              "create_ms": 63.949,
-              "status_ms": 215.305,
-              "edit_ms": 0.363,
-              "restore_ms": 0.354,
-              "remove_ms": 24.701,
-              "total_ms": 304.672,
-              "ready_ms": 279.254,
-              "clone_report": "97/97 paths cloned (67109213 logical bytes), 0 outside sparse cones"
-            },
-            {
-              "create_ms": 61.927,
-              "status_ms": 213.937,
-              "edit_ms": 0.357,
-              "restore_ms": 0.364,
-              "remove_ms": 23.489,
-              "total_ms": 300.074,
-              "ready_ms": 275.864,
-              "clone_report": "97/97 paths cloned (67109213 logical bytes), 0 outside sparse cones"
-            },
-            {
-              "create_ms": 64.763,
-              "status_ms": 213.735,
-              "edit_ms": 0.369,
-              "restore_ms": 0.368,
-              "remove_ms": 22.807,
-              "total_ms": 302.042,
-              "ready_ms": 278.498,
-              "clone_report": "97/97 paths cloned (67109213 logical bytes), 0 outside sparse cones"
-            },
-            {
-              "create_ms": 64.88,
-              "status_ms": 211.115,
-              "edit_ms": 0.443,
-              "restore_ms": 0.378,
-              "remove_ms": 22.432,
-              "total_ms": 299.248,
-              "ready_ms": 275.995,
-              "clone_report": "97/97 paths cloned (67109213 logical bytes), 0 outside sparse cones"
-            }
+            {"create_ms": 554.417, "status_ms": 212.935, "edit_ms": 0.384, "restore_ms": 0.366, "remove_ms": 110.506, "total_ms": 878.608, "ready_ms": 767.352, "clone_report": "97/97 paths cloned (67109213 logical bytes), 0 outside sparse cones"},
+            {"create_ms": 125.182, "status_ms": 214.918, "edit_ms": 0.348, "restore_ms": 0.343, "remove_ms": 24.575, "total_ms": 365.366, "ready_ms": 340.1, "clone_report": "97/97 paths cloned (67109213 logical bytes), 0 outside sparse cones"},
+            {"create_ms": 63.949, "status_ms": 215.305, "edit_ms": 0.363, "restore_ms": 0.354, "remove_ms": 24.701, "total_ms": 304.672, "ready_ms": 279.254, "clone_report": "97/97 paths cloned (67109213 logical bytes), 0 outside sparse cones"},
+            {"create_ms": 61.927, "status_ms": 213.937, "edit_ms": 0.357, "restore_ms": 0.364, "remove_ms": 23.489, "total_ms": 300.074, "ready_ms": 275.864, "clone_report": "97/97 paths cloned (67109213 logical bytes), 0 outside sparse cones"},
+            {"create_ms": 64.763, "status_ms": 213.735, "edit_ms": 0.369, "restore_ms": 0.368, "remove_ms": 22.807, "total_ms": 302.042, "ready_ms": 278.498, "clone_report": "97/97 paths cloned (67109213 logical bytes), 0 outside sparse cones"},
+            {"create_ms": 64.88, "status_ms": 211.115, "edit_ms": 0.443, "restore_ms": 0.378, "remove_ms": 22.432, "total_ms": 299.248, "ready_ms": 275.995, "clone_report": "97/97 paths cloned (67109213 logical bytes), 0 outside sparse cones"}
           ],
           "elapsed_ms": 2450.01,
-          "medians": {
-            "create_ms": 64.822,
-            "status_ms": 213.836,
-            "edit_ms": 0.366,
-            "restore_ms": 0.365,
-            "remove_ms": 24.032,
-            "total_ms": 303.357,
-            "ready_ms": 278.876
-          }
+          "medians": {"create_ms": 64.822, "status_ms": 213.836, "edit_ms": 0.366, "restore_ms": 0.365, "remove_ms": 24.032, "total_ms": 303.357, "ready_ms": 278.876}
         }
       ]
     },
@@ -1339,250 +349,52 @@
       "edits": 16,
       "files": 1057,
       "order": [
-        [
-          "Git",
-          "Git (4 workers)",
-          "btree"
-        ],
-        [
-          "Git",
-          "btree",
-          "Git (4 workers)"
-        ],
-        [
-          "Git (4 workers)",
-          "Git",
-          "btree"
-        ],
-        [
-          "Git (4 workers)",
-          "btree",
-          "Git"
-        ],
-        [
-          "btree",
-          "Git",
-          "Git (4 workers)"
-        ],
-        [
-          "btree",
-          "Git (4 workers)",
-          "Git"
-        ]
+        ["Git", "Git (4 workers)", "btree"],
+        ["Git", "btree", "Git (4 workers)"],
+        ["Git (4 workers)", "Git", "btree"],
+        ["Git (4 workers)", "btree", "Git"],
+        ["btree", "Git", "Git (4 workers)"],
+        ["btree", "Git (4 workers)", "Git"]
       ],
       "results": [
         {
           "name": "Git",
           "cycles": [
-            {
-              "create_ms": 57.481,
-              "status_ms": 14.794,
-              "edit_ms": 0.453,
-              "restore_ms": 0.333,
-              "remove_ms": 57.535,
-              "total_ms": 130.596,
-              "ready_ms": 72.275
-            },
-            {
-              "create_ms": 53.132,
-              "status_ms": 17.847,
-              "edit_ms": 0.57,
-              "restore_ms": 0.379,
-              "remove_ms": 53.64,
-              "total_ms": 125.568,
-              "ready_ms": 70.979
-            },
-            {
-              "create_ms": 44.165,
-              "status_ms": 15.933,
-              "edit_ms": 0.433,
-              "restore_ms": 0.339,
-              "remove_ms": 55.409,
-              "total_ms": 116.279,
-              "ready_ms": 60.098
-            },
-            {
-              "create_ms": 48.553,
-              "status_ms": 15.729,
-              "edit_ms": 0.436,
-              "restore_ms": 0.374,
-              "remove_ms": 57.143,
-              "total_ms": 122.235,
-              "ready_ms": 64.282
-            },
-            {
-              "create_ms": 44.744,
-              "status_ms": 15.064,
-              "edit_ms": 0.415,
-              "restore_ms": 0.359,
-              "remove_ms": 53.227,
-              "total_ms": 113.809,
-              "ready_ms": 59.808
-            },
-            {
-              "create_ms": 45.451,
-              "status_ms": 15.138,
-              "edit_ms": 0.398,
-              "restore_ms": 0.414,
-              "remove_ms": 54.506,
-              "total_ms": 115.907,
-              "ready_ms": 60.589
-            }
+            {"create_ms": 57.481, "status_ms": 14.794, "edit_ms": 0.453, "restore_ms": 0.333, "remove_ms": 57.535, "total_ms": 130.596, "ready_ms": 72.275},
+            {"create_ms": 53.132, "status_ms": 17.847, "edit_ms": 0.57, "restore_ms": 0.379, "remove_ms": 53.64, "total_ms": 125.568, "ready_ms": 70.979},
+            {"create_ms": 44.165, "status_ms": 15.933, "edit_ms": 0.433, "restore_ms": 0.339, "remove_ms": 55.409, "total_ms": 116.279, "ready_ms": 60.098},
+            {"create_ms": 48.553, "status_ms": 15.729, "edit_ms": 0.436, "restore_ms": 0.374, "remove_ms": 57.143, "total_ms": 122.235, "ready_ms": 64.282},
+            {"create_ms": 44.744, "status_ms": 15.064, "edit_ms": 0.415, "restore_ms": 0.359, "remove_ms": 53.227, "total_ms": 113.809, "ready_ms": 59.808},
+            {"create_ms": 45.451, "status_ms": 15.138, "edit_ms": 0.398, "restore_ms": 0.414, "remove_ms": 54.506, "total_ms": 115.907, "ready_ms": 60.589}
           ],
           "elapsed_ms": 724.394,
-          "medians": {
-            "create_ms": 47.002,
-            "status_ms": 15.433,
-            "edit_ms": 0.434,
-            "restore_ms": 0.366,
-            "remove_ms": 54.957,
-            "total_ms": 119.257,
-            "ready_ms": 62.435
-          }
+          "medians": {"create_ms": 47.002, "status_ms": 15.433, "edit_ms": 0.434, "restore_ms": 0.366, "remove_ms": 54.957, "total_ms": 119.257, "ready_ms": 62.435}
         },
         {
           "name": "Git (4 workers)",
           "cycles": [
-            {
-              "create_ms": 31.019,
-              "status_ms": 5.139,
-              "edit_ms": 0.376,
-              "restore_ms": 0.406,
-              "remove_ms": 57.418,
-              "total_ms": 94.358,
-              "ready_ms": 36.158
-            },
-            {
-              "create_ms": 30.017,
-              "status_ms": 16.02,
-              "edit_ms": 0.39,
-              "restore_ms": 0.377,
-              "remove_ms": 53.236,
-              "total_ms": 100.04,
-              "ready_ms": 46.037
-            },
-            {
-              "create_ms": 29.796,
-              "status_ms": 15.332,
-              "edit_ms": 0.391,
-              "restore_ms": 0.334,
-              "remove_ms": 54.717,
-              "total_ms": 100.57,
-              "ready_ms": 45.128
-            },
-            {
-              "create_ms": 29.561,
-              "status_ms": 15.391,
-              "edit_ms": 0.417,
-              "restore_ms": 0.363,
-              "remove_ms": 58.045,
-              "total_ms": 103.777,
-              "ready_ms": 44.952
-            },
-            {
-              "create_ms": 28.644,
-              "status_ms": 16.369,
-              "edit_ms": 0.426,
-              "restore_ms": 0.41,
-              "remove_ms": 53.966,
-              "total_ms": 99.815,
-              "ready_ms": 45.013
-            },
-            {
-              "create_ms": 30.494,
-              "status_ms": 17.0,
-              "edit_ms": 0.451,
-              "restore_ms": 0.346,
-              "remove_ms": 53.834,
-              "total_ms": 102.125,
-              "ready_ms": 47.494
-            }
+            {"create_ms": 31.019, "status_ms": 5.139, "edit_ms": 0.376, "restore_ms": 0.406, "remove_ms": 57.418, "total_ms": 94.358, "ready_ms": 36.158},
+            {"create_ms": 30.017, "status_ms": 16.02, "edit_ms": 0.39, "restore_ms": 0.377, "remove_ms": 53.236, "total_ms": 100.04, "ready_ms": 46.037},
+            {"create_ms": 29.796, "status_ms": 15.332, "edit_ms": 0.391, "restore_ms": 0.334, "remove_ms": 54.717, "total_ms": 100.57, "ready_ms": 45.128},
+            {"create_ms": 29.561, "status_ms": 15.391, "edit_ms": 0.417, "restore_ms": 0.363, "remove_ms": 58.045, "total_ms": 103.777, "ready_ms": 44.952},
+            {"create_ms": 28.644, "status_ms": 16.369, "edit_ms": 0.426, "restore_ms": 0.41, "remove_ms": 53.966, "total_ms": 99.815, "ready_ms": 45.013},
+            {"create_ms": 30.494, "status_ms": 17.0, "edit_ms": 0.451, "restore_ms": 0.346, "remove_ms": 53.834, "total_ms": 102.125, "ready_ms": 47.494}
           ],
           "elapsed_ms": 600.685,
-          "medians": {
-            "create_ms": 29.907,
-            "status_ms": 15.706,
-            "edit_ms": 0.404,
-            "restore_ms": 0.37,
-            "remove_ms": 54.341,
-            "total_ms": 100.305,
-            "ready_ms": 45.07
-          }
+          "medians": {"create_ms": 29.907, "status_ms": 15.706, "edit_ms": 0.404, "restore_ms": 0.37, "remove_ms": 54.341, "total_ms": 100.305, "ready_ms": 45.07}
         },
         {
           "name": "btree",
           "cycles": [
-            {
-              "create_ms": 34.027,
-              "status_ms": 16.696,
-              "edit_ms": 0.412,
-              "restore_ms": 0.372,
-              "remove_ms": 57.026,
-              "total_ms": 108.533,
-              "ready_ms": 50.723,
-              "clone_report": "0/1057 paths cloned (0 logical bytes), 0 outside sparse cones"
-            },
-            {
-              "create_ms": 28.214,
-              "status_ms": 15.588,
-              "edit_ms": 0.397,
-              "restore_ms": 0.368,
-              "remove_ms": 58.422,
-              "total_ms": 102.989,
-              "ready_ms": 43.802,
-              "clone_report": "0/1057 paths cloned (0 logical bytes), 0 outside sparse cones"
-            },
-            {
-              "create_ms": 31.922,
-              "status_ms": 17.215,
-              "edit_ms": 0.416,
-              "restore_ms": 0.344,
-              "remove_ms": 56.359,
-              "total_ms": 106.256,
-              "ready_ms": 49.137,
-              "clone_report": "0/1057 paths cloned (0 logical bytes), 0 outside sparse cones"
-            },
-            {
-              "create_ms": 32.084,
-              "status_ms": 15.094,
-              "edit_ms": 0.399,
-              "restore_ms": 0.36,
-              "remove_ms": 56.969,
-              "total_ms": 104.906,
-              "ready_ms": 47.178,
-              "clone_report": "0/1057 paths cloned (0 logical bytes), 0 outside sparse cones"
-            },
-            {
-              "create_ms": 29.92,
-              "status_ms": 16.123,
-              "edit_ms": 0.397,
-              "restore_ms": 0.414,
-              "remove_ms": 54.246,
-              "total_ms": 101.1,
-              "ready_ms": 46.043,
-              "clone_report": "0/1057 paths cloned (0 logical bytes), 0 outside sparse cones"
-            },
-            {
-              "create_ms": 32.413,
-              "status_ms": 15.244,
-              "edit_ms": 0.416,
-              "restore_ms": 0.427,
-              "remove_ms": 53.923,
-              "total_ms": 102.423,
-              "ready_ms": 47.657,
-              "clone_report": "0/1057 paths cloned (0 logical bytes), 0 outside sparse cones"
-            }
+            {"create_ms": 34.027, "status_ms": 16.696, "edit_ms": 0.412, "restore_ms": 0.372, "remove_ms": 57.026, "total_ms": 108.533, "ready_ms": 50.723, "clone_report": "0/1057 paths cloned (0 logical bytes), 0 outside sparse cones"},
+            {"create_ms": 28.214, "status_ms": 15.588, "edit_ms": 0.397, "restore_ms": 0.368, "remove_ms": 58.422, "total_ms": 102.989, "ready_ms": 43.802, "clone_report": "0/1057 paths cloned (0 logical bytes), 0 outside sparse cones"},
+            {"create_ms": 31.922, "status_ms": 17.215, "edit_ms": 0.416, "restore_ms": 0.344, "remove_ms": 56.359, "total_ms": 106.256, "ready_ms": 49.137, "clone_report": "0/1057 paths cloned (0 logical bytes), 0 outside sparse cones"},
+            {"create_ms": 32.084, "status_ms": 15.094, "edit_ms": 0.399, "restore_ms": 0.36, "remove_ms": 56.969, "total_ms": 104.906, "ready_ms": 47.178, "clone_report": "0/1057 paths cloned (0 logical bytes), 0 outside sparse cones"},
+            {"create_ms": 29.92, "status_ms": 16.123, "edit_ms": 0.397, "restore_ms": 0.414, "remove_ms": 54.246, "total_ms": 101.1, "ready_ms": 46.043, "clone_report": "0/1057 paths cloned (0 logical bytes), 0 outside sparse cones"},
+            {"create_ms": 32.413, "status_ms": 15.244, "edit_ms": 0.416, "restore_ms": 0.427, "remove_ms": 53.923, "total_ms": 102.423, "ready_ms": 47.657, "clone_report": "0/1057 paths cloned (0 logical bytes), 0 outside sparse cones"}
           ],
           "elapsed_ms": 626.207,
-          "medians": {
-            "create_ms": 32.003,
-            "status_ms": 15.855,
-            "edit_ms": 0.405,
-            "restore_ms": 0.37,
-            "remove_ms": 56.664,
-            "total_ms": 103.948,
-            "ready_ms": 47.417
-          }
+          "medians": {"create_ms": 32.003, "status_ms": 15.855, "edit_ms": 0.405, "restore_ms": 0.37, "remove_ms": 56.664, "total_ms": 103.948, "ready_ms": 47.417}
         }
       ]
     },
@@ -1603,250 +415,52 @@
       "edits": 16,
       "files": 161,
       "order": [
-        [
-          "Git",
-          "Git (4 workers)",
-          "btree"
-        ],
-        [
-          "Git",
-          "btree",
-          "Git (4 workers)"
-        ],
-        [
-          "Git (4 workers)",
-          "Git",
-          "btree"
-        ],
-        [
-          "Git (4 workers)",
-          "btree",
-          "Git"
-        ],
-        [
-          "btree",
-          "Git",
-          "Git (4 workers)"
-        ],
-        [
-          "btree",
-          "Git (4 workers)",
-          "Git"
-        ]
+        ["Git", "Git (4 workers)", "btree"],
+        ["Git", "btree", "Git (4 workers)"],
+        ["Git (4 workers)", "Git", "btree"],
+        ["Git (4 workers)", "btree", "Git"],
+        ["btree", "Git", "Git (4 workers)"],
+        ["btree", "Git (4 workers)", "Git"]
       ],
       "results": [
         {
           "name": "Git",
           "cycles": [
-            {
-              "create_ms": 31.032,
-              "status_ms": 18.057,
-              "edit_ms": 0.411,
-              "restore_ms": 0.376,
-              "remove_ms": 25.296,
-              "total_ms": 75.172,
-              "ready_ms": 49.089
-            },
-            {
-              "create_ms": 30.235,
-              "status_ms": 21.677,
-              "edit_ms": 0.571,
-              "restore_ms": 0.365,
-              "remove_ms": 25.213,
-              "total_ms": 78.061,
-              "ready_ms": 51.912
-            },
-            {
-              "create_ms": 29.114,
-              "status_ms": 18.164,
-              "edit_ms": 0.402,
-              "restore_ms": 0.344,
-              "remove_ms": 26.683,
-              "total_ms": 74.707,
-              "ready_ms": 47.278
-            },
-            {
-              "create_ms": 29.463,
-              "status_ms": 18.915,
-              "edit_ms": 0.389,
-              "restore_ms": 0.505,
-              "remove_ms": 26.065,
-              "total_ms": 75.337,
-              "ready_ms": 48.378
-            },
-            {
-              "create_ms": 30.55,
-              "status_ms": 16.753,
-              "edit_ms": 0.389,
-              "restore_ms": 0.444,
-              "remove_ms": 26.195,
-              "total_ms": 74.331,
-              "ready_ms": 47.303
-            },
-            {
-              "create_ms": 32.339,
-              "status_ms": 18.096,
-              "edit_ms": 0.444,
-              "restore_ms": 0.366,
-              "remove_ms": 26.54,
-              "total_ms": 77.785,
-              "ready_ms": 50.435
-            }
+            {"create_ms": 31.032, "status_ms": 18.057, "edit_ms": 0.411, "restore_ms": 0.376, "remove_ms": 25.296, "total_ms": 75.172, "ready_ms": 49.089},
+            {"create_ms": 30.235, "status_ms": 21.677, "edit_ms": 0.571, "restore_ms": 0.365, "remove_ms": 25.213, "total_ms": 78.061, "ready_ms": 51.912},
+            {"create_ms": 29.114, "status_ms": 18.164, "edit_ms": 0.402, "restore_ms": 0.344, "remove_ms": 26.683, "total_ms": 74.707, "ready_ms": 47.278},
+            {"create_ms": 29.463, "status_ms": 18.915, "edit_ms": 0.389, "restore_ms": 0.505, "remove_ms": 26.065, "total_ms": 75.337, "ready_ms": 48.378},
+            {"create_ms": 30.55, "status_ms": 16.753, "edit_ms": 0.389, "restore_ms": 0.444, "remove_ms": 26.195, "total_ms": 74.331, "ready_ms": 47.303},
+            {"create_ms": 32.339, "status_ms": 18.096, "edit_ms": 0.444, "restore_ms": 0.366, "remove_ms": 26.54, "total_ms": 77.785, "ready_ms": 50.435}
           ],
           "elapsed_ms": 455.393,
-          "medians": {
-            "create_ms": 30.392,
-            "status_ms": 18.13,
-            "edit_ms": 0.406,
-            "restore_ms": 0.371,
-            "remove_ms": 26.13,
-            "total_ms": 75.255,
-            "ready_ms": 48.733
-          }
+          "medians": {"create_ms": 30.392, "status_ms": 18.13, "edit_ms": 0.406, "restore_ms": 0.371, "remove_ms": 26.13, "total_ms": 75.255, "ready_ms": 48.733}
         },
         {
           "name": "Git (4 workers)",
           "cycles": [
-            {
-              "create_ms": 18.456,
-              "status_ms": 18.103,
-              "edit_ms": 0.39,
-              "restore_ms": 0.349,
-              "remove_ms": 27.087,
-              "total_ms": 64.385,
-              "ready_ms": 36.559
-            },
-            {
-              "create_ms": 17.312,
-              "status_ms": 18.135,
-              "edit_ms": 0.39,
-              "restore_ms": 0.425,
-              "remove_ms": 26.316,
-              "total_ms": 62.578,
-              "ready_ms": 35.447
-            },
-            {
-              "create_ms": 17.026,
-              "status_ms": 17.198,
-              "edit_ms": 0.401,
-              "restore_ms": 0.39,
-              "remove_ms": 26.202,
-              "total_ms": 61.217,
-              "ready_ms": 34.224
-            },
-            {
-              "create_ms": 20.251,
-              "status_ms": 17.129,
-              "edit_ms": 0.515,
-              "restore_ms": 0.383,
-              "remove_ms": 25.497,
-              "total_ms": 63.775,
-              "ready_ms": 37.38
-            },
-            {
-              "create_ms": 17.366,
-              "status_ms": 17.635,
-              "edit_ms": 0.386,
-              "restore_ms": 0.367,
-              "remove_ms": 26.142,
-              "total_ms": 61.896,
-              "ready_ms": 35.001
-            },
-            {
-              "create_ms": 17.77,
-              "status_ms": 17.829,
-              "edit_ms": 0.392,
-              "restore_ms": 0.36,
-              "remove_ms": 26.046,
-              "total_ms": 62.397,
-              "ready_ms": 35.599
-            }
+            {"create_ms": 18.456, "status_ms": 18.103, "edit_ms": 0.39, "restore_ms": 0.349, "remove_ms": 27.087, "total_ms": 64.385, "ready_ms": 36.559},
+            {"create_ms": 17.312, "status_ms": 18.135, "edit_ms": 0.39, "restore_ms": 0.425, "remove_ms": 26.316, "total_ms": 62.578, "ready_ms": 35.447},
+            {"create_ms": 17.026, "status_ms": 17.198, "edit_ms": 0.401, "restore_ms": 0.39, "remove_ms": 26.202, "total_ms": 61.217, "ready_ms": 34.224},
+            {"create_ms": 20.251, "status_ms": 17.129, "edit_ms": 0.515, "restore_ms": 0.383, "remove_ms": 25.497, "total_ms": 63.775, "ready_ms": 37.38},
+            {"create_ms": 17.366, "status_ms": 17.635, "edit_ms": 0.386, "restore_ms": 0.367, "remove_ms": 26.142, "total_ms": 61.896, "ready_ms": 35.001},
+            {"create_ms": 17.77, "status_ms": 17.829, "edit_ms": 0.392, "restore_ms": 0.36, "remove_ms": 26.046, "total_ms": 62.397, "ready_ms": 35.599}
           ],
           "elapsed_ms": 376.248,
-          "medians": {
-            "create_ms": 17.568,
-            "status_ms": 17.732,
-            "edit_ms": 0.391,
-            "restore_ms": 0.375,
-            "remove_ms": 26.172,
-            "total_ms": 62.487,
-            "ready_ms": 35.523
-          }
+          "medians": {"create_ms": 17.568, "status_ms": 17.732, "edit_ms": 0.391, "restore_ms": 0.375, "remove_ms": 26.172, "total_ms": 62.487, "ready_ms": 35.523}
         },
         {
           "name": "btree",
           "cycles": [
-            {
-              "create_ms": 26.844,
-              "status_ms": 17.451,
-              "edit_ms": 0.415,
-              "restore_ms": 0.342,
-              "remove_ms": 15.15,
-              "total_ms": 60.202,
-              "ready_ms": 44.295,
-              "clone_report": "161/161 paths cloned (4194653 logical bytes), 0 outside sparse cones"
-            },
-            {
-              "create_ms": 23.372,
-              "status_ms": 17.629,
-              "edit_ms": 0.334,
-              "restore_ms": 0.339,
-              "remove_ms": 27.738,
-              "total_ms": 69.412,
-              "ready_ms": 41.001,
-              "clone_report": "161/161 paths cloned (4194653 logical bytes), 0 outside sparse cones"
-            },
-            {
-              "create_ms": 24.705,
-              "status_ms": 17.21,
-              "edit_ms": 0.35,
-              "restore_ms": 0.34,
-              "remove_ms": 13.59,
-              "total_ms": 56.195,
-              "ready_ms": 41.915,
-              "clone_report": "161/161 paths cloned (4194653 logical bytes), 0 outside sparse cones"
-            },
-            {
-              "create_ms": 22.901,
-              "status_ms": 18.62,
-              "edit_ms": 0.358,
-              "restore_ms": 0.399,
-              "remove_ms": 27.196,
-              "total_ms": 69.474,
-              "ready_ms": 41.521,
-              "clone_report": "161/161 paths cloned (4194653 logical bytes), 0 outside sparse cones"
-            },
-            {
-              "create_ms": 22.754,
-              "status_ms": 16.959,
-              "edit_ms": 0.377,
-              "restore_ms": 0.351,
-              "remove_ms": 26.862,
-              "total_ms": 67.303,
-              "ready_ms": 39.713,
-              "clone_report": "161/161 paths cloned (4194653 logical bytes), 0 outside sparse cones"
-            },
-            {
-              "create_ms": 22.79,
-              "status_ms": 17.487,
-              "edit_ms": 0.342,
-              "restore_ms": 0.34,
-              "remove_ms": 15.144,
-              "total_ms": 56.103,
-              "ready_ms": 40.277,
-              "clone_report": "161/161 paths cloned (4194653 logical bytes), 0 outside sparse cones"
-            }
+            {"create_ms": 26.844, "status_ms": 17.451, "edit_ms": 0.415, "restore_ms": 0.342, "remove_ms": 15.15, "total_ms": 60.202, "ready_ms": 44.295, "clone_report": "161/161 paths cloned (4194653 logical bytes), 0 outside sparse cones"},
+            {"create_ms": 23.372, "status_ms": 17.629, "edit_ms": 0.334, "restore_ms": 0.339, "remove_ms": 27.738, "total_ms": 69.412, "ready_ms": 41.001, "clone_report": "161/161 paths cloned (4194653 logical bytes), 0 outside sparse cones"},
+            {"create_ms": 24.705, "status_ms": 17.21, "edit_ms": 0.35, "restore_ms": 0.34, "remove_ms": 13.59, "total_ms": 56.195, "ready_ms": 41.915, "clone_report": "161/161 paths cloned (4194653 logical bytes), 0 outside sparse cones"},
+            {"create_ms": 22.901, "status_ms": 18.62, "edit_ms": 0.358, "restore_ms": 0.399, "remove_ms": 27.196, "total_ms": 69.474, "ready_ms": 41.521, "clone_report": "161/161 paths cloned (4194653 logical bytes), 0 outside sparse cones"},
+            {"create_ms": 22.754, "status_ms": 16.959, "edit_ms": 0.377, "restore_ms": 0.351, "remove_ms": 26.862, "total_ms": 67.303, "ready_ms": 39.713, "clone_report": "161/161 paths cloned (4194653 logical bytes), 0 outside sparse cones"},
+            {"create_ms": 22.79, "status_ms": 17.487, "edit_ms": 0.342, "restore_ms": 0.34, "remove_ms": 15.144, "total_ms": 56.103, "ready_ms": 40.277, "clone_report": "161/161 paths cloned (4194653 logical bytes), 0 outside sparse cones"}
           ],
           "elapsed_ms": 378.689,
-          "medians": {
-            "create_ms": 23.136,
-            "status_ms": 17.469,
-            "edit_ms": 0.354,
-            "restore_ms": 0.341,
-            "remove_ms": 21.006,
-            "total_ms": 63.752,
-            "ready_ms": 41.261
-          }
+          "medians": {"create_ms": 23.136, "status_ms": 17.469, "edit_ms": 0.354, "restore_ms": 0.341, "remove_ms": 21.006, "total_ms": 63.752, "ready_ms": 41.261}
         }
       ]
     },
@@ -1867,250 +481,52 @@
       "edits": 16,
       "files": 1065,
       "order": [
-        [
-          "Git",
-          "Git (4 workers)",
-          "btree"
-        ],
-        [
-          "Git",
-          "btree",
-          "Git (4 workers)"
-        ],
-        [
-          "Git (4 workers)",
-          "Git",
-          "btree"
-        ],
-        [
-          "Git (4 workers)",
-          "btree",
-          "Git"
-        ],
-        [
-          "btree",
-          "Git",
-          "Git (4 workers)"
-        ],
-        [
-          "btree",
-          "Git (4 workers)",
-          "Git"
-        ]
+        ["Git", "Git (4 workers)", "btree"],
+        ["Git", "btree", "Git (4 workers)"],
+        ["Git (4 workers)", "Git", "btree"],
+        ["Git (4 workers)", "btree", "Git"],
+        ["btree", "Git", "Git (4 workers)"],
+        ["btree", "Git (4 workers)", "Git"]
       ],
       "results": [
         {
           "name": "Git",
           "cycles": [
-            {
-              "create_ms": 88.721,
-              "status_ms": 40.965,
-              "edit_ms": 0.42,
-              "restore_ms": 0.498,
-              "remove_ms": 110.987,
-              "total_ms": 241.591,
-              "ready_ms": 129.686
-            },
-            {
-              "create_ms": 50.757,
-              "status_ms": 41.375,
-              "edit_ms": 0.402,
-              "restore_ms": 0.425,
-              "remove_ms": 83.645,
-              "total_ms": 176.604,
-              "ready_ms": 92.132
-            },
-            {
-              "create_ms": 51.573,
-              "status_ms": 40.362,
-              "edit_ms": 0.406,
-              "restore_ms": 0.417,
-              "remove_ms": 75.551,
-              "total_ms": 168.309,
-              "ready_ms": 91.935
-            },
-            {
-              "create_ms": 52.705,
-              "status_ms": 41.37,
-              "edit_ms": 0.41,
-              "restore_ms": 0.364,
-              "remove_ms": 89.241,
-              "total_ms": 184.09,
-              "ready_ms": 94.075
-            },
-            {
-              "create_ms": 55.593,
-              "status_ms": 55.983,
-              "edit_ms": 0.498,
-              "restore_ms": 0.39,
-              "remove_ms": 80.573,
-              "total_ms": 193.037,
-              "ready_ms": 111.576
-            },
-            {
-              "create_ms": 49.639,
-              "status_ms": 41.573,
-              "edit_ms": 0.413,
-              "restore_ms": 0.366,
-              "remove_ms": 76.962,
-              "total_ms": 168.953,
-              "ready_ms": 91.212
-            }
+            {"create_ms": 88.721, "status_ms": 40.965, "edit_ms": 0.42, "restore_ms": 0.498, "remove_ms": 110.987, "total_ms": 241.591, "ready_ms": 129.686},
+            {"create_ms": 50.757, "status_ms": 41.375, "edit_ms": 0.402, "restore_ms": 0.425, "remove_ms": 83.645, "total_ms": 176.604, "ready_ms": 92.132},
+            {"create_ms": 51.573, "status_ms": 40.362, "edit_ms": 0.406, "restore_ms": 0.417, "remove_ms": 75.551, "total_ms": 168.309, "ready_ms": 91.935},
+            {"create_ms": 52.705, "status_ms": 41.37, "edit_ms": 0.41, "restore_ms": 0.364, "remove_ms": 89.241, "total_ms": 184.09, "ready_ms": 94.075},
+            {"create_ms": 55.593, "status_ms": 55.983, "edit_ms": 0.498, "restore_ms": 0.39, "remove_ms": 80.573, "total_ms": 193.037, "ready_ms": 111.576},
+            {"create_ms": 49.639, "status_ms": 41.573, "edit_ms": 0.413, "restore_ms": 0.366, "remove_ms": 76.962, "total_ms": 168.953, "ready_ms": 91.212}
           ],
           "elapsed_ms": 1132.584,
-          "medians": {
-            "create_ms": 52.139,
-            "status_ms": 41.373,
-            "edit_ms": 0.411,
-            "restore_ms": 0.403,
-            "remove_ms": 82.109,
-            "total_ms": 180.347,
-            "ready_ms": 93.103
-          }
+          "medians": {"create_ms": 52.139, "status_ms": 41.373, "edit_ms": 0.411, "restore_ms": 0.403, "remove_ms": 82.109, "total_ms": 180.347, "ready_ms": 93.103}
         },
         {
           "name": "Git (4 workers)",
           "cycles": [
-            {
-              "create_ms": 41.224,
-              "status_ms": 47.159,
-              "edit_ms": 0.634,
-              "restore_ms": 0.356,
-              "remove_ms": 84.714,
-              "total_ms": 174.087,
-              "ready_ms": 88.383
-            },
-            {
-              "create_ms": 32.612,
-              "status_ms": 41.245,
-              "edit_ms": 0.435,
-              "restore_ms": 0.422,
-              "remove_ms": 81.439,
-              "total_ms": 156.153,
-              "ready_ms": 73.857
-            },
-            {
-              "create_ms": 32.341,
-              "status_ms": 42.712,
-              "edit_ms": 0.401,
-              "restore_ms": 0.354,
-              "remove_ms": 81.01,
-              "total_ms": 156.818,
-              "ready_ms": 75.053
-            },
-            {
-              "create_ms": 35.354,
-              "status_ms": 41.018,
-              "edit_ms": 0.407,
-              "restore_ms": 0.353,
-              "remove_ms": 80.566,
-              "total_ms": 157.698,
-              "ready_ms": 76.372
-            },
-            {
-              "create_ms": 33.956,
-              "status_ms": 41.219,
-              "edit_ms": 0.41,
-              "restore_ms": 0.402,
-              "remove_ms": 81.612,
-              "total_ms": 157.599,
-              "ready_ms": 75.175
-            },
-            {
-              "create_ms": 36.022,
-              "status_ms": 41.102,
-              "edit_ms": 0.395,
-              "restore_ms": 0.363,
-              "remove_ms": 80.123,
-              "total_ms": 158.005,
-              "ready_ms": 77.124
-            }
+            {"create_ms": 41.224, "status_ms": 47.159, "edit_ms": 0.634, "restore_ms": 0.356, "remove_ms": 84.714, "total_ms": 174.087, "ready_ms": 88.383},
+            {"create_ms": 32.612, "status_ms": 41.245, "edit_ms": 0.435, "restore_ms": 0.422, "remove_ms": 81.439, "total_ms": 156.153, "ready_ms": 73.857},
+            {"create_ms": 32.341, "status_ms": 42.712, "edit_ms": 0.401, "restore_ms": 0.354, "remove_ms": 81.01, "total_ms": 156.818, "ready_ms": 75.053},
+            {"create_ms": 35.354, "status_ms": 41.018, "edit_ms": 0.407, "restore_ms": 0.353, "remove_ms": 80.566, "total_ms": 157.698, "ready_ms": 76.372},
+            {"create_ms": 33.956, "status_ms": 41.219, "edit_ms": 0.41, "restore_ms": 0.402, "remove_ms": 81.612, "total_ms": 157.599, "ready_ms": 75.175},
+            {"create_ms": 36.022, "status_ms": 41.102, "edit_ms": 0.395, "restore_ms": 0.363, "remove_ms": 80.123, "total_ms": 158.005, "ready_ms": 77.124}
           ],
           "elapsed_ms": 960.36,
-          "medians": {
-            "create_ms": 34.655,
-            "status_ms": 41.232,
-            "edit_ms": 0.408,
-            "restore_ms": 0.359,
-            "remove_ms": 81.225,
-            "total_ms": 157.649,
-            "ready_ms": 75.773
-          }
+          "medians": {"create_ms": 34.655, "status_ms": 41.232, "edit_ms": 0.408, "restore_ms": 0.359, "remove_ms": 81.225, "total_ms": 157.649, "ready_ms": 75.773}
         },
         {
           "name": "btree",
           "cycles": [
-            {
-              "create_ms": 36.468,
-              "status_ms": 42.059,
-              "edit_ms": 0.389,
-              "restore_ms": 0.345,
-              "remove_ms": 82.736,
-              "total_ms": 161.997,
-              "ready_ms": 78.527,
-              "clone_report": "8/1065 paths cloned (8388608 logical bytes), 0 outside sparse cones"
-            },
-            {
-              "create_ms": 39.361,
-              "status_ms": 41.23,
-              "edit_ms": 0.38,
-              "restore_ms": 0.351,
-              "remove_ms": 46.834,
-              "total_ms": 128.156,
-              "ready_ms": 80.591,
-              "clone_report": "8/1065 paths cloned (8388608 logical bytes), 0 outside sparse cones"
-            },
-            {
-              "create_ms": 33.199,
-              "status_ms": 41.269,
-              "edit_ms": 0.423,
-              "restore_ms": 0.403,
-              "remove_ms": 83.036,
-              "total_ms": 158.33,
-              "ready_ms": 74.468,
-              "clone_report": "8/1065 paths cloned (8388608 logical bytes), 0 outside sparse cones"
-            },
-            {
-              "create_ms": 32.161,
-              "status_ms": 40.671,
-              "edit_ms": 0.379,
-              "restore_ms": 0.368,
-              "remove_ms": 84.193,
-              "total_ms": 157.772,
-              "ready_ms": 72.832,
-              "clone_report": "8/1065 paths cloned (8388608 logical bytes), 0 outside sparse cones"
-            },
-            {
-              "create_ms": 46.371,
-              "status_ms": 43.558,
-              "edit_ms": 0.397,
-              "restore_ms": 0.359,
-              "remove_ms": 74.678,
-              "total_ms": 165.363,
-              "ready_ms": 89.929,
-              "clone_report": "8/1065 paths cloned (8388608 logical bytes), 0 outside sparse cones"
-            },
-            {
-              "create_ms": 35.436,
-              "status_ms": 41.584,
-              "edit_ms": 0.393,
-              "restore_ms": 0.413,
-              "remove_ms": 82.945,
-              "total_ms": 160.771,
-              "ready_ms": 77.02,
-              "clone_report": "8/1065 paths cloned (8388608 logical bytes), 0 outside sparse cones"
-            }
+            {"create_ms": 36.468, "status_ms": 42.059, "edit_ms": 0.389, "restore_ms": 0.345, "remove_ms": 82.736, "total_ms": 161.997, "ready_ms": 78.527, "clone_report": "8/1065 paths cloned (8388608 logical bytes), 0 outside sparse cones"},
+            {"create_ms": 39.361, "status_ms": 41.23, "edit_ms": 0.38, "restore_ms": 0.351, "remove_ms": 46.834, "total_ms": 128.156, "ready_ms": 80.591, "clone_report": "8/1065 paths cloned (8388608 logical bytes), 0 outside sparse cones"},
+            {"create_ms": 33.199, "status_ms": 41.269, "edit_ms": 0.423, "restore_ms": 0.403, "remove_ms": 83.036, "total_ms": 158.33, "ready_ms": 74.468, "clone_report": "8/1065 paths cloned (8388608 logical bytes), 0 outside sparse cones"},
+            {"create_ms": 32.161, "status_ms": 40.671, "edit_ms": 0.379, "restore_ms": 0.368, "remove_ms": 84.193, "total_ms": 157.772, "ready_ms": 72.832, "clone_report": "8/1065 paths cloned (8388608 logical bytes), 0 outside sparse cones"},
+            {"create_ms": 46.371, "status_ms": 43.558, "edit_ms": 0.397, "restore_ms": 0.359, "remove_ms": 74.678, "total_ms": 165.363, "ready_ms": 89.929, "clone_report": "8/1065 paths cloned (8388608 logical bytes), 0 outside sparse cones"},
+            {"create_ms": 35.436, "status_ms": 41.584, "edit_ms": 0.393, "restore_ms": 0.413, "remove_ms": 82.945, "total_ms": 160.771, "ready_ms": 77.02, "clone_report": "8/1065 paths cloned (8388608 logical bytes), 0 outside sparse cones"}
           ],
           "elapsed_ms": 932.389,
-          "medians": {
-            "create_ms": 35.952,
-            "status_ms": 41.427,
-            "edit_ms": 0.391,
-            "restore_ms": 0.363,
-            "remove_ms": 82.84,
-            "total_ms": 159.55,
-            "ready_ms": 77.773
-          }
+          "medians": {"create_ms": 35.952, "status_ms": 41.427, "edit_ms": 0.391, "restore_ms": 0.363, "remove_ms": 82.84, "total_ms": 159.55, "ready_ms": 77.773}
         }
       ]
     },
@@ -2131,250 +547,52 @@
       "edits": 16,
       "files": 161,
       "order": [
-        [
-          "Git",
-          "git twig",
-          "btree"
-        ],
-        [
-          "Git",
-          "btree",
-          "git twig"
-        ],
-        [
-          "git twig",
-          "Git",
-          "btree"
-        ],
-        [
-          "git twig",
-          "btree",
-          "Git"
-        ],
-        [
-          "btree",
-          "Git",
-          "git twig"
-        ],
-        [
-          "btree",
-          "git twig",
-          "Git"
-        ]
+        ["Git", "git twig", "btree"],
+        ["Git", "btree", "git twig"],
+        ["git twig", "Git", "btree"],
+        ["git twig", "btree", "Git"],
+        ["btree", "Git", "git twig"],
+        ["btree", "git twig", "Git"]
       ],
       "results": [
         {
           "name": "Git",
           "cycles": [
-            {
-              "create_ms": 30.174,
-              "status_ms": 18.478,
-              "edit_ms": 0.434,
-              "restore_ms": 0.37,
-              "remove_ms": 27.092,
-              "total_ms": 76.548,
-              "ready_ms": 48.652
-            },
-            {
-              "create_ms": 30.778,
-              "status_ms": 17.765,
-              "edit_ms": 0.423,
-              "restore_ms": 0.381,
-              "remove_ms": 29.012,
-              "total_ms": 78.359,
-              "ready_ms": 48.543
-            },
-            {
-              "create_ms": 31.726,
-              "status_ms": 18.316,
-              "edit_ms": 0.434,
-              "restore_ms": 0.378,
-              "remove_ms": 26.089,
-              "total_ms": 76.943,
-              "ready_ms": 50.042
-            },
-            {
-              "create_ms": 30.873,
-              "status_ms": 28.123,
-              "edit_ms": 0.399,
-              "restore_ms": 0.495,
-              "remove_ms": 30.263,
-              "total_ms": 90.153,
-              "ready_ms": 58.996
-            },
-            {
-              "create_ms": 28.581,
-              "status_ms": 28.583,
-              "edit_ms": 0.385,
-              "restore_ms": 0.36,
-              "remove_ms": 26.845,
-              "total_ms": 84.754,
-              "ready_ms": 57.164
-            },
-            {
-              "create_ms": 28.71,
-              "status_ms": 17.612,
-              "edit_ms": 0.407,
-              "restore_ms": 0.356,
-              "remove_ms": 25.642,
-              "total_ms": 72.727,
-              "ready_ms": 46.322
-            }
+            {"create_ms": 30.174, "status_ms": 18.478, "edit_ms": 0.434, "restore_ms": 0.37, "remove_ms": 27.092, "total_ms": 76.548, "ready_ms": 48.652},
+            {"create_ms": 30.778, "status_ms": 17.765, "edit_ms": 0.423, "restore_ms": 0.381, "remove_ms": 29.012, "total_ms": 78.359, "ready_ms": 48.543},
+            {"create_ms": 31.726, "status_ms": 18.316, "edit_ms": 0.434, "restore_ms": 0.378, "remove_ms": 26.089, "total_ms": 76.943, "ready_ms": 50.042},
+            {"create_ms": 30.873, "status_ms": 28.123, "edit_ms": 0.399, "restore_ms": 0.495, "remove_ms": 30.263, "total_ms": 90.153, "ready_ms": 58.996},
+            {"create_ms": 28.581, "status_ms": 28.583, "edit_ms": 0.385, "restore_ms": 0.36, "remove_ms": 26.845, "total_ms": 84.754, "ready_ms": 57.164},
+            {"create_ms": 28.71, "status_ms": 17.612, "edit_ms": 0.407, "restore_ms": 0.356, "remove_ms": 25.642, "total_ms": 72.727, "ready_ms": 46.322}
           ],
           "elapsed_ms": 479.484,
-          "medians": {
-            "create_ms": 30.476,
-            "status_ms": 18.397,
-            "edit_ms": 0.415,
-            "restore_ms": 0.374,
-            "remove_ms": 26.968,
-            "total_ms": 77.651,
-            "ready_ms": 49.347
-          }
+          "medians": {"create_ms": 30.476, "status_ms": 18.397, "edit_ms": 0.415, "restore_ms": 0.374, "remove_ms": 26.968, "total_ms": 77.651, "ready_ms": 49.347}
         },
         {
           "name": "git twig",
           "cycles": [
-            {
-              "create_ms": 305.665,
-              "status_ms": 17.995,
-              "edit_ms": 0.358,
-              "restore_ms": 0.364,
-              "remove_ms": 17.481,
-              "total_ms": 341.863,
-              "ready_ms": 323.66
-            },
-            {
-              "create_ms": 225.416,
-              "status_ms": 17.103,
-              "edit_ms": 0.359,
-              "restore_ms": 0.362,
-              "remove_ms": 28.107,
-              "total_ms": 271.347,
-              "ready_ms": 242.519
-            },
-            {
-              "create_ms": 217.704,
-              "status_ms": 17.774,
-              "edit_ms": 0.387,
-              "restore_ms": 0.378,
-              "remove_ms": 17.373,
-              "total_ms": 253.616,
-              "ready_ms": 235.478
-            },
-            {
-              "create_ms": 410.893,
-              "status_ms": 22.661,
-              "edit_ms": 0.35,
-              "restore_ms": 0.364,
-              "remove_ms": 24.426,
-              "total_ms": 458.694,
-              "ready_ms": 433.554
-            },
-            {
-              "create_ms": 304.559,
-              "status_ms": 17.296,
-              "edit_ms": 0.341,
-              "restore_ms": 0.422,
-              "remove_ms": 18.233,
-              "total_ms": 340.851,
-              "ready_ms": 321.855
-            },
-            {
-              "create_ms": 96.041,
-              "status_ms": 17.412,
-              "edit_ms": 0.491,
-              "restore_ms": 0.358,
-              "remove_ms": 30.375,
-              "total_ms": 144.677,
-              "ready_ms": 113.453
-            }
+            {"create_ms": 305.665, "status_ms": 17.995, "edit_ms": 0.358, "restore_ms": 0.364, "remove_ms": 17.481, "total_ms": 341.863, "ready_ms": 323.66},
+            {"create_ms": 225.416, "status_ms": 17.103, "edit_ms": 0.359, "restore_ms": 0.362, "remove_ms": 28.107, "total_ms": 271.347, "ready_ms": 242.519},
+            {"create_ms": 217.704, "status_ms": 17.774, "edit_ms": 0.387, "restore_ms": 0.378, "remove_ms": 17.373, "total_ms": 253.616, "ready_ms": 235.478},
+            {"create_ms": 410.893, "status_ms": 22.661, "edit_ms": 0.35, "restore_ms": 0.364, "remove_ms": 24.426, "total_ms": 458.694, "ready_ms": 433.554},
+            {"create_ms": 304.559, "status_ms": 17.296, "edit_ms": 0.341, "restore_ms": 0.422, "remove_ms": 18.233, "total_ms": 340.851, "ready_ms": 321.855},
+            {"create_ms": 96.041, "status_ms": 17.412, "edit_ms": 0.491, "restore_ms": 0.358, "remove_ms": 30.375, "total_ms": 144.677, "ready_ms": 113.453}
           ],
           "elapsed_ms": 1811.048,
-          "medians": {
-            "create_ms": 264.988,
-            "status_ms": 17.593,
-            "edit_ms": 0.358,
-            "restore_ms": 0.364,
-            "remove_ms": 21.329,
-            "total_ms": 306.099,
-            "ready_ms": 282.187
-          }
+          "medians": {"create_ms": 264.988, "status_ms": 17.593, "edit_ms": 0.358, "restore_ms": 0.364, "remove_ms": 21.329, "total_ms": 306.099, "ready_ms": 282.187}
         },
         {
           "name": "btree",
           "cycles": [
-            {
-              "create_ms": 24.202,
-              "status_ms": 17.129,
-              "edit_ms": 0.395,
-              "restore_ms": 0.39,
-              "remove_ms": 27.174,
-              "total_ms": 69.29,
-              "ready_ms": 41.331,
-              "clone_report": "0/161 paths cloned (0 logical bytes), 0 outside sparse cones"
-            },
-            {
-              "create_ms": 24.819,
-              "status_ms": 18.655,
-              "edit_ms": 0.402,
-              "restore_ms": 0.369,
-              "remove_ms": 27.712,
-              "total_ms": 71.957,
-              "ready_ms": 43.474,
-              "clone_report": "0/161 paths cloned (0 logical bytes), 0 outside sparse cones"
-            },
-            {
-              "create_ms": 22.796,
-              "status_ms": 17.672,
-              "edit_ms": 0.441,
-              "restore_ms": 0.388,
-              "remove_ms": 27.026,
-              "total_ms": 68.323,
-              "ready_ms": 40.468,
-              "clone_report": "0/161 paths cloned (0 logical bytes), 0 outside sparse cones"
-            },
-            {
-              "create_ms": 23.115,
-              "status_ms": 24.959,
-              "edit_ms": 0.41,
-              "restore_ms": 0.354,
-              "remove_ms": 35.869,
-              "total_ms": 84.707,
-              "ready_ms": 48.074,
-              "clone_report": "0/161 paths cloned (0 logical bytes), 0 outside sparse cones"
-            },
-            {
-              "create_ms": 23.98,
-              "status_ms": 20.927,
-              "edit_ms": 0.783,
-              "restore_ms": 0.399,
-              "remove_ms": 34.203,
-              "total_ms": 80.292,
-              "ready_ms": 44.907,
-              "clone_report": "0/161 paths cloned (0 logical bytes), 0 outside sparse cones"
-            },
-            {
-              "create_ms": 23.337,
-              "status_ms": 18.176,
-              "edit_ms": 0.4,
-              "restore_ms": 0.365,
-              "remove_ms": 27.746,
-              "total_ms": 70.024,
-              "ready_ms": 41.513,
-              "clone_report": "0/161 paths cloned (0 logical bytes), 0 outside sparse cones"
-            }
+            {"create_ms": 24.202, "status_ms": 17.129, "edit_ms": 0.395, "restore_ms": 0.39, "remove_ms": 27.174, "total_ms": 69.29, "ready_ms": 41.331, "clone_report": "0/161 paths cloned (0 logical bytes), 0 outside sparse cones"},
+            {"create_ms": 24.819, "status_ms": 18.655, "edit_ms": 0.402, "restore_ms": 0.369, "remove_ms": 27.712, "total_ms": 71.957, "ready_ms": 43.474, "clone_report": "0/161 paths cloned (0 logical bytes), 0 outside sparse cones"},
+            {"create_ms": 22.796, "status_ms": 17.672, "edit_ms": 0.441, "restore_ms": 0.388, "remove_ms": 27.026, "total_ms": 68.323, "ready_ms": 40.468, "clone_report": "0/161 paths cloned (0 logical bytes), 0 outside sparse cones"},
+            {"create_ms": 23.115, "status_ms": 24.959, "edit_ms": 0.41, "restore_ms": 0.354, "remove_ms": 35.869, "total_ms": 84.707, "ready_ms": 48.074, "clone_report": "0/161 paths cloned (0 logical bytes), 0 outside sparse cones"},
+            {"create_ms": 23.98, "status_ms": 20.927, "edit_ms": 0.783, "restore_ms": 0.399, "remove_ms": 34.203, "total_ms": 80.292, "ready_ms": 44.907, "clone_report": "0/161 paths cloned (0 logical bytes), 0 outside sparse cones"},
+            {"create_ms": 23.337, "status_ms": 18.176, "edit_ms": 0.4, "restore_ms": 0.365, "remove_ms": 27.746, "total_ms": 70.024, "ready_ms": 41.513, "clone_report": "0/161 paths cloned (0 logical bytes), 0 outside sparse cones"}
           ],
           "elapsed_ms": 444.593,
-          "medians": {
-            "create_ms": 23.659,
-            "status_ms": 18.416,
-            "edit_ms": 0.406,
-            "restore_ms": 0.379,
-            "remove_ms": 27.729,
-            "total_ms": 70.99,
-            "ready_ms": 42.493
-          }
+          "medians": {"create_ms": 23.659, "status_ms": 18.416, "edit_ms": 0.406, "restore_ms": 0.379, "remove_ms": 27.729, "total_ms": 70.99, "ready_ms": 42.493}
         }
       ]
     },
@@ -2395,250 +613,52 @@
       "edits": 16,
       "files": 161,
       "order": [
-        [
-          "Git",
-          "git twig",
-          "btree"
-        ],
-        [
-          "Git",
-          "btree",
-          "git twig"
-        ],
-        [
-          "git twig",
-          "Git",
-          "btree"
-        ],
-        [
-          "git twig",
-          "btree",
-          "Git"
-        ],
-        [
-          "btree",
-          "Git",
-          "git twig"
-        ],
-        [
-          "btree",
-          "git twig",
-          "Git"
-        ]
+        ["Git", "git twig", "btree"],
+        ["Git", "btree", "git twig"],
+        ["git twig", "Git", "btree"],
+        ["git twig", "btree", "Git"],
+        ["btree", "Git", "git twig"],
+        ["btree", "git twig", "Git"]
       ],
       "results": [
         {
           "name": "Git",
           "cycles": [
-            {
-              "create_ms": 27.049,
-              "status_ms": 18.78,
-              "edit_ms": 0.285,
-              "restore_ms": 0.322,
-              "remove_ms": 21.199,
-              "total_ms": 67.635,
-              "ready_ms": 45.829
-            },
-            {
-              "create_ms": 26.301,
-              "status_ms": 17.462,
-              "edit_ms": 0.277,
-              "restore_ms": 0.287,
-              "remove_ms": 20.62,
-              "total_ms": 64.947,
-              "ready_ms": 43.763
-            },
-            {
-              "create_ms": 27.563,
-              "status_ms": 17.885,
-              "edit_ms": 0.281,
-              "restore_ms": 0.279,
-              "remove_ms": 21.701,
-              "total_ms": 67.709,
-              "ready_ms": 45.448
-            },
-            {
-              "create_ms": 26.699,
-              "status_ms": 17.007,
-              "edit_ms": 0.265,
-              "restore_ms": 0.27,
-              "remove_ms": 20.738,
-              "total_ms": 64.979,
-              "ready_ms": 43.706
-            },
-            {
-              "create_ms": 27.016,
-              "status_ms": 17.443,
-              "edit_ms": 0.267,
-              "restore_ms": 0.286,
-              "remove_ms": 22.206,
-              "total_ms": 67.218,
-              "ready_ms": 44.459
-            },
-            {
-              "create_ms": 26.06,
-              "status_ms": 18.021,
-              "edit_ms": 0.319,
-              "restore_ms": 0.268,
-              "remove_ms": 8.331,
-              "total_ms": 52.999,
-              "ready_ms": 44.081
-            }
+            {"create_ms": 27.049, "status_ms": 18.78, "edit_ms": 0.285, "restore_ms": 0.322, "remove_ms": 21.199, "total_ms": 67.635, "ready_ms": 45.829},
+            {"create_ms": 26.301, "status_ms": 17.462, "edit_ms": 0.277, "restore_ms": 0.287, "remove_ms": 20.62, "total_ms": 64.947, "ready_ms": 43.763},
+            {"create_ms": 27.563, "status_ms": 17.885, "edit_ms": 0.281, "restore_ms": 0.279, "remove_ms": 21.701, "total_ms": 67.709, "ready_ms": 45.448},
+            {"create_ms": 26.699, "status_ms": 17.007, "edit_ms": 0.265, "restore_ms": 0.27, "remove_ms": 20.738, "total_ms": 64.979, "ready_ms": 43.706},
+            {"create_ms": 27.016, "status_ms": 17.443, "edit_ms": 0.267, "restore_ms": 0.286, "remove_ms": 22.206, "total_ms": 67.218, "ready_ms": 44.459},
+            {"create_ms": 26.06, "status_ms": 18.021, "edit_ms": 0.319, "restore_ms": 0.268, "remove_ms": 8.331, "total_ms": 52.999, "ready_ms": 44.081}
           ],
           "elapsed_ms": 385.487,
-          "medians": {
-            "create_ms": 26.858,
-            "status_ms": 17.674,
-            "edit_ms": 0.279,
-            "restore_ms": 0.282,
-            "remove_ms": 20.968,
-            "total_ms": 66.099,
-            "ready_ms": 44.27
-          }
+          "medians": {"create_ms": 26.858, "status_ms": 17.674, "edit_ms": 0.279, "restore_ms": 0.282, "remove_ms": 20.968, "total_ms": 66.099, "ready_ms": 44.27}
         },
         {
           "name": "git twig",
           "cycles": [
-            {
-              "create_ms": 54.951,
-              "status_ms": 16.871,
-              "edit_ms": 0.264,
-              "restore_ms": 0.289,
-              "remove_ms": 24.452,
-              "total_ms": 96.827,
-              "ready_ms": 71.822
-            },
-            {
-              "create_ms": 53.507,
-              "status_ms": 17.403,
-              "edit_ms": 0.259,
-              "restore_ms": 0.27,
-              "remove_ms": 10.038,
-              "total_ms": 81.477,
-              "ready_ms": 70.91
-            },
-            {
-              "create_ms": 54.986,
-              "status_ms": 17.268,
-              "edit_ms": 0.267,
-              "restore_ms": 0.287,
-              "remove_ms": 24.177,
-              "total_ms": 96.985,
-              "ready_ms": 72.254
-            },
-            {
-              "create_ms": 52.553,
-              "status_ms": 17.552,
-              "edit_ms": 0.266,
-              "restore_ms": 0.273,
-              "remove_ms": 24.047,
-              "total_ms": 94.691,
-              "ready_ms": 70.105
-            },
-            {
-              "create_ms": 97.9,
-              "status_ms": 16.822,
-              "edit_ms": 0.284,
-              "restore_ms": 0.313,
-              "remove_ms": 23.801,
-              "total_ms": 139.12,
-              "ready_ms": 114.722
-            },
-            {
-              "create_ms": 54.751,
-              "status_ms": 17.713,
-              "edit_ms": 0.262,
-              "restore_ms": 0.277,
-              "remove_ms": 23.392,
-              "total_ms": 96.395,
-              "ready_ms": 72.464
-            }
+            {"create_ms": 54.951, "status_ms": 16.871, "edit_ms": 0.264, "restore_ms": 0.289, "remove_ms": 24.452, "total_ms": 96.827, "ready_ms": 71.822},
+            {"create_ms": 53.507, "status_ms": 17.403, "edit_ms": 0.259, "restore_ms": 0.27, "remove_ms": 10.038, "total_ms": 81.477, "ready_ms": 70.91},
+            {"create_ms": 54.986, "status_ms": 17.268, "edit_ms": 0.267, "restore_ms": 0.287, "remove_ms": 24.177, "total_ms": 96.985, "ready_ms": 72.254},
+            {"create_ms": 52.553, "status_ms": 17.552, "edit_ms": 0.266, "restore_ms": 0.273, "remove_ms": 24.047, "total_ms": 94.691, "ready_ms": 70.105},
+            {"create_ms": 97.9, "status_ms": 16.822, "edit_ms": 0.284, "restore_ms": 0.313, "remove_ms": 23.801, "total_ms": 139.12, "ready_ms": 114.722},
+            {"create_ms": 54.751, "status_ms": 17.713, "edit_ms": 0.262, "restore_ms": 0.277, "remove_ms": 23.392, "total_ms": 96.395, "ready_ms": 72.464}
           ],
           "elapsed_ms": 605.495,
-          "medians": {
-            "create_ms": 54.851,
-            "status_ms": 17.335,
-            "edit_ms": 0.265,
-            "restore_ms": 0.282,
-            "remove_ms": 23.924,
-            "total_ms": 96.611,
-            "ready_ms": 72.038
-          }
+          "medians": {"create_ms": 54.851, "status_ms": 17.335, "edit_ms": 0.265, "restore_ms": 0.282, "remove_ms": 23.924, "total_ms": 96.611, "ready_ms": 72.038}
         },
         {
           "name": "btree",
           "cycles": [
-            {
-              "create_ms": 23.392,
-              "status_ms": 17.187,
-              "edit_ms": 0.271,
-              "restore_ms": 0.283,
-              "remove_ms": 22.505,
-              "total_ms": 63.638,
-              "ready_ms": 40.579,
-              "clone_report": "0/161 paths cloned (0 logical bytes), 0 outside sparse cones"
-            },
-            {
-              "create_ms": 23.262,
-              "status_ms": 16.964,
-              "edit_ms": 0.267,
-              "restore_ms": 0.287,
-              "remove_ms": 21.941,
-              "total_ms": 62.721,
-              "ready_ms": 40.226,
-              "clone_report": "0/161 paths cloned (0 logical bytes), 0 outside sparse cones"
-            },
-            {
-              "create_ms": 23.477,
-              "status_ms": 16.933,
-              "edit_ms": 0.358,
-              "restore_ms": 0.378,
-              "remove_ms": 22.829,
-              "total_ms": 63.975,
-              "ready_ms": 40.41,
-              "clone_report": "0/161 paths cloned (0 logical bytes), 0 outside sparse cones"
-            },
-            {
-              "create_ms": 22.64,
-              "status_ms": 16.796,
-              "edit_ms": 0.303,
-              "restore_ms": 0.392,
-              "remove_ms": 21.903,
-              "total_ms": 62.034,
-              "ready_ms": 39.436,
-              "clone_report": "0/161 paths cloned (0 logical bytes), 0 outside sparse cones"
-            },
-            {
-              "create_ms": 22.184,
-              "status_ms": 16.999,
-              "edit_ms": 0.267,
-              "restore_ms": 0.277,
-              "remove_ms": 22.662,
-              "total_ms": 62.389,
-              "ready_ms": 39.183,
-              "clone_report": "0/161 paths cloned (0 logical bytes), 0 outside sparse cones"
-            },
-            {
-              "create_ms": 20.787,
-              "status_ms": 17.375,
-              "edit_ms": 0.262,
-              "restore_ms": 0.272,
-              "remove_ms": 21.687,
-              "total_ms": 60.383,
-              "ready_ms": 38.162,
-              "clone_report": "0/161 paths cloned (0 logical bytes), 0 outside sparse cones"
-            }
+            {"create_ms": 23.392, "status_ms": 17.187, "edit_ms": 0.271, "restore_ms": 0.283, "remove_ms": 22.505, "total_ms": 63.638, "ready_ms": 40.579, "clone_report": "0/161 paths cloned (0 logical bytes), 0 outside sparse cones"},
+            {"create_ms": 23.262, "status_ms": 16.964, "edit_ms": 0.267, "restore_ms": 0.287, "remove_ms": 21.941, "total_ms": 62.721, "ready_ms": 40.226, "clone_report": "0/161 paths cloned (0 logical bytes), 0 outside sparse cones"},
+            {"create_ms": 23.477, "status_ms": 16.933, "edit_ms": 0.358, "restore_ms": 0.378, "remove_ms": 22.829, "total_ms": 63.975, "ready_ms": 40.41, "clone_report": "0/161 paths cloned (0 logical bytes), 0 outside sparse cones"},
+            {"create_ms": 22.64, "status_ms": 16.796, "edit_ms": 0.303, "restore_ms": 0.392, "remove_ms": 21.903, "total_ms": 62.034, "ready_ms": 39.436, "clone_report": "0/161 paths cloned (0 logical bytes), 0 outside sparse cones"},
+            {"create_ms": 22.184, "status_ms": 16.999, "edit_ms": 0.267, "restore_ms": 0.277, "remove_ms": 22.662, "total_ms": 62.389, "ready_ms": 39.183, "clone_report": "0/161 paths cloned (0 logical bytes), 0 outside sparse cones"},
+            {"create_ms": 20.787, "status_ms": 17.375, "edit_ms": 0.262, "restore_ms": 0.272, "remove_ms": 21.687, "total_ms": 60.383, "ready_ms": 38.162, "clone_report": "0/161 paths cloned (0 logical bytes), 0 outside sparse cones"}
           ],
           "elapsed_ms": 375.14,
-          "medians": {
-            "create_ms": 22.951,
-            "status_ms": 16.981,
-            "edit_ms": 0.269,
-            "restore_ms": 0.285,
-            "remove_ms": 22.223,
-            "total_ms": 62.555,
-            "ready_ms": 39.831
-          }
+          "medians": {"create_ms": 22.951, "status_ms": 16.981, "edit_ms": 0.269, "restore_ms": 0.285, "remove_ms": 22.223, "total_ms": 62.555, "ready_ms": 39.831}
         }
       ]
     }
@@ -2661,26 +681,10 @@
       "edits": 16,
       "files": 161,
       "exclusive_workfiles": [
-        {
-          "name": "Git",
-          "before_bytes": 4194304,
-          "after_bytes": 4194304
-        },
-        {
-          "name": "Git (4 workers)",
-          "before_bytes": 4194304,
-          "after_bytes": 4194304
-        },
-        {
-          "name": "git twig",
-          "before_bytes": 0,
-          "after_bytes": 65536
-        },
-        {
-          "name": "btree",
-          "before_bytes": 0,
-          "after_bytes": 65536
-        }
+        {"name": "Git", "before_bytes": 4194304, "after_bytes": 4194304},
+        {"name": "Git (4 workers)", "before_bytes": 4194304, "after_bytes": 4194304},
+        {"name": "git twig", "before_bytes": 0, "after_bytes": 65536},
+        {"name": "btree", "before_bytes": 0, "after_bytes": 65536}
       ]
     },
     "large": {
@@ -2700,26 +704,10 @@
       "edits": 16,
       "files": 97,
       "exclusive_workfiles": [
-        {
-          "name": "Git",
-          "before_bytes": 67108864,
-          "after_bytes": 67108864
-        },
-        {
-          "name": "Git (4 workers)",
-          "before_bytes": 67108864,
-          "after_bytes": 67108864
-        },
-        {
-          "name": "git twig",
-          "before_bytes": 0,
-          "after_bytes": 65536
-        },
-        {
-          "name": "btree",
-          "before_bytes": 0,
-          "after_bytes": 65536
-        }
+        {"name": "Git", "before_bytes": 67108864, "after_bytes": 67108864},
+        {"name": "Git (4 workers)", "before_bytes": 67108864, "after_bytes": 67108864},
+        {"name": "git twig", "before_bytes": 0, "after_bytes": 65536},
+        {"name": "btree", "before_bytes": 0, "after_bytes": 65536}
       ]
     },
     "mixed": {
@@ -2739,26 +727,10 @@
       "edits": 16,
       "files": 1065,
       "exclusive_workfiles": [
-        {
-          "name": "Git",
-          "before_bytes": 8388608,
-          "after_bytes": 8388608
-        },
-        {
-          "name": "Git (4 workers)",
-          "before_bytes": 8388608,
-          "after_bytes": 8388608
-        },
-        {
-          "name": "git twig",
-          "before_bytes": 0,
-          "after_bytes": 32768
-        },
-        {
-          "name": "btree",
-          "before_bytes": 0,
-          "after_bytes": 32768
-        }
+        {"name": "Git", "before_bytes": 8388608, "after_bytes": 8388608},
+        {"name": "Git (4 workers)", "before_bytes": 8388608, "after_bytes": 8388608},
+        {"name": "git twig", "before_bytes": 0, "after_bytes": 32768},
+        {"name": "btree", "before_bytes": 0, "after_bytes": 32768}
       ]
     },
     "small": {
@@ -2778,26 +750,10 @@
       "edits": 16,
       "files": 1057,
       "exclusive_workfiles": [
-        {
-          "name": "Git",
-          "before_bytes": 0,
-          "after_bytes": 0
-        },
-        {
-          "name": "Git (4 workers)",
-          "before_bytes": 0,
-          "after_bytes": 0
-        },
-        {
-          "name": "git twig",
-          "before_bytes": 0,
-          "after_bytes": 0
-        },
-        {
-          "name": "btree",
-          "before_bytes": 0,
-          "after_bytes": 0
-        }
+        {"name": "Git", "before_bytes": 0, "after_bytes": 0},
+        {"name": "Git (4 workers)", "before_bytes": 0, "after_bytes": 0},
+        {"name": "git twig", "before_bytes": 0, "after_bytes": 0},
+        {"name": "btree", "before_bytes": 0, "after_bytes": 0}
       ]
     }
   }
