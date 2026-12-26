@@ -63,6 +63,7 @@ out = pathlib.Path(os.environ["BLOODTREES_OUT"])
 for rel, data in {
     "artifact.bin": b"generated artifact\\n",
     "nested/cache.bin": b"generated cache\\n",
+    "incremental/session.lock": b"",
 }.items():
     target = out / rel
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -481,6 +482,7 @@ class JourneyTests(unittest.TestCase):
         inside_keep = out / "unrelated-inside-output.txt"
         write_file(inside_keep, b"keep output sibling\n")
         keeps = {
+            out / "incremental" / "session.lock": b"",
             worktree_keep: b"keep worktree\n",
             git_keep: b"keep git\n",
             inside_keep: b"keep output sibling\n",
@@ -533,6 +535,31 @@ if busy.returncode == 0:
         self.assertEqual(artifact.read_text(), "build")
         self._bt(moved, "clean", "--apply")
         self.assertFalse(artifact.exists())
+
+    def test_moved_blobs_are_verified_before_reuse(self):
+        blobs = {f"before/{i}.bin": bytes([i, 0]) * (1024 * 1024) for i in range(5)}
+        for name, data in blobs.items():
+            write_file(self.source / name, data)
+        old = self._commit(self.source, "assets")
+        (self.source / "before").rename(self.source / "after")
+        self._commit(self.source, "move assets")
+        # The source index still advertises the original ID of this file.
+        write_file(self.source / "after/2.bin", b"private" * 300000)
+        dest = self.scratch / "old names"
+        report = self._bt(self.source, "add", dest, old, "--linked")
+        for name, data in blobs.items():
+            self.assertEqual((dest / name).read_bytes(), data)
+        self.assertEqual(self._git(dest, "status", "--porcelain"), "")
+        self.assertFalse((dest / "after").exists())
+        self.assertEqual((self.source / "after/2.bin").read_bytes(), b"private" * 300000)
+        if sys.platform.startswith("linux"):
+            import fcntl
+            with (self.source / "after/0.bin").open("rb") as src, (self.scratch / "probe").open("wb") as out:
+                try:
+                    fcntl.ioctl(out, 0x40049409, src.fileno())
+                except OSError:
+                    return
+            self.assertIn("4 from other paths", report)
 
     def test_windows_newlines_do_not_corrupt_binary_or_force_text_to_lf(self):
         binary = b"\x00\n\xff" * 32768

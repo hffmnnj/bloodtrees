@@ -117,19 +117,43 @@ def checks(bt: Path, scratch: Path) -> None:
     assert (fast / ".git").is_file() and (repo / "file.txt").read_bytes() == b"private edits\n"
     list_same()
     payload = "import os,pathlib; (pathlib.Path(os.environ['BLOODTREES_OUT'])/'artifact').write_bytes(b'a'*65536)"
+    if sys.platform.startswith("linux"):
+        # Cargo publishes two names for the same binary. Also model a
+        # different artifact with one alias outside the managed directory.
+        payload += """
+out = pathlib.Path(os.environ['BLOODTREES_OUT'])
+os.link(out/'artifact', out/'alias')
+(out/'external').write_bytes(b'b'*65536)
+os.link(out/'external', 'outside')
+"""
     outputs = []
     for checkout in (repo, fast):
-        ok([str(bt), "run", "--", sys.executable, "-c", payload], checkout)
+        ok([str(bt), "run", "--", sys.executable, "-B", "-c", payload], checkout)
         admin = Path(text(git(checkout, "rev-parse", "--absolute-git-dir")))
         outputs.append(admin / "bloodtrees/build/artifact")
     assert outputs[0] != outputs[1] and all(p.read_bytes() == b"a"*65536 for p in outputs)
     if sys.platform.startswith("linux"):
-        ok([str(bt), "compact", "--build"], fast)
+        preview = ok([str(bt), "compact", "--build"], fast)
+        assert preview.stdout.startswith(b"1 candidate file"), show(preview)
+        import fcntl
+        with outputs[0].open("rb") as src, (scratch / "probe").open("wb") as probe:
+            try:
+                fcntl.ioctl(probe, 0x40049409, src.fileno())
+            except OSError:
+                pass
+            else:
+                result = ok([str(bt), "compact", "--build", "--apply"], fast)
+                assert b"65536 matching bytes" in result.stdout and b"0 files unavailable" in result.stdout, show(result)
+                assert outputs[1].samefile(outputs[1].with_name("alias"))
+                assert all(p.read_bytes() == b"a"*65536 for p in outputs)
     ok([str(bt), "clean", "--apply"], fast)
     assert outputs[0].is_file() and not outputs[1].exists()
+    if sys.platform.startswith("linux"):
+        assert (fast / "outside").read_bytes() == b"b"*65536
+        assert not outputs[1].with_name("alias").exists()
 
 def main(argv: list[str]) -> int:
-    bt = Path(argv[1]).resolve() if len(argv) == 2 else None
+    bt = Path(argv[1]).absolute() if len(argv) == 2 else None
     if bt is None or not bt.is_file() or shutil.which("git") is None:
         print("usage: python3 tests/compat.py ./bloodtrees", file=sys.stderr); return 2
     scratch = Path(tempfile.mkdtemp(prefix="bloodtrees-compat-")).resolve()

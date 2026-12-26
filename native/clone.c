@@ -49,8 +49,9 @@ static int duplicate(HANDLE in, HANDLE out, DWORD cluster) {
            WriteFile(out, tail, (DWORD)left, &n, NULL) && n == left;
 }
 
-int bt_clone(const char *from, const char *to, int mode) {
+int bt_clone(const char *from, const char *to, int mode, int verify) {
     (void)mode;
+    (void)verify;
     wchar_t src[32768], dst[32768];
     if (!wide(from, src) || !wide(to, dst)) return 0;
     HANDLE in = CreateFileW(src, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING,
@@ -82,7 +83,7 @@ int bt_clone(const char *from, const char *to, int mode) {
 #include <sys/ioctl.h>
 #endif
 
-int bt_clone(const char *from, const char *to, int mode) {
+int bt_clone(const char *from, const char *to, int mode, int verify) {
     int in = open(from, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
     if (in < 0) return 0;
     struct stat st;
@@ -91,14 +92,19 @@ int bt_clone(const char *from, const char *to, int mode) {
         return 0;
     }
 #ifdef __APPLE__
+    (void)verify;
     int created = fclonefileat(in, AT_FDCWD, to, 0) == 0;
     // chmod ignores the umask. Keep clones private rather than widening
     // access or briefly changing the process-wide umask.
     int ok = created && chmod(to, mode & 0700) == 0;
 #else
-    int out = open(to, O_CREAT | O_EXCL | O_WRONLY | O_CLOEXEC, mode & 0777);
+    int out = open(to, O_CREAT | O_EXCL | O_RDWR | O_CLOEXEC, mode & 0777);
     int created = out >= 0;
     int ok = created && ioctl(out, FICLONE, in) == 0;
+    // Clones share extents, not the page cache. Overlap the first reads
+    // for Git verification with the remaining clones in this batch.
+    if (ok && verify && st.st_size >= 65536)
+        (void)posix_fadvise(out, 0, 1048576, POSIX_FADV_WILLNEED);
     if (created && close(out)) ok = 0;
 #endif
     close(in);
@@ -148,7 +154,7 @@ static int64_t share_window(int src, int dst, uint64_t off, uint64_t len) {
     return total;
 }
 
-int64_t bt_dedupe(const char *from, const char *to) {
+int64_t bt_dedupe(const char *from, const char *to, uint64_t dev, uint64_t inode, uint64_t links) {
     int flags = O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC;
     int src = open(from, O_RDONLY | flags);
     if (src < 0) return -1;
@@ -157,7 +163,8 @@ int64_t bt_dedupe(const char *from, const char *to) {
     struct stat a, b;
     if (dst >= 0 && !fstat(src, &a) && !fstat(dst, &b) &&
         S_ISREG(a.st_mode) && S_ISREG(b.st_mode) &&
-        a.st_dev == b.st_dev && a.st_ino != b.st_ino && b.st_nlink == 1) {
+        a.st_dev == b.st_dev && a.st_ino != b.st_ino && b.st_nlink == links &&
+        (inode ? (b.st_dev == dev && b.st_ino == inode) : links == 1)) {
         uint64_t size = a.st_size < b.st_size ? a.st_size : b.st_size;
         if (a.st_size != b.st_size) size &= ~4095ULL;
         total = 0;
@@ -176,9 +183,12 @@ int64_t bt_dedupe(const char *from, const char *to) {
     return total;
 }
 #else
-int64_t bt_dedupe(const char *from, const char *to) {
+int64_t bt_dedupe(const char *from, const char *to, uint64_t dev, uint64_t inode, uint64_t links) {
     (void)from;
     (void)to;
+    (void)dev;
+    (void)inode;
+    (void)links;
     return -1;
 }
 #endif

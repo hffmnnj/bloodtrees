@@ -37,11 +37,11 @@ priv fn listed(cwd: str) -> Vec<str> needs { std.sys.Process } fails { Problem, 
     paths
 }
 
-priv fn share_file(from: str, to: str) -> i64 needs { Extents } {
+priv fn share_file(from: str, to: str, guard: LinkGuard) -> i64 needs { Extents } {
     provide { std.mem.Arena } {
         let a = std.ffi.CStr.from_str(from) catch { std.Malformed { .. } => return -1 }
         let b = std.ffi.CStr.from_str(to) catch { std.Malformed { .. } => return -1 }
-        Extents.dedupe(a, b)
+        Extents.dedupe(a, b, guard.dev, guard.inode, guard.links)
     }
 }
 
@@ -52,10 +52,10 @@ priv struct Sharing {
     unavailable: u64 = 0
 }
 
-priv fn compare_pair(from: str, to: str, apply: bool, mut report: Sharing) needs { Extents } {
+priv fn compare_pair(from: str, to: str, guard: LinkGuard, apply: bool, mut report: Sharing) needs { Extents } {
     report.candidates += 1
     if !apply { return }
-    let matched = share_file(from, to)
+    let matched = share_file(from, to, guard)
     if matched < 0 { report.unavailable += 1 } else { report.matched += matched.to_u64() }
 }
 
@@ -66,7 +66,7 @@ priv fn compact_tree(base: str, dest: str, apply: bool) -> Sharing
     for row in rows {
         let .Some(e) = parse_entry(row, false) else { continue }
         if regular_size(dest, e.path) < 4096 || regular_size(base, e.path) < 4096 { continue }
-        compare_pair(std.path.join(base, e.path), std.path.join(dest, e.path), apply, mut report)
+        compare_pair(std.path.join(base, e.path), std.path.join(dest, e.path), LinkGuard {}, apply, mut report)
     }
     report
 }
@@ -95,11 +95,27 @@ priv fn compact_build(base: str, dest: str, apply: bool) -> Sharing
     let from = std.path.join(a, "build")
     let out = std.path.join(b, "build")
     let report = Sharing {}
-    for file in inventory(out)? {
-        if file.size < 4096 { continue }
+    // Cargo and other builders may publish several names for one inode.
+    // Only compact it once, and only if every link is inside this build.
+    let files = inventory(out)?
+    let links: Map<str, u64> = Map.new()
+    for file in files {
+        let guard = file.guard
+        if guard.links <= 1 { continue }
+        let key = "${guard.dev}:${guard.inode}"
+        let count = links.get(key) ?? 0
+        let _ = links.insert(key, count + 1)
+    }
+    for file in files {
+        let guard = file.guard
+        if file.size < 4096 || guard.links == 0 || guard.inode == 0 { continue }
         let name = std.path.relative(out, file.path)
         if !relative_name(name) || regular_size(from, name) < 4096 { continue }
-        compare_pair(std.path.join(from, name), file.path, apply, mut report)
+        if guard.links > 1 {
+            let count = links.remove("${guard.dev}:${guard.inode}") ?? 0
+            if count != guard.links { continue }
+        }
+        compare_pair(std.path.join(from, name), file.path, guard, apply, mut report)
     }
     report
 }
@@ -136,7 +152,8 @@ priv fn compact(args: Vec<str>) needs { Shell, Extents } fails { Problem, std.sy
         fail Problem { message: "live comparison needs Linux FIDEDUPERANGE; use convert for a separate copy-on-write checkout" }
     }
     let report = if builds { compact_build(base, dest, apply)? } else { compact_tree(base, dest, apply)? }
-    std.sys.Stdio.write_out("${report.candidates} candidate files against $base\n")?
+    let unit = if report.candidates == 1 { "file" } else { "files" }
+    std.sys.Stdio.write_out("${report.candidates} candidate $unit against $base\n")?
     if !apply {
         std.sys.Stdio.write_out("Preview only. Use --apply to share matching ranges in place.\n")?
     } else {

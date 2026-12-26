@@ -1,6 +1,8 @@
 .blood/
 /bloodtrees
 /bloodtrees.exe
+/btree
+/btree.exe
 /dist/
 *.pdb
 *.obj

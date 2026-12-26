@@ -20,12 +20,9 @@ priv fn relative_name(name: str) -> bool {
 }
 
 priv fn parse_add(args: Vec<str>) -> Add fails { Problem } {
-    if args.len() < 2 || args[1].is_empty() || args[1].starts_with("-") {
-        fail Problem { message: "add needs a new directory path" }
-    }
-    let options = Add { path: args[1].clone() }
+    let options = Add { path: "" }
     let seen_rev = false
-    let i: u64 = 2
+    let i: u64 = 1
     while i < args.len() {
         let arg = args[i]
         if arg == "--copy" {
@@ -44,6 +41,8 @@ priv fn parse_add(args: Vec<str>) -> Add fails { Problem } {
                 if !relative_name(args[i]) { fail Problem { message: "--only needs a repository-relative directory" } }
                 options.cones.push(args[i].clone())
             }
+        } else if options.path.is_empty() && !arg.starts_with("-") && !arg.is_empty() {
+            options.path = arg.clone()
         } else if !seen_rev && !arg.starts_with("-") && !arg.is_empty() {
             options.rev = arg.clone()
             seen_rev = true
@@ -52,6 +51,7 @@ priv fn parse_add(args: Vec<str>) -> Add fails { Problem } {
         }
         i += 1
     }
+    if options.path.is_empty() { fail Problem { message: "add needs a new directory path" } }
     options
 }
 
@@ -65,6 +65,7 @@ priv struct Entry {
 @derive(Copy)
 priv struct Counts {
     shared: u64 = 0
+    moved: u64 = 0
     bytes: u64 = 0
     partial_bytes: u64 = 0
     selected: u64 = 0
@@ -74,6 +75,9 @@ priv struct Counts {
 priv struct Seed {
     auto: bool
     native_crlf: bool
+    raw: bool
+    indexed: bool = false
+    by_oid: Map<str, str> = Map.new()
     mismatches: Vec<str> = []
     totals: Counts = Counts {}
 }
@@ -96,29 +100,33 @@ priv fn parse_entry(row: str, with_eol: bool) -> Option<Entry> {
                   binary: with_eol && rest.starts_with("i/-text ") })
 }
 
-priv fn regular_size(source: str, name: str) -> u64 needs { std.sys.Fs } {
+priv fn file_size(source: str, name: str) -> Option<u64> needs { std.sys.Fs } {
     let p = source.clone()
     let parts = name.split("/")
     for i in 0..parts.len() {
         p = std.path.join(p, parts[i])
-        let info = std.sys.Fs.stat(p) catch { std.sys.IoError { .. } => return 0 }
-        if i + 1 == parts.len() { return if info.kind == .File { info.len } else { 0 } }
-        if info.kind != .Dir { return 0 }
+        let info = std.sys.Fs.stat(p) catch { std.sys.IoError { .. } => return .None }
+        if i + 1 == parts.len() { return if info.kind == .File { .Some(info.len) } else { .None } }
+        if info.kind != .Dir { return .None }
     }
-    0
+    .None
+}
+
+priv fn regular_size(source: str, name: str) -> u64 needs { std.sys.Fs } {
+    file_size(source, name) ?? 0
 }
 
 // Let Git handle checkout transformations instead of guessing the bytes
 // produced by a filter, $Id$ expansion, encoding or newline conversion.
-priv fn transform_flags(dest: str, batch: Vec<Entry>, auto: bool, native_crlf: bool) -> Vec<bool>
+priv fn transform_flags(dest: str, batch: Vec<Entry>, mut seed: Seed) -> Vec<bool>
     needs { std.sys.Process } fails { Problem, std.sys.IoError } {
-    let args: Vec<str> = ["check-attr", "--cached", "-z", "filter", "ident", "working-tree-encoding", "eol", "text", "--"]
+    let args: Vec<str> = ["check-attr", "--cached", "-z", "filter", "ident", "working-tree-encoding", "eol", "text", "crlf", "--"]
     for e in batch { args.push(e.path.clone()) }
     let fields = git(dest, move args)?.split("\0")
-    if fields.len() < batch.len() * 15 { fail Problem { message: "incomplete Git attribute list" } }
+    if fields.len() < batch.len() * 18 { fail Problem { message: "incomplete Git attribute list" } }
     let flags: Vec<bool> = []
     for i in 0..batch.len() {
-        let start = i * 15
+        let start = i * 18
         let changed = false
         for j in 0..3 {
             let value = fields[start + j * 3 + 2]
@@ -126,11 +134,69 @@ priv fn transform_flags(dest: str, batch: Vec<Entry>, auto: bool, native_crlf: b
         }
         let eol = fields[start + 11]
         let text = fields[start + 14]
+        let legacy = fields[start + 17]
+        if eol != "unspecified" || text != "unspecified" { seed.raw = false }
         let binary = batch[i].binary && (text == "auto" || text == "unspecified")
-        let convert = !binary && (auto || (native_crlf && text != "unspecified"))
-        flags.push(changed || eol == "crlf" || (convert && eol != "lf" && text != "unset"))
+        let convert = !binary && (seed.auto || (seed.native_crlf && text != "unspecified"))
+        flags.push(changed || legacy != "unspecified" || eol == "crlf" || (convert && eol != "lf" && text != "unset"))
     }
     flags
+}
+
+// Only pay for the source index if a target path is missing. An object ID
+// is a hint to find a file, never proof of the current working bytes.
+priv fn other_path(source: str, oid: str, mut seed: Seed) -> str needs { std.sys.Process } {
+    if !seed.indexed {
+        seed.indexed = true
+        let rows = git(source, ["ls-files", "-stz"]) ?? ""
+        for row in rows.split("\0") {
+            let .Some(e) = parse_entry(row, false) else { continue }
+            let _ = seed.by_oid.insert(e.oid.clone(), e.path.clone())
+        }
+    }
+    seed.by_oid.get(oid) ?? ""
+}
+
+@derive(Copy)
+priv struct Candidate {
+    index: u64
+    size: u64
+    moved: bool
+}
+
+// Keep small batches in one Git process. Split large batches by bytes,
+// not file count. run_batch returns the outputs in input order.
+priv fn verify_candidates(state: str, files: Vec<Candidate>) -> Vec<str>
+    needs { std.sys.Process } fails { Problem, std.sys.IoError } {
+    let bytes: u64 = 0
+    for f in files { bytes += f.size }
+    let target = std.num.max((bytes + 3) / 4, 4194304u64)
+    let jobs: Vec<std.sys.Command> = []
+    let args: Vec<str> = ["hash-object", "--no-filters", "--"]
+    let size: u64 = 0
+    for i in 0..files.len() {
+        let f = files[i]
+        args.push("candidate-${f.index}")
+        size += f.size
+        if size < target && i + 1 < files.len() { continue }
+        let job = std.sys.command("git")
+        job.cwd = state.clone()
+        job.args = args
+        jobs.push(move job)
+        args = ["hash-object", "--no-filters", "--"]
+        size = 0
+    }
+    let hashes: Vec<str> = []
+    let results = std.sys.run_batch(jobs, 4)?
+    for i in 0..results.len() {
+        let out = results[i]
+        if out.status != .Code(0) { fail Problem { message: "git hash-object: ${out.stderr.trim()}" } }
+        let lines = out.stdout.lines()
+        if lines.len() + 3 != jobs[i].args.len() { fail Problem { message: "incomplete Git hash list" } }
+        for line in lines { hashes.push(line.clone()) }
+    }
+    if hashes.len() != files.len() { fail Problem { message: "incomplete Git hash batch" } }
+    hashes
 }
 
 // Stage candidates privately. Compare the clone, not its potentially
@@ -139,28 +205,38 @@ priv fn transform_flags(dest: str, batch: Vec<Entry>, auto: bool, native_crlf: b
 priv fn clone_batch(source: str, dest: str, state: str, batch: Vec<Entry>, mut seed: Seed)
     needs { std.sys.Process, std.sys.Fs, Extents } fails { Problem, std.sys.IoError } {
     if batch.is_empty() { return }
-    let flags = transform_flags(dest, batch, seed.auto, seed.native_crlf)?
-    let ids: Vec<u64> = []
-    let hashes: Vec<str> = ["hash-object", "--no-filters", "--"]
+    let flags = transform_flags(dest, batch, mut seed)?
+    let files: Vec<Candidate> = []
     for i in 0..batch.len() {
         let e = batch[i]
-        if flags[i] || regular_size(source, e.path) == 0 { continue }
-        let temp = "candidate-$i"
+        if flags[i] { continue }
+        let path = e.path.clone()
+        let size = file_size(source, path)
+        if size == .Some(0) { continue }
+        if size.is_none() {
+            path = other_path(source, e.oid, mut seed)
+            if path.is_empty() || path == e.path || regular_size(source, path) == 0 { continue }
+        }
+        let temp = std.path.join(state, "candidate-$i")
         let mode: u16 = if e.executable { 0o777 } else { 0o666 }
-        if duplicate(std.path.join(source, e.path), std.path.join(state, temp), mode)? {
-            ids.push(i)
-            hashes.push(temp)
+        if duplicate(std.path.join(source, path), temp, mode, true)? {
+            let info = std.sys.Fs.stat(temp)?
+            if info.kind != .File || info.nlink > 1 { fail Problem { message: "unsafe clone: $temp" } }
+            if std.os.target() != .Windows && ((info.mode & 0o100) != 0) != e.executable {
+                seed.raw = false
+            }
+            files.push(Candidate { index: i, size: info.len, moved: path != e.path })
         }
     }
-    if ids.is_empty() { return }
-    let actual = git(state, move hashes)?.lines()
-    if actual.len() != ids.len() { fail Problem { message: "incomplete Git hash list" } }
-    for j in 0..ids.len() {
-        let i = ids[j]
+    if files.is_empty() { return }
+    let actual = verify_candidates(state, files)?
+    for j in 0..files.len() {
+        let file = files[j]
+        let i = file.index
         let e = batch[i]
         let temp = std.path.join(state, "candidate-$i")
         if actual[j] != e.oid {
-            if std.os.target() == .Linux && std.sys.Fs.stat(temp)?.len > 4096 {
+            if std.os.target() == .Linux && !file.moved && file.size > 4096 {
                 seed.mismatches.push(e.path.clone())
             }
             std.sys.Fs.remove(temp)?
@@ -170,7 +246,8 @@ priv fn clone_batch(source: str, dest: str, state: str, batch: Vec<Entry>, mut s
         let parent = std.path.parent(target) catch { NotFound { .. } => fail Problem { message: "invalid target path" } }
         std.sys.Fs.make_dir_all(parent)?
         if std.sys.Fs.exists(target)? { fail Problem { message: "path collision: ${e.path}" } }
-        seed.totals.bytes += std.sys.Fs.stat(temp)?.len
+        seed.totals.bytes += file.size
+        if file.moved { seed.totals.moved += 1 }
         std.sys.Fs.rename(temp, target)?
         seed.totals.shared += 1
     }
@@ -185,7 +262,7 @@ priv fn populate(source: str, dest: str, state: str, copy: bool) -> Counts
     let setting = std.text.ascii_lower_str(autocrlf)
     let auto = setting != "false" && setting != "input"
     let native_crlf = setting != "input" && (eol == "crlf" || (eol == "native" && std.os.target() is .Windows))
-    let seed = Seed { auto, native_crlf }
+    let seed = Seed { auto, native_crlf, raw: setting == "false" && !copy }
     let with_eol = !copy && (auto || native_crlf)
     let listing: Vec<str> = ["ls-files", "-stz"]
     if with_eol { listing.push("--eol") }
@@ -209,6 +286,13 @@ priv fn populate(source: str, dest: str, state: str, copy: bool) -> Counts
     }
     clone_batch(source, dest, state, batch, mut seed)?
     let totals = seed.totals
+    // Every published byte matched the requested index, every mode was
+    // checked and no transforms apply. Compare the index with HEAD without
+    // rehashing the working files. Git populates its stat cache on first use.
+    if seed.raw && totals.shared == totals.selected && totals.skipped == 0 {
+        let _ = git(dest, ["diff", "--cached", "--quiet", "--no-ext-diff", "HEAD", "--"])?
+        return totals
+    }
     // Refresh hashes existing files; restore leaves those clean inodes
     // alone and writes everything else (including symlinks) from Git.
     if totals.shared > 0 { let _ = git(dest, ["update-index", "-q", "--refresh"])? }
@@ -220,7 +304,7 @@ priv fn populate(source: str, dest: str, state: str, copy: bool) -> Counts
     // full private copy. Git produced the right bytes; share only ranges
     // that the kernel independently proves identical.
     for name in seed.mismatches {
-        let matched = share_file(std.path.join(source, name), std.path.join(dest, name))
+        let matched = share_file(std.path.join(source, name), std.path.join(dest, name), LinkGuard {})
         if matched > 0 { totals.partial_bytes += matched.to_u64() }
     }
     totals
@@ -316,7 +400,10 @@ priv fn independent(source: str, dest: str, tip: Tip)
 
 priv fn record_creation(state: str, oid: str, totals: Counts) needs { Shell } fails { std.sys.IoError } {
     let summary = "${totals.shared}/${totals.selected} paths cloned (${totals.bytes} logical bytes), ${totals.skipped} outside sparse cones"
+    if totals.moved > 0 { summary = "$summary, ${totals.moved} from other paths" }
     if totals.partial_bytes > 0 { summary = "$summary, ${totals.partial_bytes} matching bytes in differing files" }
-    std.sys.write_text(std.path.join(state, "created"), "bloodtrees-v1\n$oid\n$summary\n")?
+    // Only a creation report, not the cleanup manifest. Publish atomically
+    // without forcing a synchronous filesystem flush for these statistics.
+    std.sys.Fs.write_atomic(std.path.join(state, "created"), "bloodtrees-v1\n$oid\n$summary\n")?
     std.sys.Stdio.write_out("$summary\n")?
 }

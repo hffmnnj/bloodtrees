@@ -137,7 +137,7 @@ priv fn materialize(source: str, dest: str, files: Vec<Snapshot>) -> Counts
         if std.sys.Fs.exists(to)? { fail Problem { message: "path collision: $to" } }
         if f.info.kind == .Symlink {
             link_copy(from, to)?
-        } else if duplicate(from, to, f.info.mode & 0o777)? {
+        } else if duplicate(from, to, f.info.mode & 0o777, false)? {
             totals.shared += 1
             totals.bytes += f.info.len
         } else {

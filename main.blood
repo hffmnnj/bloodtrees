@@ -1,16 +1,16 @@
 namespace bloodtrees
 
 priv extern service Extents {
-    fn duplicate(src: std.ffi.CStr, dest: std.ffi.CStr, mode: i32) -> i32 = "bt_clone"
-    fn dedupe(src: std.ffi.CStr, dest: std.ffi.CStr) -> i64 = "bt_dedupe"
+    fn duplicate(src: std.ffi.CStr, dest: std.ffi.CStr, mode: i32, verify: i32) -> i32 = "bt_clone"
+    fn dedupe(src: std.ffi.CStr, dest: std.ffi.CStr, dev: u64, inode: u64, links: u64) -> i64 = "bt_dedupe"
     fn link(target: std.ffi.CStr, dest: std.ffi.CStr, directory: i32) -> i32 = "bt_symlink"
 }
 
-priv fn duplicate(src: str, dest: str, mode: u16) -> bool needs { Extents } fails { std.sys.IoError } {
+priv fn duplicate(src: str, dest: str, mode: u16, verify: bool) -> bool needs { Extents } fails { std.sys.IoError } {
     provide { std.mem.Arena } {
         let a = std.ffi.CStr.from_str(src) catch { std.Malformed { .. } => return false }
         let b = std.ffi.CStr.from_str(dest) catch { std.Malformed { .. } => return false }
-        let result = Extents.duplicate(a, b, mode.to_i32())
+        let result = Extents.duplicate(a, b, mode.to_i32(), if verify { 1 } else { 0 })
         if result < 0 { fail std.sys.io(.Denied, dest) }
         result == 1
     }
@@ -21,7 +21,7 @@ priv bundle Shell = { std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Stdio }
 priv struct Problem { message: str }
 
 priv const HELP: str = """
-bloodtrees   independent, space-efficient Git checkouts
+bloodtrees (btree)   independent, space-efficient Git checkouts
 
   bloodtrees add PATH [REV] [--branch NAME] [--only DIR]... [--linked] [--copy]
   bloodtrees worktree <git-worktree arguments>    alias: wt

@@ -33,12 +33,20 @@ priv fn execute_build(args: Vec<str>, out: str) -> u8 needs { Shell } fails { st
     }
 }
 
+@derive(Copy)
+priv struct LinkGuard {
+    dev: u64 = 0
+    inode: u64 = 0
+    links: u64 = 1
+}
+
 // A manifest entry is a comparison key, never a path to operate on.
 // Only paths discovered by a fresh no-symlink walk can be removed.
 priv struct Artifact {
     path: str
     stamp: str
     size: u64
+    guard: LinkGuard
 }
 
 priv fn inventory(out: str) -> Vec<Artifact> needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
@@ -51,10 +59,14 @@ priv fn inventory(out: str) -> Vec<Artifact> needs { std.sys.Fs } fails { Proble
         if item.is_dir { continue }
         let info = std.sys.Fs.stat(item.path)?
         if info.kind != .File { continue }
+        // A lock is coordination state, not a build result. In particular,
+        // rustc needs the empty lock beside an incremental session directory.
+        if info.len == 0 && item.path.ends_with(".lock") { continue }
         // A checkout can be renamed without changing any of its artifacts.
         let name = std.path.relative_in(std.path.host_flavor(), out, item.path)
         let stamp = "${info.dev}:${info.inode_hi}:${info.inode}:${info.len}:${info.modified.ns}:${info.changed.ns}:$name"
-        files.push(Artifact { path: item.path.clone(), stamp, size: info.len })
+        let guard = LinkGuard { dev: info.dev, inode: info.inode, links: info.nlink }
+        files.push(Artifact { path: item.path.clone(), stamp, size: info.len, guard })
     }
     files
 }

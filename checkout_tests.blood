@@ -30,6 +30,9 @@ test "an option never becomes a revision or missing directory argument" {
     assert (try parse_add(["add", "dir", "--invalid"])).is_err()
     assert (try parse_add(["add", "dir", "--only", "--copy"])).is_err()
     assert (try parse_add(["add", "dir", "a", "b"])).is_err()
+    assert (try parse_add(["add", "--linked"])).is_err()
+    let before = parse_add(["add", "--linked", "--branch", "new", "dir", "HEAD"])?
+    assert before.linked && before.path == "dir" && before.branch == "new" && before.rev == "HEAD"
     let opt = parse_add(["add", "dir", "HEAD~2", "--only", "a", "--only", "b/c", "--copy"])?
     assert opt.copy && opt.rev == "HEAD~2" && opt.cones.len() == 2 && opt.cones[1] == "b/c"
 }
