@@ -2,6 +2,7 @@ namespace bloodtrees
 
 priv shareable extern service Extents {
     fn volume(dir: std.ffi.CStr) -> i32 = "bt_volume"
+    fn publish(src: std.ffi.CStr, root: std.ffi.CStr, name: std.ffi.CStr, count: i32) -> i32 = "bt_publish"
     fn duplicate(src: std.ffi.CStr, dest: std.ffi.CStr, mode: i32, verify: i32) -> i32 = "bt_clone"
     fn dedupe(src: std.ffi.CStr, dest: std.ffi.CStr, dev: u64, inode: u64, links: u64) -> i64 = "bt_dedupe"
     fn link(target: std.ffi.CStr, dest: std.ffi.CStr, directory: i32) -> i32 = "bt_symlink"

@@ -82,9 +82,12 @@ int bt_clone(const char *from, const char *to, int mode, int verify) {
 #ifdef __APPLE__
 #include <sys/clonefile.h>
 #else
+#include <dirent.h>
 #include <errno.h>
 #include <linux/fs.h>
 #include <linux/magic.h>
+#include <stdio.h>
+#include <string.h>
 #include <sys/ioctl.h>
 #include <sys/vfs.h>
 #endif
@@ -118,6 +121,68 @@ int bt_clone(const char *from, const char *to, int mode, int verify) {
     return ok;
 }
 #endif
+
+#if defined(__linux__)
+// readdir includes names that a UTF-8-only listing might omit. Blood
+// already rechecked the identity of each expected file after hashing.
+static int exact_count(const char *from, int expected) {
+    int fd = open(from, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0) return 0;
+    DIR *dir = fdopendir(fd);
+    if (!dir) { close(fd); return 0; }
+    int count = 0;
+    errno = 0;
+    for (struct dirent *e; (e = readdir(dir)); ) {
+        if (strcmp(e->d_name, ".") && strcmp(e->d_name, "..")) count++;
+    }
+    int error = errno;
+    return !closedir(dir) && !error && count == expected;
+}
+#endif
+
+// A negative count publishes one file. A directory collision may fall
+// back to single-file moves, but no move may replace an existing name.
+int bt_publish(const char *from, const char *root, const char *name, int expected) {
+#if defined(__linux__)
+    if (expected >= 0 && !exact_count(from, expected)) return -1;
+    if (!expected) return rmdir(from) == 0 ? 1 : -1;
+    int flags = O_PATH | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC;
+    int parent = open(root, flags);
+    if (parent < 0) return -1;
+    int result = -1;
+    // Walk from the destination by descriptor. Never follow a symlink
+    // that an editor or a concurrent process left in a parent component.
+    const char *slash;
+    while ((slash = strchr(name, '/'))) {
+        char part[256];
+        size_t len = (size_t)(slash - name);
+        if (!len || len >= sizeof part) goto done;
+        memcpy(part, name, len);
+        part[len] = '\0';
+        if (!strcmp(part, ".") || !strcmp(part, "..")) goto done;
+        int next = openat(parent, part, flags);
+        if (next < 0 && errno == ENOENT) {
+            if (mkdirat(parent, part, 0777) && errno != EEXIST) goto done;
+            next = openat(parent, part, flags);
+        }
+        if (next < 0) goto done;
+        close(parent);
+        parent = next;
+        name = slash + 1;
+    }
+    if (renameat2(AT_FDCWD, from, parent, name, RENAME_NOREPLACE) == 0) result = 1;
+    else if (expected > 0 && errno == EEXIST) result = 0;
+done:
+    close(parent);
+    return result;
+#else
+    (void)from;
+    (void)root;
+    (void)name;
+    (void)expected;
+    return 0;
+#endif
+}
 
 // Probe once per checkout. Only a definitive "not supported" skips the
 // per-file attempts. A denied probe or an unknown filesystem is not a miss.

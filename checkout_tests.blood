@@ -25,6 +25,10 @@ test "tree sizes use the target blob and preserve embedded tabs" {
         assert a.small && a.executable && a.oid == oid && a.path == "name\t1\n"
         let .Some(b) = tree_entry("100644 blob $oid    2048\tdata", oid.len()) else { fail std.Malformed { at: 0 } }
         assert !b.small && !b.executable && b.oid == oid && b.path == "data"
+        // Copy-only listings omit the size column. The tab in the
+        // path must not be mistaken for a second metadata delimiter.
+        let .Some(c) = tree_entry("100644 blob $oid\tname\t2", oid.len()) else { fail std.Malformed { at: 0 } }
+        assert !c.small && c.path == "name\t2" && c.oid == oid
         assert tree_entry("120000 blob $oid    3\tlink", oid.len()).is_none()
         assert tree_entry("160000 commit $oid   -\tmodule", oid.len()).is_none()
     }

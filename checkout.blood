@@ -91,10 +91,10 @@ priv fn tree_entry(row: str, oid_len: u64) -> Option<Entry> {
     if !row.starts_with("100644 blob ") && !row.starts_with("100755 blob ") { return .None }
     let tab = row.find("\t") ?? 0
     let end = 12 + oid_len
-    if tab <= end { return .None }
+    if tab < end { return .None }
     let name = row[tab + 1..row.len()].clone()
     if !relative_name(name) { return .None }
-    let size = std.num.parse_u64(row[end..tab].trim()) ?? 2048
+    let size = if tab == end { 2048 } else { std.num.parse_u64(row[end..tab].trim()) ?? 2048 }
     .Some(Entry { path: name, oid: row[12..end].clone(), executable: row.starts_with("100755 "),
                   binary: false, small: size < 2048 })
 }
@@ -135,13 +135,17 @@ priv fn regular_size(source: str, name: str) -> u64 needs { std.sys.Fs } {
 
 // Let Git handle checkout transformations instead of guessing the bytes
 // produced by a filter, $Id$ expansion, encoding or newline conversion.
-priv fn transform_flags(dest: str, batch: Vec<Entry>, mut seed: Seed) -> Vec<bool>
+priv fn attributes(dest: str, batch: Vec<Entry>) -> str
     needs { std.sys.Process } fails { Problem, std.sys.IoError } {
     // --all omits absent attributes. With a fixed attribute list Git
     // prints "unspecified" even for an actual filter named unspecified.
     let args: Vec<str> = ["check-attr", "--cached", "--all", "-z", "--"]
     for e in batch { args.push(e.path.clone()) }
-    let fields = git(dest, move args)?.split("\0")
+    git(dest, move args)?
+}
+
+priv fn transform_flags(attrs: str, batch: Vec<Entry>, mut seed: Seed) -> Vec<bool> fails { Problem } {
+    let fields = attrs.split("\0")
     let flags: Vec<bool> = []
     let at: u64 = 0
     for e in batch {
@@ -180,37 +184,86 @@ priv fn other_path(source: str, oid: str, mut seed: Seed) -> str needs { std.sys
     seed.by_oid.get(oid) ?? ""
 }
 
-@derive(Copy)
 priv struct Candidate {
-    index: u64
-    size: u64
-    moved: bool
+    job: u64
+    info: std.sys.Stat
 }
 
 priv struct CloneJob {
     index: u64
     from: str
     temp: str
+    name: str
+    folder: Option<u64> = .None
     mode: u16
     moved: bool
 }
 
+priv struct Folder {
+    temp: str
+    target: str
+    verified: u64 = 0
+    published: bool = false
+}
+
+// Keep consecutive siblings together in a private, flat directory. No
+// user-supplied directory components are traversed inside the staging area.
+priv fn group_jobs(state: str, dest: str, batch: Vec<Entry>, mut jobs: Vec<CloneJob>) -> Vec<Folder>
+    needs { std.sys.Fs } fails { std.sys.IoError } {
+    let folders: Vec<Folder> = []
+    if std.os.target() != .Linux || jobs.len() < 8 { return folders }
+    let start: u64 = 0
+    while start + 8 <= jobs.len() {
+        let parent = std.path.parent(batch[jobs[start].index].path) ?? ""
+        let end = start + 1
+        while end < jobs.len() && (std.path.parent(batch[jobs[end].index].path) ?? "") == parent { end += 1 }
+        if !parent.is_empty() && end - start >= 8 {
+            let target = std.path.join(dest, parent)
+            if !std.sys.Fs.exists(target)? {
+                let slot = "siblings-$start"
+                let temp = std.path.join(state, slot)
+                std.sys.Fs.create_dir_mode(temp, 0o777)?
+                for i in start..end {
+                    let path = batch[jobs[i].index].path
+                    jobs[i].folder = .Some(folders.len())
+                    let leaf = path[parent.len() + 1..path.len()].clone()
+                    jobs[i].name = std.path.join(slot, leaf)
+                    jobs[i].temp = std.path.join(temp, leaf)
+                }
+                folders.push(Folder { temp, target: parent })
+            }
+        }
+        start = end
+    }
+    folders
+}
+
+priv fn publish_linux(temp: str, dest: str, name: str, count: i32) -> bool needs { Extents } fails { Problem } {
+    provide { std.mem.Arena } {
+        let a = std.ffi.CStr.from_str(temp) catch { std.Malformed { .. } => fail Problem { message: "invalid stage" } }
+        let b = std.ffi.CStr.from_str(dest) catch { std.Malformed { .. } => fail Problem { message: "invalid destination" } }
+        let c = std.ffi.CStr.from_str(name) catch { std.Malformed { .. } => fail Problem { message: "invalid path" } }
+        let rc = Extents.publish(a, b, c, count)
+        if rc < 0 { fail Problem { message: "could not safely publish $name" } }
+        rc == 1
+    }
+}
+
 // Keep small batches in one Git process. Split large batches by bytes,
 // not file count. run_batch returns the outputs in input order.
-priv fn verify_candidates(state: str, files: Vec<Candidate>) -> Vec<str>
+priv fn verify_candidates(state: str, files: Vec<Candidate>, slots: Vec<CloneJob>) -> Vec<str>
     needs { std.sys.Process, std.tasks.Tasks } fails { Problem, std.sys.IoError } {
     let bytes: u64 = 0
-    for f in files { bytes += f.size }
-    let cap: u64 = if bytes >= 16777216 { 8 } else { 4 }
-    let width = std.num.min(cap, std.tasks.Tasks.width())
-    let target = std.num.max((bytes + width - 1) / width, 1048576u64)
+    for f in files { bytes += f.info.len }
+    let width = std.num.min(8u64, std.tasks.Tasks.width())
+    let target = std.num.max((bytes + width - 1) / width, 524288u64)
     let jobs: Vec<std.sys.Command> = []
     let args: Vec<str> = ["hash-object", "--no-filters", "--"]
     let size: u64 = 0
     for i in 0..files.len() {
         let f = files[i]
-        args.push("candidate-${f.index}")
-        size += f.size
+        args.push(slots[f.job].name.clone())
+        size += f.info.len
         if size < target && i + 1 < files.len() { continue }
         let job = std.sys.command("git")
         job.cwd = state.clone()
@@ -232,17 +285,24 @@ priv fn verify_candidates(state: str, files: Vec<Candidate>) -> Vec<str>
     hashes
 }
 
+priv fn stage_jobs(jobs: Vec<CloneJob>) -> Vec<Result<bool, std.sys.IoError>>
+    needs { Extents, std.tasks.Tasks } {
+    let width: u64 = if jobs.len() < 16 { 1 } else { 4 }
+    std.tasks.for_n_bounded(jobs.len(), width, |j: u64| -> Result<bool, std.sys.IoError> {
+        let job = jobs[j]
+        try duplicate(job.from, job.temp, job.mode, true)
+    })
+}
+
 // Stage candidates privately. Compare the clone, not its potentially
 // changing source, with the requested blob. Nothing from a dirty source
 // reaches the new working tree until Git confirms its exact object ID.
 priv fn clone_batch(source: str, dest: str, state: str, batch: Vec<Entry>, last: bool, mut seed: Seed)
     needs { std.sys.Process, std.sys.Fs, Extents, std.tasks.Tasks } fails { Problem, std.sys.IoError } {
     if batch.is_empty() { return }
-    let flags = transform_flags(dest, batch, mut seed)?
     let jobs: Vec<CloneJob> = []
     for i in 0..batch.len() {
         let e = batch[i]
-        if flags[i] { continue }
         let path = e.path.clone()
         let size = file_size(source, path)
         if size == .Some(0) { continue }
@@ -250,17 +310,16 @@ priv fn clone_batch(source: str, dest: str, state: str, batch: Vec<Entry>, last:
             path = other_path(source, e.oid, mut seed)
             if path.is_empty() || path == e.path || regular_size(source, path) == 0 { continue }
         }
-        let temp = std.path.join(state, "candidate-$i")
+        let name = "candidate-$i"
+        let temp = std.path.join(state, name)
         let mode: u16 = if e.executable { 0o777 } else { 0o666 }
-        jobs.push(CloneJob { index: i, from: std.path.join(source, path), temp, mode, moved: path != e.path })
+        jobs.push(CloneJob { index: i, from: std.path.join(source, path), temp, name, mode, moved: path != e.path })
     }
-    // Workers own disjoint private slots. Join them all before inspecting
-    // results; only this thread can publish a verified candidate.
-    let width: u64 = if jobs.len() < 16 { 1 } else { 4 }
-    let results = std.tasks.for_n_bounded(jobs.len(), width, |j: u64| -> Result<bool, std.sys.IoError> {
-        let job = jobs[j]
-        try duplicate(job.from, job.temp, job.mode, true)
-    })
+    let folders = group_jobs(state, dest, batch, mut jobs)?
+    // Attribute lookup and staging touch disjoint paths. A candidate
+    // requiring transformation never leaves its private slot.
+    let (attrs, results) = all { attributes(dest, batch)?, stage_jobs(jobs) }
+    let flags = transform_flags(attrs, batch, mut seed)?
     let files: Vec<Candidate> = []
     for j in 0..jobs.len() {
         let result = results[j].clone()
@@ -268,44 +327,69 @@ priv fn clone_batch(source: str, dest: str, state: str, batch: Vec<Entry>, last:
         let job = jobs[j]
         let info = std.sys.Fs.stat(job.temp)?
         if info.kind != .File || info.nlink > 1 { fail Problem { message: "unsafe clone: ${job.temp}" } }
+        if flags[job.index] {
+            std.sys.Fs.remove(job.temp)?
+            continue
+        }
         if std.os.target() != .Windows && ((info.mode & 0o100) != 0) != batch[job.index].executable {
             seed.raw = false
         }
-        files.push(Candidate { index: job.index, size: info.len, moved: job.moved })
+        files.push(Candidate { job: j, info })
     }
-    if files.is_empty() { return }
+    if files.is_empty() {
+        for folder in folders { let _ = publish_linux(folder.temp, dest, folder.target, 0)? }
+        return
+    }
     let actual: Vec<str> = []
     if last && !seed.git_paths.is_empty() {
         // Git only writes disjoint inline paths while hash-object reads
         // private files. Join before publishing anything into the tree.
         let names = seed.git_paths.clone()
-        let (hashes, raw) = all { verify_candidates(state, files)?, checkout_paths(dest, names, false)? }
+        let (hashes, raw) = all { verify_candidates(state, files, jobs)?, checkout_paths(dest, names, false)? }
         actual = hashes
         seed.wrote_paths = true
         if !raw { seed.raw = false }
     } else {
-        actual = verify_candidates(state, files)?
+        actual = verify_candidates(state, files, jobs)?
     }
     for j in 0..files.len() {
         let file = files[j]
-        let i = file.index
-        let e = batch[i]
-        let temp = std.path.join(state, "candidate-$i")
+        let job = jobs[file.job]
+        let e = batch[job.index]
+        let current = std.sys.Fs.stat(job.temp)?
+        if current != file.info { fail Problem { message: "candidate changed during verification: ${e.path}" } }
         if actual[j] != e.oid {
-            if std.os.target() == .Linux && !file.moved && file.size > 4096 {
+            if std.os.target() == .Linux && !job.moved && file.info.len > 4096 {
                 seed.mismatches.push(e.path.clone())
             }
-            std.sys.Fs.remove(temp)?
+            std.sys.Fs.remove(job.temp)?
+            continue
+        }
+        if job.folder is .Some(k) { folders[k].verified += 1 }
+        seed.totals.bytes += file.info.len
+        if job.moved { seed.totals.moved += 1 }
+        seed.totals.shared += 1
+    }
+    for folder in mut folders {
+        folder.published = publish_linux(folder.temp, dest, folder.target, folder.verified.to_i32())?
+    }
+    for j in 0..files.len() {
+        let job = jobs[files[j].job]
+        let e = batch[job.index]
+        if actual[j] != e.oid { continue }
+        if job.folder is .Some(k) && folders[k].published { continue }
+        if std.os.target() == .Linux {
+            let _ = publish_linux(job.temp, dest, e.path, -1)?
             continue
         }
         let target = std.path.join(dest, e.path)
         let parent = std.path.parent(target) catch { NotFound { .. } => fail Problem { message: "invalid target path" } }
         std.sys.Fs.make_dir_all(parent)?
         if std.sys.Fs.exists(target)? { fail Problem { message: "path collision: ${e.path}" } }
-        seed.totals.bytes += file.size
-        if file.moved { seed.totals.moved += 1 }
-        std.sys.Fs.rename(temp, target)?
-        seed.totals.shared += 1
+        std.sys.Fs.rename(job.temp, target)?
+    }
+    for folder in folders {
+        if !folder.published { let _ = publish_linux(folder.temp, dest, folder.target, 0)? }
     }
 }
 
@@ -370,15 +454,54 @@ priv fn settings(dest: str) -> Settings needs { std.sys.Process } fails { Proble
     Settings { auto, native_crlf, raw: setting == "false", sparse }
 }
 
-priv fn populate(source: str, dest: str, state: str, volume: i32, oid: str, cones: Vec<str>) -> Counts
+priv struct Prepared {
+    admin: str
+    cfg: Settings
+    tree: Option<str>
+}
+
+// The immutable tree can be inspected while Git registers a linked
+// checkout. Don't read sizes on a copy-only volume, or enumerate blobs
+// outside explicitly requested sparse cones.
+priv fn list_tree(repo: str, oid: str, volume: i32, sparse: bool) -> Option<str>
+    needs { std.sys.Process } fails { Problem, std.sys.IoError } {
+    if sparse || volume == 1 { return .None }
+    let flags = if volume == 2 { "-rlz" } else { "-rz" }
+    .Some(git(repo, ["ls-tree", flags, oid.clone()])?)
+}
+
+priv fn prepare(source: str, dest: str, tip: Tip, fresh: bool, opt: Add, volume: i32) -> Prepared
+    needs { Shell, std.tasks.Tasks } fails { Problem, std.sys.IoError } {
+    let tree: Option<str> = .None
+    if opt.linked {
+        let (_, listing) = all {
+            register_empty(source, dest, tip, fresh)?,
+            list_tree(source, tip.oid, volume, !opt.cones.is_empty())?
+        }
+        tree = listing
+        if std.sys.Fs.stat(std.path.join(dest, ".git"))?.kind != .File {
+            fail Problem { message: "expected a registered worktree at $dest" }
+        }
+    } else {
+        independent(source, dest, tip)?
+    }
+    // read-tree uses the pinned object, never a possibly moving branch.
+    // It only initializes this new checkout's index. No working files
+    // are published until registration, HEAD and settings are confirmed.
+    let (admin, _, cfg, independent_tree) = all {
+        checked_admin(dest, tip.oid)?,
+        git(dest, ["read-tree", tip.oid.clone()])?,
+        settings(dest)?,
+        list_tree(dest, tip.oid, volume, opt.linked || !opt.cones.is_empty())?
+    }
+    if !opt.linked { tree = independent_tree }
+    Prepared { admin, cfg, tree }
+}
+
+priv fn populate(source: str, dest: str, state: str, volume: i32, plan: Prepared, cones: Vec<str>, oid_len: u64) -> Counts
     needs { std.sys.Process, std.sys.Fs, Extents, std.tasks.Tasks } fails { Problem, std.sys.IoError } {
     let copy = volume == 0
-    let inspect = volume == 2 && cones.is_empty()
-    let (_, cfg, tree) = all {
-        git(dest, ["read-tree", oid.clone()])?,
-        settings(dest)?,
-        if inspect { git(dest, ["ls-tree", "-rlz", oid.clone()])? } else { "" }
-    }
+    let cfg = plan.cfg
     if !cones.is_empty() {
         let sparse: Vec<str> = ["sparse-checkout", "set", "--cone", "--"]
         for dir in cones { sparse.push(dir.clone()) }
@@ -386,17 +509,17 @@ priv fn populate(source: str, dest: str, state: str, volume: i32, oid: str, cone
     }
     let seed = Seed { auto: cfg.auto, native_crlf: cfg.native_crlf, raw: cfg.raw }
     let with_eol = !copy && (cfg.auto || cfg.native_crlf)
-    let use_tree = inspect && !cfg.sparse && !with_eol
+    let use_tree = plan.tree.is_some() && !cfg.sparse && !with_eol
     let listing: Vec<str> = ["ls-files", "-stz"]
     if with_eol { listing.push("--eol") }
-    let rows = if use_tree { tree.split("\0") } else { git(dest, move listing)?.split("\0") }
+    let rows = if use_tree { (plan.tree ?? "").split("\0") } else { git(dest, move listing)?.split("\0") }
     let batch: Vec<Entry> = []
     let length: u64 = 0
     for row in rows {
         if row.is_empty() { continue }
         if row.starts_with("S ") { seed.totals.skipped += 1; continue }
         seed.totals.selected += 1
-        let entry = if use_tree { tree_entry(row, oid.len()) } else { parse_entry(row, with_eol) }
+        let entry = if use_tree { tree_entry(row, oid_len) } else { parse_entry(row, with_eol) }
         let .Some(e) = entry else { continue }
         if e.path.len() > 4096 { continue }
         if copy || (e.small && rows.len() > 256) {
@@ -500,27 +623,21 @@ priv fn add(opt: Add) needs { Shell, Extents, std.tasks.Tasks } fails { Problem,
     // mkdir, not a check-then-clone into a possibly occupied directory.
     std.sys.Fs.create_dir_mode(dest, 0o700)?
     errdefer std.sys.Stdio.eprintln("bloodtrees: creation failed; inspect the unfinished destination before retrying")
-    let admin = ""
-    if opt.linked {
-        admin = register(source, dest, tip, fresh)?
-    } else {
-        independent(source, dest, tip)?
-        admin = git_path(dest, ["rev-parse", "--absolute-git-dir"])?
-    }
-    let state = std.path.join(admin, "bloodtrees")
-    std.sys.Fs.create_dir_mode(state, 0o700)?
     let dev = std.sys.Fs.stat(dest)?.dev
-    let cross_device = std.sys.Fs.stat(state)?.dev != dev || std.sys.Fs.stat(source)?.dev != dev
-    let volume = if opt.copy || cross_device { 0 } else { volume_type(state) }
-    let totals = populate(source, dest, state, volume, oid, opt.cones)?
+    let volume = if opt.copy || std.sys.Fs.stat(source)?.dev != dev { 0 } else { volume_type(dest) }
+    let plan = prepare(source, dest, tip, fresh, opt, volume)?
+    let state = std.path.join(plan.admin, "bloodtrees")
+    std.sys.Fs.create_dir_mode(state, 0o700)?
+    if std.sys.Fs.stat(state)?.dev != dev { volume = 0 }
+    let totals = populate(source, dest, state, volume, plan, opt.cones, oid.len())?
     std.sys.Stdio.write_out("$dest\n")?
     record_creation(state, oid, totals)?
 }
 
 priv struct Tip { oid: str, branch: str }
 
-priv fn register(primary: str, dest: str, tip: Tip, fresh: bool) -> str
-    needs { Shell } fails { Problem, std.sys.IoError } {
+priv fn register_empty(primary: str, dest: str, tip: Tip, fresh: bool)
+    needs { std.sys.Process } fails { Problem, std.sys.IoError } {
     let args: Vec<str> = ["worktree", "add", "--quiet", "--no-checkout"]
     if tip.branch.is_empty() { args.push("--detach") }
     if fresh { args.push("-b"); args.push(tip.branch.clone()) }
@@ -528,8 +645,11 @@ priv fn register(primary: str, dest: str, tip: Tip, fresh: bool) -> str
     args.push(dest.clone())
     args.push(if fresh || tip.branch.is_empty() { tip.oid.clone() } else { tip.branch.clone() })
     let _ = git(primary, move args)?
+}
+
+priv fn checked_admin(dest: str, oid: str) -> str needs { std.sys.Process } fails { Problem, std.sys.IoError } {
     let admin = git_path(dest, ["rev-parse", "--absolute-git-dir", "--verify", "HEAD"])?
-    let suffix = "\n${tip.oid}"
+    let suffix = "\n$oid"
     if !admin.ends_with(suffix) || admin.len() <= suffix.len() {
         fail Problem { message: "branch changed during registration" }
     }

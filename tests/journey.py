@@ -411,6 +411,55 @@ class JourneyTests(unittest.TestCase):
         self.assertEqual(self._git(dest, "status", "--porcelain"), "")
         self.assertTrue(any(row.startswith("S ") for row in self._git(dest, "ls-files", "-t").splitlines()))
 
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux grouped publication")
+    def test_verified_group_rejects_stage_and_destination_races(self):
+        import fcntl
+        repo = self.scratch / "race source"
+        repo.mkdir()
+        self._git(repo, "init", "-q", "-b", "main")
+        for i in range(16):
+            write_file(repo / f"outer/files/{i:02}", bytes([i]) * 8192)
+        self._commit(repo, "one private group")
+        with (repo / "outer/files/00").open("rb") as src, (self.scratch / "probe").open("wb") as out:
+            try:
+                fcntl.ioctl(out, 0x40049409, src.fileno())
+            except OSError:
+                self.skipTest("filesystem does not support FICLONE")
+
+        # Run the real hash-object, then change the filesystem before
+        # returning its genuine hashes. No sleeps or timing assumptions.
+        wrapper = self.scratch / "bin/git"
+        write_file(wrapper, b"""#!/bin/sh
+set -eu
+if [ "$1" != hash-object ]; then exec "$REAL_GIT" "$@"; fi
+"$REAL_GIT" "$@"
+case "$INJECT" in
+    edit) printf changed > siblings-0/00 ;;
+    extra) printf extra > siblings-0/unexpected ;;
+    collision) mkdir -p "$DEST/outer/files"; printf keep > "$DEST/outer/files/00" ;;
+    symlink) ln -s "$OUTSIDE" "$DEST/outer" ;;
+esac
+printf yes > "$TRIGGER"
+""")
+        wrapper.chmod(0o755)
+        outside = self.scratch / "outside"
+        outside.mkdir()
+        for case in ("edit", "extra", "collision", "symlink"):
+            with self.subTest(case=case):
+                dest = self.scratch / case
+                trigger = self.scratch / (case + "-trigger")
+                env = dict(self.env, REAL_GIT=self.git_bin, TRIGGER=str(trigger), DEST=str(dest),
+                           OUTSIDE=str(outside), INJECT=case, PATH=f"{wrapper.parent}:{self.env['PATH']}")
+                result = self._bt_proc(repo, "add", dest, "--linked", env=env)
+                self.assertTrue(trigger.exists(), self._diag("bloodtrees", result))
+                self._assert_failed(result)
+                self.assertFalse((dest / "outer/files/unexpected").exists())
+                self.assertFalse((dest / "outer/files/01").exists())
+                self.assertEqual(list(outside.iterdir()), [])
+                if case == "collision":
+                    self.assertEqual((dest / "outer/files/00").read_bytes(), b"keep")
+                self.assertEqual(self._git(repo, "status", "--porcelain"), "")
+
     @unittest.skipUnless(POSIX, "POSIX shell filter")
     def test_noninvertible_filter_does_not_report_clean_creation(self):
         repo = self.scratch / "broken filter"
