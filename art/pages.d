@@ -21,7 +21,7 @@ void main() {
         enforce(counts[tool] == 5);
     write("art/pages.svg", format(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1184 330" role="img" aria-labelledby="title desc">
 <title id="title">Exclusive data for an older revision</title>
-<desc id="desc">One tile equals 256 KiB. Git, git twig and the previous build used 64 tiles each. The new build used one tile.</desc>
+<desc id="desc">One tile equals 256 KiB. Git, git twig and btree before delta patches used 64 tiles each. With delta patches, btree used one tile.</desc>
 <defs><pattern id="pages" width="11" height="38" patternUnits="userSpaceOnUse">
 <rect width="8" height="38" rx="2" fill="#b58e78"/></pattern></defs>
 <rect width="1184" height="330" rx="24" fill="#171210"/>

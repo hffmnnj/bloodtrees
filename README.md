@@ -14,36 +14,36 @@ btree wt list                                   # visible to Git and your IDE
 
 ## The race
 
-**Six worktrees created, 96 files edited and restored, six clean worktrees removed in 2.15 seconds.** On a 64 MiB Linux Btrfs fixture, `btree add --linked` took **37.5% less time than stock Git**. It also beat four-worker Git by **4.8%** in a [separate race](#ten-comparisons-twice).
+**Six worktrees created, 96 files edited and restored, six clean worktrees removed in 1.83 seconds.** On a 64 MiB Linux Btrfs fixture, the full cycle with `btree add --linked` took **44.6% less time than stock Git**. It also beat four-worker Git by **11.6%** in a [separate race](#ten-comparisons-twice).
 
-![Replay of six measured checkout cycles: btree 2.15 seconds, Git 3.43 seconds, git twig 10.29 seconds.](art/race.gif)
+![Replay of six measured checkout cycles: btree 1.83 seconds, Git 3.31 seconds, git twig 3.69 seconds.](art/race.gif)
 
 | Tool | Create | Ready¹ | Remove | All six cycles |
 | --- | ---: | ---: | ---: | ---: |
-| **btree** | **66 ms** | **282 ms** | **50 ms** | **2.15 s** |
-| Git | 268 ms | 484 ms | 68 ms | 3.43 s |
-| git twig | 626 ms | 862 ms | 80 ms | 10.29 s |
+| **btree** | **58 ms** | **272 ms** | **24 ms** | **1.83 s** |
+| Git | 293 ms | 503 ms | 66 ms | 3.31 s |
+| git twig | 326 ms | 541 ms | 81 ms | 3.69 s |
 
-¹ Ready includes creation **and the first `git status`**. Stage columns are medians. Totals include the edits and restores. Each tool ran on the same revision, in all six possible orders. Git handled every removal. One unusually slow git twig cycle took 5.89 s of its 10.29 s total. We kept it, along with every other outlier.
+¹ Ready includes creation **and the first `git status`**. Stage columns are medians. Totals include the edits and restores. Each tool ran on the same revision, in all six possible orders. Git handled every removal. No slow samples were dropped.
 
 [Replay timings](bench/race.json) · [Earlier run](bench/confirmation.json) · [How to reproduce](bench/README.md) · [Race script](bench/race.py)
 
 ### Ten comparisons, twice
 
-![Time saved versus the fastest rival. Before streaming, btree won 7 comparisons. The latest build won 8.](art/repeat.svg)
+![Time saved versus the fastest rival. Both builds won eight comparisons. The largest remaining gap was on medium files.](art/repeat.svg)
 
-`btree` won **8 of 10 comparisons** and **43 of 60 rounds**. It won every comparison against stock Git and git twig, including [forced copies](bench/medium-copy.json) and [tmpfs](bench/tmpfs.json). **Four-worker Git won on medium and mixed files.**
+`btree` won **8 of 10 comparisons** and **44 of 60 rounds**. It won all six races against stock Git and git twig, including [forced copies](bench/medium-copy.json) and [tmpfs](bench/tmpfs.json). In the four races below, **tuned Git won on medium files and stock Git won on mixed files**.
 
-The [pre-streaming build](bench/confirmation.json) won 7 comparisons. The [next build](https://github.com/hffmnnj/bloodtrees/tree/1334019d95056da3e046658ad8d701b2d9c51dc6/bench) won 6. These are results on a shared host, not a universal ranking. The closest win in the chart was just 1.81 ms across all six cycles [against stock Git](bench/medium.json).
+The [previous build](bench/confirmation.json) won 8 comparisons and 43 rounds. Some races were close: just 8.4 ms separated the top two on small files across six cycles. These are measurements on one shared host, not a universal ranking.
 
 | Six cycles on Btrfs | btree | Tuned Git | Stock Git |
 | --- | ---: | ---: | ---: |
-| [64 × 1 MiB](bench/parallel.json) | **2.074 s** | 2.177 s | 3.053 s |
-| [1,024 × 500 B](bench/parallel-small.json) | **590 ms** | 664 ms | 816 ms |
-| [128 × 32 KiB](bench/parallel-medium.json) | 743 ms | **428 ms** | 475 ms |
-| [Small + 8 × 1 MiB](bench/parallel-mixed.json) | 1,620 ms | **1,077 ms** | 1,252 ms |
+| [64 × 1 MiB](bench/parallel.json) | **2.439 s** | 2.760 s | 3.480 s |
+| [1,024 × 500 B](bench/parallel-small.json) | **578 ms** | 587 ms | 704 ms |
+| [128 × 32 KiB](bench/parallel-medium.json) | 464 ms | **365 ms** | 440 ms |
+| [Small + 8 × 1 MiB](bench/parallel-mixed.json) | 1,104 ms | 1,097 ms | **1,083 ms** |
 
-[Full results and outliers](bench/README.md#two-complete-runs) · [Why one clone took 410 ms](bench/README.md#finding-the-bottleneck)
+[Full results and outliers](bench/README.md#two-complete-runs) · [Where the time went](bench/README.md#finding-the-bottleneck)
 
 **Tested on itself.** Eight concurrent worktrees built from one dirty checkout kept nine different edits to the same file isolated. The [dogfood test](tests/dogfood.py) rebuilt and ran `btree` inside one of them. A separate stress run registered **80 worktrees in groups of 16**, mixing adds and conversions. Another checked **5,250 file hashes and link counts** across SHA-1 and SHA-256 repositories.
 
@@ -55,14 +55,14 @@ The [latest](bench/space.json) and [earlier](bench/confirmation.json) four-way s
 
 | Command | At creation | After edits | Median creation² |
 | --- | ---: | ---: | ---: |
-| `btree add PATH --linked` | 0 B | 64 KiB | 71 ms |
-| `btree add PATH` | 0 B | 64 KiB | 139 ms |
-| `btree wt add --detach PATH` | 0 B | 64 KiB | 960 ms |
-| `git worktree add --detach PATH` | 64 MiB | 64 MiB | 259 ms |
+| `btree add PATH --linked` | 0 B | 64 KiB | 60 ms |
+| `btree add PATH` | 0 B | 64 KiB | 99 ms |
+| `btree wt add --detach PATH` | 0 B | 64 KiB | 307 ms |
+| `git worktree add --detach PATH` | 64 MiB | 64 MiB | 260 ms |
 
 ² Separate four-round storage run, timed to command exit. The table measures exclusive **working-file extents**. Git files added another 8 KiB per checkout. Btrfs metadata and inline data aren't counted. **0 B does not mean a free checkout.** Editors that replace whole files may allocate more.
 
-- **Compared with the [previous build](https://github.com/hffmnnj/bloodtrees/commit/1334019d95056da3e046658ad8d701b2d9c51dc6):** same-revision storage stayed the same. In this paired test median linked creation went from 79.8 to 70.9 ms and independent creation from 101.7 to 138.8 ms.
+- **Compared with the [previous build](https://github.com/hffmnnj/bloodtrees/commit/2c23ad9c7e1e78a9e76aa3760a422a2f740ab49a):** storage stayed the same. In this paired test median linked creation went from 59.2 to 60.4 ms and independent creation from 98.2 to 98.7 ms.
 - **Why is `wt add` slower?** It runs the full Git checkout, then compares and shares matching blocks. Use `add --linked` to share them from the start.
 - **Renames:** 16 MiB moved to new paths, **0 B** of exclusive file data in both clone-first modes.
 - **Different revisions:** two files differed by 260 KiB. Git allocated 2 MiB; both clone-first modes used **260 KiB**. In a [separate test with 64 scattered edits](bench/README.md#scattered-edits), the older version of a 16 MiB file used **256 KiB** with btree versus 16 MiB with Git and git twig.
@@ -231,7 +231,7 @@ Use the same volume. Typical ext4 and NTFS setups or cross-volume checkouts may 
 
 A missing path triggers a lookup by Git object ID. The source index is a hint, not proof. Git checks attributes first, so files that need conversion never enter the cloning pool. On Linux, up to eight workers stream private filenames to Git for verification. Git can hash the first copy while the same worker clones the next file.
 
-On Linux, `btree` can publish verified siblings with one directory rename. It rechecks the private files after hashing and moves them without replacing destination names. If Git already created the directory, `btree` moves the verified files individually. Directories with default ACLs or inherited group settings use Git's own checkout so new files inherit local permissions.
+On Linux, `btree` looks up neighboring source files through one open directory instead of walking the same path for each file. When it opens a file for cloning, it checks the path again without following symlinks on kernels with `openat2`. It rechecks each private copy after Git hashes it, then publishes verified siblings with one directory rename when possible. It never replaces a destination name. Directories with default ACLs or inherited group settings use Git's own checkout.
 
 New files get fresh timestamps. Backdating them can make a same-size edit invisible to Git if an editor restores the prior modification time. Git still owns the index and checks for those edits before removal.
 
