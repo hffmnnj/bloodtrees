@@ -285,13 +285,37 @@ priv fn verify_candidates(state: str, files: Vec<Candidate>, slots: Vec<CloneJob
     hashes
 }
 
-priv fn stage_jobs(jobs: Vec<CloneJob>) -> Vec<Result<bool, std.sys.IoError>>
-    needs { Extents, std.tasks.Tasks } {
-    let width: u64 = if jobs.len() < 16 { 1 } else { 4 }
-    std.tasks.for_n_bounded(jobs.len(), width, |j: u64| -> Result<bool, std.sys.IoError> {
+priv struct Verified {
+    files: Vec<Candidate>
+    hashes: Vec<str>
+    raw: bool
+}
+
+priv fn stage_verified(dest: str, state: str, batch: Vec<Entry>, jobs: Vec<CloneJob>, auto: bool, crlf: bool) -> Verified
+    needs { std.sys.Process, std.sys.Fs, Extents, std.tasks.Tasks } fails { Problem, std.sys.IoError } {
+    let seed = Seed { auto, native_crlf: crlf, raw: true }
+    let attrs = attributes(dest, batch)?
+    let flags = transform_flags(attrs, batch, mut seed)?
+    let width: u64 = if jobs.len() < 8 { 1 } else { 4 }
+    let results = std.tasks.for_n_bounded(jobs.len(), width, |j: u64| -> Result<bool, std.sys.IoError> {
         let job = jobs[j]
+        if flags[job.index] { return .Ok(false) }
         try duplicate(job.from, job.temp, job.mode, true)
     })
+    let files: Vec<Candidate> = []
+    for j in 0..jobs.len() {
+        let result = results[j].clone()
+        if !result? { continue }
+        let job = jobs[j]
+        let info = std.sys.Fs.stat(job.temp)?
+        if info.kind != .File || info.nlink > 1 { fail Problem { message: "unsafe clone: ${job.temp}" } }
+        if std.os.target() != .Windows && ((info.mode & 0o100) != 0) != batch[job.index].executable {
+            seed.raw = false
+        }
+        files.push(Candidate { job: j, info })
+    }
+    let hashes = if files.is_empty() { [] } else { verify_candidates(state, files, jobs)? }
+    Verified { files, hashes, raw: seed.raw }
 }
 
 // Stage candidates privately. Compare the clone, not its potentially
@@ -316,49 +340,24 @@ priv fn clone_batch(source: str, dest: str, state: str, batch: Vec<Entry>, last:
         jobs.push(CloneJob { index: i, from: std.path.join(source, path), temp, name, mode, moved: path != e.path })
     }
     let folders = group_jobs(state, dest, batch, mut jobs)?
-    // Attribute lookup and staging touch disjoint paths. A candidate
-    // requiring transformation never leaves its private slot.
-    let (attrs, results) = all { attributes(dest, batch)?, stage_jobs(jobs) }
-    let flags = transform_flags(attrs, batch, mut seed)?
-    let files: Vec<Candidate> = []
-    for j in 0..jobs.len() {
-        let result = results[j].clone()
-        if !result? { continue }
-        let job = jobs[j]
-        let info = std.sys.Fs.stat(job.temp)?
-        if info.kind != .File || info.nlink > 1 { fail Problem { message: "unsafe clone: ${job.temp}" } }
-        if flags[job.index] {
-            std.sys.Fs.remove(job.temp)?
-            continue
-        }
-        if std.os.target() != .Windows && ((info.mode & 0o100) != 0) != batch[job.index].executable {
-            seed.raw = false
-        }
-        files.push(Candidate { job: j, info })
+    // Git writes only disjoint inline paths while we stage and hash
+    // private clones. Join both before touching their common parents.
+    let names = if last { seed.git_paths.clone() } else { [] }
+    let auto = seed.auto
+    let crlf = seed.native_crlf
+    let (verified, raw) = all {
+        stage_verified(dest, state, batch, jobs, auto, crlf)?, checkout_paths(dest, names, false)?
     }
-    if files.is_empty() {
-        for folder in folders { let _ = publish_linux(folder.temp, dest, folder.target, 0)? }
-        return
-    }
-    let actual: Vec<str> = []
-    if last && !seed.git_paths.is_empty() {
-        // Git only writes disjoint inline paths while hash-object reads
-        // private files. Join before publishing anything into the tree.
-        let names = seed.git_paths.clone()
-        let (hashes, raw) = all { verify_candidates(state, files, jobs)?, checkout_paths(dest, names, false)? }
-        actual = hashes
-        seed.wrote_paths = true
-        if !raw { seed.raw = false }
-    } else {
-        actual = verify_candidates(state, files, jobs)?
-    }
+    if !names.is_empty() { seed.wrote_paths = true }
+    if !raw || !verified.raw { seed.raw = false }
+    let files = verified.files
     for j in 0..files.len() {
         let file = files[j]
         let job = jobs[file.job]
         let e = batch[job.index]
         let current = std.sys.Fs.stat(job.temp)?
         if current != file.info { fail Problem { message: "candidate changed during verification: ${e.path}" } }
-        if actual[j] != e.oid {
+        if verified.hashes[j] != e.oid {
             if std.os.target() == .Linux && !job.moved && file.info.len > 4096 {
                 seed.mismatches.push(e.path.clone())
             }
@@ -376,7 +375,7 @@ priv fn clone_batch(source: str, dest: str, state: str, batch: Vec<Entry>, last:
     for j in 0..files.len() {
         let job = jobs[files[j].job]
         let e = batch[job.index]
-        if actual[j] != e.oid { continue }
+        if verified.hashes[j] != e.oid { continue }
         if job.folder is .Some(k) && folders[k].published { continue }
         if std.os.target() == .Linux {
             let _ = publish_linux(job.temp, dest, e.path, -1)?
@@ -393,31 +392,71 @@ priv fn clone_batch(source: str, dest: str, state: str, batch: Vec<Entry>, last:
     }
 }
 
+// Each checkout-index process can read the index without taking a write
+// lock. Split a large list into contiguous runs to keep siblings together
+// and overlap Git's path checks as well as the actual file writes.
+priv fn checkout_runs(dest: str, paths: Vec<str>, first: u64, end: u64, entire: bool)
+    needs { std.sys.Process, std.tasks.Tasks, Extents } fails { Problem, std.sys.IoError } {
+    // Leave room for the simultaneous hashing pool in mixed trees.
+    let cap: u64 = if entire { 12 } else { 8 }
+    let width = std.num.min(cap, std.tasks.Tasks.width())
+    let count = std.num.max(64u64, (end - first + width - 1) / width)
+    let jobs: Vec<std.sys.Command> = []
+    let i = first
+    while i < end {
+        // Git orders the tree by path. Any directory split between
+        // workers contains the first path of the following run. Create
+        // its parents once so two Git processes cannot race on mkdir.
+        if i != first { let _ = publish_linux("", dest, paths[i], -2)? }
+        let cmd = std.sys.command("git")
+        cmd.cwd = dest.clone()
+        cmd.args = ["-c", "checkout.workers=1", "checkout-index", "--"]
+        let stop = std.num.min(end, i + count)
+        while i < stop { cmd.args.push(paths[i].clone()); i += 1 }
+        jobs.push(move cmd)
+    }
+    for result in std.sys.run_batch(jobs, width)? {
+        if result.status != .Code(0) { fail Problem { message: "git checkout-index: ${result.stderr.trim()}" } }
+    }
+}
+
 // Let Git handle inline-sized files and copy-only volumes in parallel.
 // Don't populate the stat cache here: a non-invertible filter must still
 // fail the final comparison, even across a filesystem timestamp boundary.
 priv fn checkout_paths(dest: str, names: Vec<str>, entire: bool) -> bool
-    needs { std.sys.Process, std.tasks.Tasks } fails { Problem, std.sys.IoError } {
+    needs { std.sys.Process, std.tasks.Tasks, Extents } fails { Problem, std.sys.IoError } {
     let raw = true
     let i: u64 = 0
     let limit: u64 = if std.os.target() == .Linux { 65536 } else { 12000 }
+    let parallel = std.os.target() == .Linux && names.len() >= 256
     while i < names.len() {
         let args: Vec<str> = ["-c", "checkout.workers=4", "-c", "checkout.thresholdForParallelism=16", "checkout-index"]
-        args.push(if entire { "-a" } else { "--" })
+        args.push(if entire && !parallel { "-a" } else { "--" })
         let attrs: Vec<str> = ["check-attr", "--cached", "--all", "-z", "--"]
         let length: u64 = 0
-        let first = i == 0
+        let first = i
         while i < names.len() && length < limit && attrs.len() < 4096 {
-            if !entire { args.push(names[i].clone()) }
+            if !entire || parallel { args.push(names[i].clone()) }
             attrs.push(names[i].clone())
             length += names[i].len() + 1
             i += 1
         }
-        let (_, flags) = all {
-            if first || !entire { git(dest, args.clone())? } else { "" },
-            git(dest, attrs.clone())?
+        if parallel {
+            // Never split a filter protocol across Git processes. Use
+            // the ordinary checkout for any batch with attributes.
+            if git(dest, move attrs)?.is_empty() {
+                checkout_runs(dest, names, first, i, entire)?
+            } else {
+                raw = false
+                let _ = git(dest, move args)?
+            }
+        } else {
+            let (_, flags) = all {
+                if first == 0 || !entire { git(dest, args.clone())? } else { "" },
+                git(dest, attrs.clone())?
+            }
+            if !flags.is_empty() { raw = false }
         }
-        if !flags.is_empty() { raw = false }
     }
     raw
 }
@@ -498,7 +537,7 @@ priv fn prepare(source: str, dest: str, tip: Tip, fresh: bool, opt: Add, volume:
     Prepared { admin, cfg, tree }
 }
 
-priv fn populate(source: str, dest: str, state: str, volume: i32, plan: Prepared, cones: Vec<str>, oid_len: u64) -> Counts
+priv fn populate(source: str, dest: str, state: str, volume: i32, plan: Prepared, cones: Vec<str>, oid_len: u64, checking: bool) -> Counts
     needs { std.sys.Process, std.sys.Fs, Extents, std.tasks.Tasks } fails { Problem, std.sys.IoError } {
     let copy = volume == 0
     let cfg = plan.cfg
@@ -545,7 +584,7 @@ priv fn populate(source: str, dest: str, state: str, volume: i32, plan: Prepared
     // Every path was either hash-verified or written by Git from the
     // index. Only untransformed trees can skip the working-file scan.
     if seed.raw && covered == totals.selected && totals.skipped == 0 {
-        let _ = git(dest, ["diff", "--cached", "--quiet", "--no-ext-diff", "HEAD", "--"])?
+        if !checking { verify_tree_index(dest)? }
         return totals
     }
     // Refresh hashes existing files; restore leaves those clean inodes
@@ -561,6 +600,33 @@ priv fn populate(source: str, dest: str, state: str, volume: i32, plan: Prepared
     for name in seed.mismatches {
         let matched = share_file(std.path.join(source, name), std.path.join(dest, name), LinkGuard {})
         if matched > 0 { totals.partial_bytes += matched.to_u64() }
+    }
+    totals
+}
+
+priv fn verify_tree_index(dest: str) needs { std.sys.Process } fails { Problem, std.sys.IoError } {
+    let _ = git(dest, ["diff", "--cached", "--quiet", "--no-ext-diff", "HEAD", "--"])?
+}
+
+// A detached, non-sparse checkout has no branch ref or cone updates.
+// Git can compare its index with HEAD while we prepare working files.
+// If either input changes, re-run the comparison after the workers join.
+priv fn populate_checked(source: str, dest: str, state: str, volume: i32, plan: Prepared, opt: Add, oid: str) -> Counts
+    needs { std.sys.Process, std.sys.Fs, Extents, std.tasks.Tasks } fails { Problem, std.sys.IoError } {
+    let head = std.path.join(plan.admin, "HEAD")
+    let index = std.path.join(plan.admin, "index")
+    if std.os.target() != .Linux || !opt.branch.is_empty() || !opt.cones.is_empty() || plan.cfg.sparse || !plan.cfg.raw ||
+       (std.sys.Fs.read_text(head) ?? "").trim() != oid {
+        return populate(source, dest, state, volume, plan, opt.cones, oid.len(), false)?
+    }
+    let before_head = std.sys.Fs.stat(head)?
+    let before_index = std.sys.Fs.stat(index)?
+    let (totals, _) = all {
+        populate(source, dest, state, volume, plan, opt.cones, oid.len(), true)?,
+        verify_tree_index(dest)?
+    }
+    if std.sys.Fs.stat(head)? != before_head || std.sys.Fs.stat(index)? != before_index {
+        verify_tree_index(dest)?
     }
     totals
 }
@@ -628,8 +694,9 @@ priv fn add(opt: Add) needs { Shell, Extents, std.tasks.Tasks } fails { Problem,
     let plan = prepare(source, dest, tip, fresh, opt, volume)?
     let state = std.path.join(plan.admin, "bloodtrees")
     std.sys.Fs.create_dir_mode(state, 0o700)?
-    if std.sys.Fs.stat(state)?.dev != dev { volume = 0 }
-    let totals = populate(source, dest, state, volume, plan, opt.cones, oid.len())?
+    if std.sys.Fs.stat(state)?.dev != dev ||
+       (std.os.target() == .Linux && volume != 0 && volume_type(state) == 0) { volume = 0 }
+    let totals = populate_checked(source, dest, state, volume, plan, opt, oid)?
     std.sys.Stdio.write_out("$dest\n")?
     record_creation(state, oid, totals)?
 }

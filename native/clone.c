@@ -90,6 +90,7 @@ int bt_clone(const char *from, const char *to, int mode, int verify) {
 #include <string.h>
 #include <sys/ioctl.h>
 #include <sys/vfs.h>
+#include <sys/xattr.h>
 #endif
 
 int bt_clone(const char *from, const char *to, int mode, int verify) {
@@ -140,8 +141,8 @@ static int exact_count(const char *from, int expected) {
 }
 #endif
 
-// A negative count publishes one file. A directory collision may fall
-// back to single-file moves, but no move may replace an existing name.
+// -2 just prepares a parent, -1 publishes one file. A directory collision
+// may fall back to single-file moves, but no move replaces an existing name.
 int bt_publish(const char *from, const char *root, const char *name, int expected) {
 #if defined(__linux__)
     if (expected >= 0 && !exact_count(from, expected)) return -1;
@@ -170,8 +171,16 @@ int bt_publish(const char *from, const char *root, const char *name, int expecte
         parent = next;
         name = slash + 1;
     }
-    if (renameat2(AT_FDCWD, from, parent, name, RENAME_NOREPLACE) == 0) result = 1;
+    if (expected == -2) result = 1;
+    else if (renameat2(AT_FDCWD, from, parent, name, RENAME_NOREPLACE) == 0) result = 1;
     else if (expected > 0 && errno == EEXIST) result = 0;
+    else if (errno == ENOSYS || errno == EINVAL || errno == EOPNOTSUPP) {
+        // linkat never replaces an existing name. Its source is the
+        // private clone, not the editable source worktree. A successful
+        // move leaves the new inode with exactly one name.
+        if (expected > 0) result = 0;
+        else if (!linkat(AT_FDCWD, from, parent, name, 0) && !unlink(from)) result = 1;
+    }
 done:
     close(parent);
     return result;
@@ -184,10 +193,14 @@ done:
 #endif
 }
 
-// Probe once per checkout. Only a definitive "not supported" skips the
-// per-file attempts. A denied probe or an unknown filesystem is not a miss.
+// A rename keeps the staging inode's ACL and group. If either parent
+// has inheritance rules, let Git create the checkout directly instead.
 int bt_volume(const char *dir) {
 #if defined(__linux__)
+    struct stat st;
+    if (stat(dir, &st) || (st.st_mode & S_ISGID) ||
+        getxattr(dir, "system.posix_acl_default", NULL, 0) >= 0 ||
+        (errno != ENODATA && errno != EOPNOTSUPP)) return 0;
     struct statfs fs;
     if (!statfs(dir, &fs) && fs.f_type == BTRFS_SUPER_MAGIC) return 2;
     int flags = O_TMPFILE | O_RDWR | O_CLOEXEC;

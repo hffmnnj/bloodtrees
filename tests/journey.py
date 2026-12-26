@@ -411,6 +411,187 @@ class JourneyTests(unittest.TestCase):
         self.assertEqual(self._git(dest, "status", "--porcelain"), "")
         self.assertTrue(any(row.startswith("S ") for row in self._git(dest, "ls-files", "-t").splitlines()))
 
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux grouped clones")
+    def test_verified_index_keeps_git_objects_and_detects_edits(self):
+        import struct
+        for algo in ("sha1", "sha256"):
+            with self.subTest(algorithm=algo):
+                repo = self.scratch / algo
+                repo.mkdir()
+                self._git(repo, "init", "-q", "-b", "main", "--object-format=" + algo)
+                names = [f"files/obj {i:02}" for i in range(16)]
+                for i, name in enumerate(names):
+                    write_file(repo / name, bytes([i]) * 262144)
+                    os.utime(repo / name, (1600000000, 1600000000))
+                self._commit(repo, "settled files")
+                dest = self.scratch / ("copy-" + algo)
+                report = self._bt(repo, "add", dest, "--linked")
+                if "16/16 paths cloned" not in report:
+                    self.skipTest("requires file cloning")
+                index = Path(self._git(dest, "rev-parse", "--absolute-git-dir").strip()) / "index"
+                data = index.read_bytes()
+                hash_len = hashlib.new(algo).digest_size
+                self.assertEqual(hashlib.new(algo, data[:-hash_len]).digest(), data[-hash_len:])
+                self.assertEqual(struct.unpack_from(">4sII", data), (b"DIRC", 2, len(names)))
+                at = 12
+                for name in names:
+                    fields = struct.unpack_from(">10I", data, at)
+                    # Only Git may prime the stat cache. read-tree has
+                    # written the mode, not a trusted file identity.
+                    self.assertEqual(fields, (0, 0, 0, 0, 0, 0, 0o100644, 0, 0, 0))
+                    start = at + 42 + hash_len
+                    self.assertEqual(data[start:start + len(name)], name.encode())
+                    at += ((42 + hash_len + len(name) + 8) // 8) * 8
+                self.assertFalse(index.with_name("index.lock").exists())
+                self.assertEqual(self._git(repo, "ls-files", "-s"), self._git(dest, "ls-files", "-s"))
+                self._git(dest, "fsck", "--no-dangling")
+                # Same-size writes, inode replacement and chmod before the
+                # first status must all remain visible to Git.
+                original = (dest / names[0]).stat()
+                write_file(dest / names[0], b"x" * 262144)
+                os.utime(dest / names[0], ns=(original.st_atime_ns, original.st_mtime_ns))
+                (dest / names[1]).chmod(0o755)
+                write_file(dest / "replacement", b"y" * 262144)
+                (dest / "replacement").replace(dest / names[2])
+                self.assertEqual(sorted(self._git(dest, "diff", "--name-only").splitlines()), names[:3])
+                self.assertEqual(self._git(repo, "status", "--porcelain"), "")
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux fresh index")
+    def test_existing_index_lock_and_v4_are_left_to_git(self):
+        repo = self.scratch / "index guard"
+        repo.mkdir()
+        self._git(repo, "init", "-q", "-b", "main")
+        for i in range(16):
+            path = repo / f"group/{i:02}"
+            write_file(path, bytes([i]) * 262144)
+            os.utime(path, (1600000000, 1600000000))
+        self._commit(repo, "settled files")
+        wrapper = self.scratch / "bin/git"
+        write_file(wrapper, b"""#!/bin/sh
+set -eu
+if [ "$1" != hash-object ]; then exec "$REAL_GIT" "$@"; fi
+"$REAL_GIT" "$@"
+if mkdir "$TRIGGER" 2>/dev/null; then
+    cp ../index "$TRIGGER/original"
+    if [ "$MODE" = lock ]; then printf keep > ../index.lock; fi
+fi
+""")
+        wrapper.chmod(0o755)
+        for mode in ("lock", "v4"):
+            with self.subTest(mode=mode):
+                if mode == "v4":
+                    self._git(repo, "config", "index.version", "4")
+                trigger = self.scratch / (mode + "-trigger")
+                dest = self.scratch / mode
+                env = dict(self.env, REAL_GIT=self.git_bin, TRIGGER=str(trigger), MODE=mode,
+                           PATH=f"{wrapper.parent}:{self.env['PATH']}")
+                report = self._bt(repo, "add", dest, "--linked", env=env)
+                if "16/16 paths cloned" not in report:
+                    self.skipTest("requires file cloning")
+                admin = Path(self._git(dest, "rev-parse", "--absolute-git-dir").strip())
+                data = (admin / "index").read_bytes()
+                self.assertEqual(data, (trigger / "original").read_bytes())
+                if mode == "lock":
+                    self.assertEqual((admin / "index.lock").read_bytes(), b"keep")
+                else:
+                    self.assertEqual(int.from_bytes(data[4:8], "big"), 4)
+                self.assertEqual(self._git(dest, "status", "--porcelain"), "")
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux inode metadata")
+    def test_clone_timestamps_and_inherited_directory_permissions(self):
+        repo = self.scratch / "regular"
+        repo.mkdir()
+        self._git(repo, "init", "-q", "-b", "main")
+        for i in range(16):
+            write_file(repo / f"nested/{i:02}", bytes([i]) * 8192)
+        self._commit(repo, "siblings")
+        original = repo / "nested/00"
+        os.utime(original, (1600000000, 1600000000))
+        future = repo / "nested/01"
+        os.utime(future, (2100000000, 2100000000))
+        normal = self.scratch / "normal"
+        report = self._bt(repo, "add", normal, "--linked")
+        clone = normal / "nested/00"
+        if "16/16 paths cloned" in report:
+            self.assertGreater(clone.stat().st_mtime_ns, original.stat().st_mtime_ns)
+            self.assertLess((normal / "nested/01").stat().st_mtime_ns, future.stat().st_mtime_ns)
+        self.assertEqual(self._git(normal, "status", "--porcelain"), "")
+        stamp = clone.stat()
+        clone.write_bytes(b"x" * 8192)
+        # Reproduce an editor that preserves timestamps after a same-size
+        # write. Importing an old source mtime can hide this from Git.
+        os.utime(clone, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+        self.assertIn("nested/00", self._git(normal, "diff", "--name-only"))
+        self.assertEqual(original.read_bytes(), bytes(8192))
+        parent = self.scratch / "group"
+        parent.mkdir()
+        parent.chmod(0o2770)
+        dest = parent / "inherited"
+        self._bt(repo, "add", dest, "--linked")
+        self.assertTrue((dest / "nested").stat().st_mode & stat.S_ISGID)
+        self.assertEqual(self._git(dest, "status", "--porcelain"), "")
+        with self.subTest(inheritance="default ACL"):
+            if not (shutil.which("setfacl") and shutil.which("getfacl")):
+                self.skipTest("POSIX ACL utilities not installed")
+            acl = self.scratch / "acl"
+            acl.mkdir()
+            result = subprocess.run(["setfacl", "-d", "-m", "u:1234:r-x,o::---", acl],
+                                    capture_output=True, text=True, timeout=TIMEOUT)
+            if result.returncode:
+                self.skipTest(f"default ACL unavailable: {result.stderr}")
+            self._bt(repo, "add", acl / "checkout", "--linked")
+            nested = acl / "checkout/nested"
+            directory, file = (subprocess.check_output(
+                ["getfacl", "-cpn", path], text=True, timeout=TIMEOUT
+            ) for path in (nested, nested / "00"))
+            self.assertIn("default:user:1234:r-x", directory)
+            self.assertIn("user:1234:r-x", file)
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux checkout runs")
+    def test_parallel_writes_share_parents_and_recheck_detached_head(self):
+        repo = self.scratch / "many"
+        repo.mkdir()
+        self._git(repo, "init", "-q", "-b", "main")
+        write_file(repo / "first", b"first")
+        previous = self._commit(repo, "before")
+        for i in range(513):
+            write_file(repo / f"common/nested/{i // 100}/file {i}", f"{i}\n".encode())
+        revision = self._commit(repo, "after")
+        dest = self.scratch / "normal"
+        self._bt(repo, "add", dest, "--copy", "--linked")
+        self.assertEqual(self._git(dest, "status", "--porcelain"), "")
+        self.assertEqual(self._git(dest, "rev-parse", "HEAD").strip(), revision)
+        for i in range(513):
+            self.assertEqual((dest / f"common/nested/{i // 100}/file {i}").read_bytes(), f"{i}\n".encode())
+
+        # Change just the disposable checkout's detached HEAD when the
+        # first shard succeeds. An earlier cached diff is no longer valid.
+        wrapper = self.scratch / "bin/git"
+        write_file(wrapper, b"""#!/bin/sh
+set -eu
+if [ "${3:-}" != checkout-index ]; then exec "$REAL_GIT" "$@"; fi
+"$REAL_GIT" "$@"
+if mkdir "$TRIGGER" 2>/dev/null; then
+    "$REAL_GIT" update-ref --no-deref HEAD "$OLD"
+fi
+""")
+        wrapper.chmod(0o755)
+        changed = self.scratch / "changed"
+        trigger = self.scratch / "trigger"
+        env = dict(self.env, REAL_GIT=self.git_bin, TRIGGER=str(trigger), OLD=previous,
+                   PATH=f"{wrapper.parent}:{self.env['PATH']}")
+        result = self._bt_proc(repo, "add", changed, "--linked", "--copy", env=env)
+        self.assertTrue(trigger.is_dir(), self._diag("bloodtrees", result))
+        self._assert_failed(result)
+        self.assertEqual(self._git(changed, "rev-parse", "HEAD").strip(), previous)
+        self.assertEqual(self._git(repo, "rev-parse", "HEAD").strip(), revision)
+        write_file(repo / ".gitattributes", b"common/** text eol=crlf\n")
+        self._commit(repo, "transform inline files")
+        transformed = self.scratch / "transformed"
+        self._bt(repo, "add", transformed, "--linked", "--copy")
+        self.assertEqual(self._git(transformed, "status", "--porcelain"), "")
+        self.assertEqual((transformed / "common/nested/4/file 411").read_bytes(), b"411\r\n")
+
     @unittest.skipUnless(sys.platform.startswith("linux"), "Linux grouped publication")
     def test_verified_group_rejects_stage_and_destination_races(self):
         import fcntl
