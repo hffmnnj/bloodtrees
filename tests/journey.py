@@ -372,6 +372,65 @@ class JourneyTests(unittest.TestCase):
         self.assertEqual(self._source_snapshot(), before)
         self.assertEqual((self.source / "tracked.txt").read_bytes(), DIRTY_TRACKED)
 
+    def test_interleaved_inline_and_clone_batches(self):
+        repo = self.scratch / "mixed"
+        repo.mkdir()
+        self._git(repo, "init", "-q", "-b", "main")
+        expected = {}
+        for i in range(273):
+            expected[f"d/{i:03}-tiny"] = f"file {i}\n".encode()
+            expected[f"d/{i:03}-large"] = hashlib.shake_256(str(i).encode()).digest(8192)
+        expected["-dash"] = b"dash\n"
+        expected["empty"] = b""
+        if POSIX:
+            expected["d/with\ttab\nnewline"] = b"unusual name\n"
+        for name, data in expected.items():
+            write_file(repo / name, data)
+        rev = self._commit(repo, "mixed batches")
+        for dirty in (False, True):
+            if dirty:
+                # Cross the batch boundary with dirty data of misleading sizes.
+                write_file(repo / "d/255-large", b"private")
+                write_file(repo / "d/256-tiny", b"private\n" * 4096)
+                write_file(repo / "d/272-large", b"\0" * 8192)
+            dest = self.scratch / f"mixed-{dirty}"
+            self._bt(repo, "add", dest, "--linked")
+            self.assertEqual(self._git(dest, "rev-parse", "HEAD").strip(), rev)
+            self.assertEqual(self._git(dest, "status", "--porcelain", "--ignored"), "")
+            for name, data in expected.items():
+                self.assertEqual((dest / name).read_bytes(), data, name)
+                self.assertEqual((dest / name).stat().st_nlink, 1, name)
+            if dirty:
+                self.assertEqual((repo / "d/255-large").read_bytes(), b"private")
+                self.assertEqual((repo / "d/256-tiny").read_bytes(), b"private\n" * 4096)
+
+    def test_copy_with_sparse_cones_excludes_other_directories(self):
+        dest = self.scratch / "sparse copy"
+        self._bt(self.source, "add", dest, "--linked", "--copy", "--only", "alpha")
+        self.assertEqual((dest / "alpha/one.txt").read_bytes(), self.head_files["alpha/one.txt"])
+        self.assertEqual(self._git(dest, "status", "--porcelain"), "")
+        self.assertTrue(any(row.startswith("S ") for row in self._git(dest, "ls-files", "-t").splitlines()))
+
+    @unittest.skipUnless(POSIX, "POSIX shell filter")
+    def test_noninvertible_filter_does_not_report_clean_creation(self):
+        repo = self.scratch / "broken filter"
+        repo.mkdir()
+        self._git(repo, "init", "-q", "-b", "main")
+        write_file(repo / ".gitattributes", b"x filter=broken\n")
+        write_file(repo / "x", b"original\n")
+        for i in range(257):
+            write_file(repo / f"tiny/{i}", b"tiny\n")
+        self._commit(repo, "filter fixture")
+        self._git(repo, "config", "filter.broken.smudge", "sed 's/^/unexpected:/'")
+        self._git(repo, "config", "filter.broken.clean", "cat")
+        for name, flags in [("auto", []), ("copy", ["--copy"])]:
+            dest = self.scratch / name
+            result = self._bt_proc(repo, "add", dest, "--linked", *flags)
+            self._assert_failed(result)
+            self.assertIn("git diff", result.stderr)
+            self.assertIn(" M x", self._git(dest, "status", "--porcelain"))
+            self.assertEqual((repo / "x").read_bytes(), b"original\n")
+
     def test_add_refuses_existing_destinations_without_touching_them(self):
         before = self._source_snapshot()
         empty = self.scratch / "existing empty destination"

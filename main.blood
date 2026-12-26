@@ -1,6 +1,7 @@
 namespace bloodtrees
 
-priv extern service Extents {
+priv shareable extern service Extents {
+    fn volume(dir: std.ffi.CStr) -> i32 = "bt_volume"
     fn duplicate(src: std.ffi.CStr, dest: std.ffi.CStr, mode: i32, verify: i32) -> i32 = "bt_clone"
     fn dedupe(src: std.ffi.CStr, dest: std.ffi.CStr, dev: u64, inode: u64, links: u64) -> i64 = "bt_dedupe"
     fn link(target: std.ffi.CStr, dest: std.ffi.CStr, directory: i32) -> i32 = "bt_symlink"
@@ -64,7 +65,7 @@ priv fn root() -> str needs { std.sys.Fs, std.sys.Process } fails { Problem, std
     std.sys.Fs.resolve(git_path(".", ["rev-parse", "--show-toplevel"])?)?
 }
 
-priv fn dispatch(args: Vec<str>) -> u8 needs { Shell, Extents } fails { Problem, std.sys.IoError } {
+priv fn dispatch(args: Vec<str>) -> u8 needs { Shell, Extents, std.sys.ProcSys, std.tasks.Tasks } fails { Problem, std.sys.IoError } {
     if (std.sys.Env.var("BLOODTREES_MODE") ?? "") == "worktree" { return compatible(args, 0, true)? }
     if !args.is_empty() {
         if args[0] == "worktree" || args[0] == "wt" { return compatible(args, 1, true)? }
@@ -104,7 +105,7 @@ priv fn dispatch(args: Vec<str>) -> u8 needs { Shell, Extents } fails { Problem,
 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, Extents } {
+    provide { std.sys.Host, Extents, std.sys.ProcSys, std.tasks.PoolTasks } {
         try { dispatch(std.os.args())? } catch {
             Problem { message } => {
                 std.sys.Stdio.eprintln("bloodtrees: $message")

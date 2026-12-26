@@ -1,5 +1,8 @@
-// Create a NEW, independent file by
-// sharing extents. A miss is ordinary: Git will check out the blob instead.
+// Create a new, independent file by sharing extents. A miss is ordinary:
+// Git will check out the blob instead.
+#if defined(__linux__) && !defined(_GNU_SOURCE)
+#define _GNU_SOURCE
+#endif
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -79,8 +82,11 @@ int bt_clone(const char *from, const char *to, int mode, int verify) {
 #ifdef __APPLE__
 #include <sys/clonefile.h>
 #else
+#include <errno.h>
 #include <linux/fs.h>
+#include <linux/magic.h>
 #include <sys/ioctl.h>
+#include <sys/vfs.h>
 #endif
 
 int bt_clone(const char *from, const char *to, int mode, int verify) {
@@ -103,7 +109,7 @@ int bt_clone(const char *from, const char *to, int mode, int verify) {
     int ok = created && ioctl(out, FICLONE, in) == 0;
     // Clones share extents, not the page cache. Overlap the first reads
     // for Git verification with the remaining clones in this batch.
-    if (ok && verify && st.st_size >= 65536)
+    if (ok && verify && st.st_size >= 4096)
         (void)posix_fadvise(out, 0, 1048576, POSIX_FADV_WILLNEED);
     if (created && close(out)) ok = 0;
 #endif
@@ -112,6 +118,33 @@ int bt_clone(const char *from, const char *to, int mode, int verify) {
     return ok;
 }
 #endif
+
+// Probe once per checkout. Only a definitive "not supported" skips the
+// per-file attempts. A denied probe or an unknown filesystem is not a miss.
+int bt_volume(const char *dir) {
+#if defined(__linux__)
+    struct statfs fs;
+    if (!statfs(dir, &fs) && fs.f_type == BTRFS_SUPER_MAGIC) return 2;
+    int flags = O_TMPFILE | O_RDWR | O_CLOEXEC;
+    int a = open(dir, flags, 0600);
+    if (a < 0) return 1;
+    int b = open(dir, flags, 0600);
+    int unsupported = b >= 0 && ioctl(b, FICLONE, a) < 0 &&
+                      (errno == EOPNOTSUPP || errno == ENOTTY);
+    if (b >= 0) close(b);
+    close(a);
+    if (unsupported) return 0;
+#elif defined(_WIN32)
+    wchar_t path[32768], root[32768];
+    DWORD flags;
+    if (wide(dir, path) && GetVolumePathNameW(path, root, 32768) &&
+        GetVolumeInformationW(root, NULL, 0, NULL, NULL, &flags, NULL, 0) &&
+        !(flags & FILE_SUPPORTS_BLOCK_REFCOUNTING)) return 0;
+#else
+    (void)dir;
+#endif
+    return 1;
+}
 
 // Compare-and-share is deliberately different from a clone: the kernel
 // must compare every byte before remapping an existing destination. Never

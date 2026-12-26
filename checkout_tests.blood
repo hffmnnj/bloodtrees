@@ -18,6 +18,18 @@ test "skip-worktree, symlinks and gitlinks are never clone candidates" {
     }
 }
 
+test "tree sizes use the target blob and preserve embedded tabs" {
+    let short = "abcdef0123456789abcdef0123456789abcdef01"
+    for oid in [short, "${short}abcdef0123456789abcdef01"] {
+        let .Some(a) = tree_entry("100755 blob $oid    2047\tname\t1\n", oid.len()) else { fail std.Malformed { at: 0 } }
+        assert a.small && a.executable && a.oid == oid && a.path == "name\t1\n"
+        let .Some(b) = tree_entry("100644 blob $oid    2048\tdata", oid.len()) else { fail std.Malformed { at: 0 } }
+        assert !b.small && !b.executable && b.oid == oid && b.path == "data"
+        assert tree_entry("120000 blob $oid    3\tlink", oid.len()).is_none()
+        assert tree_entry("160000 commit $oid   -\tmodule", oid.len()).is_none()
+    }
+}
+
 test "clone and cone paths exclude traversal and Git administration" {
     for path in ["", ".", "../a", "a/../b", "/absolute", "x//y", "D:relative", "a\\.git",
                  "a/.GiT/config", "a/.git./objects", "git~1/HEAD", "name:stream"] {

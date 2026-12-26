@@ -1,8 +1,28 @@
 namespace bloodtrees
 
+// A pure pass-through needs no supervising process. If PATH search or
+// decoding is ambiguous, keep the raw-byte fallback below.
+priv fn replace_git(argv: Vec<std.bytes.Bytes>) needs { Shell, std.sys.ProcSys } {
+    if std.os.target() is .Windows { return }
+    let path = std.sys.Env.var("PATH") ?? ""
+    for dir in path.split(":") {
+        if !dir.starts_with("/") { return }
+    }
+    let .Some(exe) = std.sys.which("git", .BinaryOnly) else { return }
+    let words: Vec<str> = []
+    for arg in argv {
+        let text = arg.to_str() catch { std.Malformed { .. } => return }
+        words.push(text)
+    }
+    let previous = std.sys.ProcSys.signal(std.os.SIGPIPE, std.os.SIG_DFL)
+    std.sys.exec_replace(exe, words, std.sys.Env.snapshot()) catch {
+        std.os.Errno { .. } => { let _ = std.sys.ProcSys.signal(std.os.SIGPIPE, previous) }
+    }
+}
+
 // Git owns the entire command contract, including the registry, hooks,
 // user configuration, terminal behavior and the caller's raw path bytes.
-priv fn forward_git(start: u64, worktree: bool) -> u8 needs { Shell } fails { std.sys.IoError } {
+priv fn forward_git(start: u64, worktree: bool, resume: bool) -> u8 needs { Shell, std.sys.ProcSys } fails { std.sys.IoError } {
     let argv: Vec<std.bytes.Bytes> = []
     let program = std.bytes.Bytes.new()
     program.push_str("git")
@@ -17,6 +37,7 @@ priv fn forward_git(start: u64, worktree: bool) -> u8 needs { Shell } fails { st
         argv.push(move arg)
         i += 1
     }
+    if !resume { replace_git(argv) }
     let cmd = std.sys.RawCommand { argv, cwd: "" }
     let opts = std.sys.SpawnOptions {
         stdin: .Inherit, stdout: .Inherit, stderr: .Inherit,
@@ -59,15 +80,33 @@ priv fn compare_pair(from: str, to: str, guard: LinkGuard, apply: bool, mut repo
     if matched < 0 { report.unavailable += 1 } else { report.matched += matched.to_u64() }
 }
 
+priv fn compare_batch(base: str, dest: str, paths: Vec<str>, mut report: Sharing)
+    needs { Extents, std.tasks.Tasks } {
+    let results = std.tasks.for_n_bounded(paths.len(), 8, |i: u64| -> i64 {
+        share_file(std.path.join(base, paths[i]), std.path.join(dest, paths[i]), LinkGuard {})
+    })
+    for matched in results {
+        if matched < 0 { report.unavailable += 1 } else { report.matched += matched.to_u64() }
+    }
+}
+
 priv fn compact_tree(base: str, dest: str, apply: bool) -> Sharing
-    needs { Shell, Extents } fails { Problem, std.sys.IoError } {
+    needs { Shell, Extents, std.tasks.Tasks } fails { Problem, std.sys.IoError } {
     let report = Sharing {}
     let rows = git(dest, ["ls-files", "-stz"])?.split("\0")
+    let pending: Vec<str> = []
     for row in rows {
         let .Some(e) = parse_entry(row, false) else { continue }
         if regular_size(dest, e.path) < 4096 || regular_size(base, e.path) < 4096 { continue }
-        compare_pair(std.path.join(base, e.path), std.path.join(dest, e.path), LinkGuard {}, apply, mut report)
+        report.candidates += 1
+        if !apply { continue }
+        pending.push(e.path.clone())
+        if pending.len() == 128 {
+            compare_batch(base, dest, pending, mut report)
+            pending.clear()
+        }
     }
+    if !pending.is_empty() { compare_batch(base, dest, pending, mut report) }
     report
 }
 
@@ -120,7 +159,7 @@ priv fn compact_build(base: str, dest: str, apply: bool) -> Sharing
     report
 }
 
-priv fn compact(args: Vec<str>) needs { Shell, Extents } fails { Problem, std.sys.IoError } {
+priv fn compact(args: Vec<str>) needs { Shell, Extents, std.tasks.Tasks } fails { Problem, std.sys.IoError } {
     let dest = root()?
     let apply = false
     let builds = false
@@ -168,7 +207,7 @@ priv fn compact(args: Vec<str>) needs { Shell, Extents } fails { Problem, std.sy
 // Unknown global options, ambiguous concurrent adds and unsupported volumes
 // fall through to the exact native behavior without touching any file.
 priv fn compatible(args: Vec<str>, start: u64, worktree: bool) -> u8
-    needs { Shell, Extents } fails { std.sys.IoError } {
+    needs { Shell, Extents, std.sys.ProcSys, std.tasks.Tasks } fails { std.sys.IoError } {
     let cwd = "."
     let at = start
     if !worktree {
@@ -176,15 +215,15 @@ priv fn compatible(args: Vec<str>, start: u64, worktree: bool) -> u8
             cwd = args[at + 1].clone()
             at += 2
         }
-        if at == args.len() || args[at] != "worktree" { return forward_git(start, false)? }
+        if at == args.len() || args[at] != "worktree" { return forward_git(start, false, false)? }
         at += 1
     }
     if std.os.target() != .Linux || at == args.len() || args[at] != "add" ||
        std.sys.Env.var("GIT_DIR").is_some() || std.sys.Env.var("GIT_WORK_TREE").is_some() {
-        return forward_git(start, worktree)?
+        return forward_git(start, worktree, false)?
     }
     let before: Vec<str> = listed(cwd) ?? []
-    let code = forward_git(start, worktree)?
+    let code = forward_git(start, worktree, true)?
     if code != 0 || before.is_empty() { return code }
     let after: Vec<str> = listed(cwd) ?? []
     if after.len() != before.len() + 1 { return code }

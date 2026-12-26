@@ -60,6 +60,7 @@ priv struct Entry {
     oid: str
     executable: bool
     binary: bool
+    small: bool = false
 }
 
 @derive(Copy)
@@ -79,7 +80,23 @@ priv struct Seed {
     indexed: bool = false
     by_oid: Map<str, str> = Map.new()
     mismatches: Vec<str> = []
+    git_paths: Vec<str> = []
+    wrote_paths: bool = false
     totals: Counts = Counts {}
+}
+
+// `ls-tree -l` reports the target blob's size even when the working
+// file has been edited or moved. Never classify by dirty source length.
+priv fn tree_entry(row: str, oid_len: u64) -> Option<Entry> {
+    if !row.starts_with("100644 blob ") && !row.starts_with("100755 blob ") { return .None }
+    let tab = row.find("\t") ?? 0
+    let end = 12 + oid_len
+    if tab <= end { return .None }
+    let name = row[tab + 1..row.len()].clone()
+    if !relative_name(name) { return .None }
+    let size = std.num.parse_u64(row[end..tab].trim()) ?? 2048
+    .Some(Entry { path: name, oid: row[12..end].clone(), executable: row.starts_with("100755 "),
+                  binary: false, small: size < 2048 })
 }
 
 // Git validates the index before this point. A tab, newline, or leading
@@ -170,13 +187,23 @@ priv struct Candidate {
     moved: bool
 }
 
+priv struct CloneJob {
+    index: u64
+    from: str
+    temp: str
+    mode: u16
+    moved: bool
+}
+
 // Keep small batches in one Git process. Split large batches by bytes,
 // not file count. run_batch returns the outputs in input order.
 priv fn verify_candidates(state: str, files: Vec<Candidate>) -> Vec<str>
-    needs { std.sys.Process } fails { Problem, std.sys.IoError } {
+    needs { std.sys.Process, std.tasks.Tasks } fails { Problem, std.sys.IoError } {
     let bytes: u64 = 0
     for f in files { bytes += f.size }
-    let target = std.num.max((bytes + 3) / 4, 4194304u64)
+    let cap: u64 = if bytes >= 16777216 { 8 } else { 4 }
+    let width = std.num.min(cap, std.tasks.Tasks.width())
+    let target = std.num.max((bytes + width - 1) / width, 1048576u64)
     let jobs: Vec<std.sys.Command> = []
     let args: Vec<str> = ["hash-object", "--no-filters", "--"]
     let size: u64 = 0
@@ -193,7 +220,7 @@ priv fn verify_candidates(state: str, files: Vec<Candidate>) -> Vec<str>
         size = 0
     }
     let hashes: Vec<str> = []
-    let results = std.sys.run_batch(jobs, 4)?
+    let results = std.sys.run_batch(jobs, width)?
     for i in 0..results.len() {
         let out = results[i]
         if out.status != .Code(0) { fail Problem { message: "git hash-object: ${out.stderr.trim()}" } }
@@ -208,11 +235,11 @@ priv fn verify_candidates(state: str, files: Vec<Candidate>) -> Vec<str>
 // Stage candidates privately. Compare the clone, not its potentially
 // changing source, with the requested blob. Nothing from a dirty source
 // reaches the new working tree until Git confirms its exact object ID.
-priv fn clone_batch(source: str, dest: str, state: str, batch: Vec<Entry>, mut seed: Seed)
-    needs { std.sys.Process, std.sys.Fs, Extents } fails { Problem, std.sys.IoError } {
+priv fn clone_batch(source: str, dest: str, state: str, batch: Vec<Entry>, last: bool, mut seed: Seed)
+    needs { std.sys.Process, std.sys.Fs, Extents, std.tasks.Tasks } fails { Problem, std.sys.IoError } {
     if batch.is_empty() { return }
     let flags = transform_flags(dest, batch, mut seed)?
-    let files: Vec<Candidate> = []
+    let jobs: Vec<CloneJob> = []
     for i in 0..batch.len() {
         let e = batch[i]
         if flags[i] { continue }
@@ -225,17 +252,40 @@ priv fn clone_batch(source: str, dest: str, state: str, batch: Vec<Entry>, mut s
         }
         let temp = std.path.join(state, "candidate-$i")
         let mode: u16 = if e.executable { 0o777 } else { 0o666 }
-        if duplicate(std.path.join(source, path), temp, mode, true)? {
-            let info = std.sys.Fs.stat(temp)?
-            if info.kind != .File || info.nlink > 1 { fail Problem { message: "unsafe clone: $temp" } }
-            if std.os.target() != .Windows && ((info.mode & 0o100) != 0) != e.executable {
-                seed.raw = false
-            }
-            files.push(Candidate { index: i, size: info.len, moved: path != e.path })
+        jobs.push(CloneJob { index: i, from: std.path.join(source, path), temp, mode, moved: path != e.path })
+    }
+    // Workers own disjoint private slots. Join them all before inspecting
+    // results; only this thread can publish a verified candidate.
+    let width: u64 = if jobs.len() < 16 { 1 } else { 4 }
+    let results = std.tasks.for_n_bounded(jobs.len(), width, |j: u64| -> Result<bool, std.sys.IoError> {
+        let job = jobs[j]
+        try duplicate(job.from, job.temp, job.mode, true)
+    })
+    let files: Vec<Candidate> = []
+    for j in 0..jobs.len() {
+        let result = results[j].clone()
+        if !result? { continue }
+        let job = jobs[j]
+        let info = std.sys.Fs.stat(job.temp)?
+        if info.kind != .File || info.nlink > 1 { fail Problem { message: "unsafe clone: ${job.temp}" } }
+        if std.os.target() != .Windows && ((info.mode & 0o100) != 0) != batch[job.index].executable {
+            seed.raw = false
         }
+        files.push(Candidate { index: job.index, size: info.len, moved: job.moved })
     }
     if files.is_empty() { return }
-    let actual = verify_candidates(state, files)?
+    let actual: Vec<str> = []
+    if last && !seed.git_paths.is_empty() {
+        // Git only writes disjoint inline paths while hash-object reads
+        // private files. Join before publishing anything into the tree.
+        let names = seed.git_paths.clone()
+        let (hashes, raw) = all { verify_candidates(state, files)?, checkout_paths(dest, names, false)? }
+        actual = hashes
+        seed.wrote_paths = true
+        if !raw { seed.raw = false }
+    } else {
+        actual = verify_candidates(state, files)?
+    }
     for j in 0..files.len() {
         let file = files[j]
         let i = file.index
@@ -259,50 +309,126 @@ priv fn clone_batch(source: str, dest: str, state: str, batch: Vec<Entry>, mut s
     }
 }
 
-priv fn populate(source: str, dest: str, state: str, copy: bool) -> Counts
-    needs { std.sys.Process, std.sys.Fs, Extents } fails { Problem, std.sys.IoError } {
-    let autocrlf = git(dest, ["config", "--default", "false", "--get", "core.autocrlf"])?.trim()
-    let eol = std.text.ascii_lower_str(git(dest, ["config", "--default", "native", "--get", "core.eol"])?.trim())
+// Let Git handle inline-sized files and copy-only volumes in parallel.
+// Don't populate the stat cache here: a non-invertible filter must still
+// fail the final comparison, even across a filesystem timestamp boundary.
+priv fn checkout_paths(dest: str, names: Vec<str>, entire: bool) -> bool
+    needs { std.sys.Process, std.tasks.Tasks } fails { Problem, std.sys.IoError } {
+    let raw = true
+    let i: u64 = 0
+    let limit: u64 = if std.os.target() == .Linux { 65536 } else { 12000 }
+    while i < names.len() {
+        let args: Vec<str> = ["-c", "checkout.workers=4", "-c", "checkout.thresholdForParallelism=16", "checkout-index"]
+        args.push(if entire { "-a" } else { "--" })
+        let attrs: Vec<str> = ["check-attr", "--cached", "--all", "-z", "--"]
+        let length: u64 = 0
+        let first = i == 0
+        while i < names.len() && length < limit && attrs.len() < 4096 {
+            if !entire { args.push(names[i].clone()) }
+            attrs.push(names[i].clone())
+            length += names[i].len() + 1
+            i += 1
+        }
+        let (_, flags) = all {
+            if first || !entire { git(dest, args.clone())? } else { "" },
+            git(dest, attrs.clone())?
+        }
+        if !flags.is_empty() { raw = false }
+    }
+    raw
+}
+
+@derive(Copy)
+priv struct Settings {
+    auto: bool
+    native_crlf: bool
+    raw: bool
+    sparse: bool
+}
+
+priv fn settings(dest: str) -> Settings needs { std.sys.Process } fails { Problem, std.sys.IoError } {
+    let setting = "false"
+    let eol = "native"
+    let sparse = false
+    let config: Option<str> = try git(dest, ["config", "-z", "--get-regexp", "^core\\.(autocrlf|eol|sparsecheckout|repositoryformatversion)$"])
+    if config is .Some(values) {
+        for item in values.split("\0") {
+            if item == "core.autocrlf" { setting = "true" }
+            if item.starts_with("core.autocrlf\n") { setting = std.text.ascii_lower_str(item[14..item.len()].trim()) }
+            if item.starts_with("core.eol\n") { eol = std.text.ascii_lower_str(item[9..item.len()].trim()) }
+            if item.starts_with("core.sparsecheckout") { sparse = true }
+        }
+    } else {
+        sparse = true
+        setting = std.text.ascii_lower_str(git(dest, ["config", "--default", "false", "--get", "core.autocrlf"])?.trim())
+        eol = std.text.ascii_lower_str(git(dest, ["config", "--default", "native", "--get", "core.eol"])?.trim())
+    }
     // "input" only converts at check-in. When checkout conversion is
     // active, ask Git itself which index blobs are binary.
-    let setting = std.text.ascii_lower_str(autocrlf)
     let auto = setting != "false" && setting != "input"
     let native_crlf = setting != "input" && (eol == "crlf" || (eol == "native" && std.os.target() is .Windows))
-    let seed = Seed { auto, native_crlf, raw: setting == "false" && !copy }
-    let with_eol = !copy && (auto || native_crlf)
+    Settings { auto, native_crlf, raw: setting == "false", sparse }
+}
+
+priv fn populate(source: str, dest: str, state: str, volume: i32, oid: str, cones: Vec<str>) -> Counts
+    needs { std.sys.Process, std.sys.Fs, Extents, std.tasks.Tasks } fails { Problem, std.sys.IoError } {
+    let copy = volume == 0
+    let inspect = volume == 2 && cones.is_empty()
+    let (_, cfg, tree) = all {
+        git(dest, ["read-tree", oid.clone()])?,
+        settings(dest)?,
+        if inspect { git(dest, ["ls-tree", "-rlz", oid.clone()])? } else { "" }
+    }
+    if !cones.is_empty() {
+        let sparse: Vec<str> = ["sparse-checkout", "set", "--cone", "--"]
+        for dir in cones { sparse.push(dir.clone()) }
+        let _ = git(dest, move sparse)?
+    }
+    let seed = Seed { auto: cfg.auto, native_crlf: cfg.native_crlf, raw: cfg.raw }
+    let with_eol = !copy && (cfg.auto || cfg.native_crlf)
+    let use_tree = inspect && !cfg.sparse && !with_eol
     let listing: Vec<str> = ["ls-files", "-stz"]
     if with_eol { listing.push("--eol") }
-    let rows = git(dest, move listing)?.split("\0")
+    let rows = if use_tree { tree.split("\0") } else { git(dest, move listing)?.split("\0") }
     let batch: Vec<Entry> = []
     let length: u64 = 0
     for row in rows {
         if row.is_empty() { continue }
         if row.starts_with("S ") { seed.totals.skipped += 1; continue }
         seed.totals.selected += 1
-        if copy { continue }
-        let .Some(e) = parse_entry(row, with_eol) else { continue }
+        let entry = if use_tree { tree_entry(row, oid.len()) } else { parse_entry(row, with_eol) }
+        let .Some(e) = entry else { continue }
         if e.path.len() > 4096 { continue }
+        if copy || (e.small && rows.len() > 256) {
+            seed.git_paths.push(e.path.clone())
+            continue
+        }
         length += e.path.len() + 3
         batch.push(e)
         if length >= 12000 || batch.len() == 256 {
-            clone_batch(source, dest, state, batch, mut seed)?
+            clone_batch(source, dest, state, batch, false, mut seed)?
             batch.clear()
             length = 0
         }
     }
-    clone_batch(source, dest, state, batch, mut seed)?
+    clone_batch(source, dest, state, batch, true, mut seed)?
     let totals = seed.totals
-    // Every published byte matched the requested index, every mode was
-    // checked and no transforms apply. Compare the index with HEAD without
-    // rehashing the working files. Git populates its stat cache on first use.
-    if seed.raw && totals.shared == totals.selected && totals.skipped == 0 {
+    let covered = totals.shared + seed.git_paths.len()
+    if !seed.git_paths.is_empty() && !seed.wrote_paths && covered == totals.selected && totals.skipped == 0 {
+        let raw = checkout_paths(dest, seed.git_paths, totals.shared == 0)?
+        seed.wrote_paths = true
+        if !raw { seed.raw = false }
+    }
+    // Every path was either hash-verified or written by Git from the
+    // index. Only untransformed trees can skip the working-file scan.
+    if seed.raw && covered == totals.selected && totals.skipped == 0 {
         let _ = git(dest, ["diff", "--cached", "--quiet", "--no-ext-diff", "HEAD", "--"])?
         return totals
     }
     // Refresh hashes existing files; restore leaves those clean inodes
     // alone and writes everything else (including symlinks) from Git.
-    if totals.shared > 0 { let _ = git(dest, ["update-index", "-q", "--refresh"])? }
-    if totals.shared < totals.selected {
+    if totals.shared < totals.selected && !(seed.wrote_paths && covered == totals.selected) {
+        if totals.shared > 0 || seed.wrote_paths { let _ = git(dest, ["update-index", "-q", "--refresh"])? }
         let _ = git(dest, ["restore", "--worktree", "--", ":/"])?
     }
     let _ = git(dest, ["diff", "--quiet", "--no-ext-diff", "HEAD", "--"])?
@@ -333,43 +459,67 @@ priv fn outside(source: str, dest: str) -> bool needs { std.sys.Fs } fails { std
     true
 }
 
-priv fn add(opt: Add) needs { Shell, Extents } fails { Problem, std.sys.IoError } {
-    let source = root()?
+priv struct SourceInfo { path: str, alternates: str, oid: str }
+
+priv fn source_info(rev: str) -> SourceInfo needs { Shell } fails { Problem, std.sys.IoError } {
+    let info = git(".", ["rev-parse", "--show-toplevel", "--path-format=absolute", "--git-path",
+                         "objects/info/alternates", "--verify", "--end-of-options", "$rev^{commit}"])?.split("\n")
+    if info.len() == 4 && info[3].is_empty() {
+        return SourceInfo { path: std.sys.Fs.resolve(info[0])?, alternates: info[1].clone(), oid: info[2].clone() }
+    }
+    // An embedded newline in a repository path needs separate queries.
+    let path = root()?
+    let alternates = git_path(path, ["rev-parse", "--path-format=absolute", "--git-path", "objects/info/alternates"])?
+    let oid = git(path, ["rev-parse", "--verify", "--end-of-options", "$rev^{commit}"])?.trim()
+    SourceInfo { path, alternates, oid }
+}
+
+priv fn volume_type(path: str) -> i32 needs { Extents } {
+    provide { std.mem.Arena } {
+        let dir = std.ffi.CStr.from_str(path) catch { std.Malformed { .. } => return 1 }
+        Extents.volume(dir)
+    }
+}
+
+priv fn add(opt: Add) needs { Shell, Extents, std.tasks.Tasks } fails { Problem, std.sys.IoError } {
+    let info = source_info(opt.rev)?
+    let source = info.path.clone()
     let dest = std.sys.Fs.resolve(opt.path)?
     if std.sys.Fs.exists(opt.path)? { fail Problem { message: "destination already exists: ${opt.path}" } }
     if !outside(source, dest)? {
         fail Problem { message: "choose a destination outside $source" }
     }
-    let oid = git(source, ["rev-parse", "--verify", "--end-of-options", "${opt.rev}^{commit}"])?.trim()
+    let oid = info.oid.clone()
     if !opt.branch.is_empty() {
         let _ = git(source, ["check-ref-format", "refs/heads/${opt.branch}"])?
         let _ = git(source, ["check-ref-format", "--branch", opt.branch.clone()])?
     }
-    let alternates = git_path(source, ["rev-parse", "--path-format=absolute", "--git-path", "objects/info/alternates"])?
-    if std.sys.Fs.exists(alternates)? { fail Problem { message: "source borrows its Git objects; use a self-contained clone" } }
+    if std.sys.Fs.exists(info.alternates)? { fail Problem { message: "source borrows its Git objects; use a self-contained clone" } }
     let tip = Tip { oid: oid.clone(), branch: opt.branch.clone() }
     let fresh = opt.linked && new_branch(source, opt.branch, oid)?
     // mkdir, not a check-then-clone into a possibly occupied directory.
     std.sys.Fs.create_dir_mode(dest, 0o700)?
     errdefer std.sys.Stdio.eprintln("bloodtrees: creation failed; inspect the unfinished destination before retrying")
-    if opt.linked { register(source, dest, tip, fresh)? } else { independent(source, dest, tip)? }
-    let _ = git(dest, ["read-tree", oid.clone()])?
-    if !opt.cones.is_empty() {
-        let sparse: Vec<str> = ["sparse-checkout", "set", "--cone", "--"]
-        for dir in opt.cones { sparse.push(dir.clone()) }
-        let _ = git(dest, move sparse)?
+    let admin = ""
+    if opt.linked {
+        admin = register(source, dest, tip, fresh)?
+    } else {
+        independent(source, dest, tip)?
+        admin = git_path(dest, ["rev-parse", "--absolute-git-dir"])?
     }
-    let state = std.path.join(git_path(dest, ["rev-parse", "--absolute-git-dir"])?, "bloodtrees")
+    let state = std.path.join(admin, "bloodtrees")
     std.sys.Fs.create_dir_mode(state, 0o700)?
-    let cross_device = std.sys.Fs.stat(state)?.dev != std.sys.Fs.stat(dest)?.dev
-    let totals = populate(source, dest, state, opt.copy || cross_device)?
+    let dev = std.sys.Fs.stat(dest)?.dev
+    let cross_device = std.sys.Fs.stat(state)?.dev != dev || std.sys.Fs.stat(source)?.dev != dev
+    let volume = if opt.copy || cross_device { 0 } else { volume_type(state) }
+    let totals = populate(source, dest, state, volume, oid, opt.cones)?
     std.sys.Stdio.write_out("$dest\n")?
     record_creation(state, oid, totals)?
 }
 
 priv struct Tip { oid: str, branch: str }
 
-priv fn register(primary: str, dest: str, tip: Tip, fresh: bool)
+priv fn register(primary: str, dest: str, tip: Tip, fresh: bool) -> str
     needs { Shell } fails { Problem, std.sys.IoError } {
     let args: Vec<str> = ["worktree", "add", "--quiet", "--no-checkout"]
     if tip.branch.is_empty() { args.push("--detach") }
@@ -378,9 +528,12 @@ priv fn register(primary: str, dest: str, tip: Tip, fresh: bool)
     args.push(dest.clone())
     args.push(if fresh || tip.branch.is_empty() { tip.oid.clone() } else { tip.branch.clone() })
     let _ = git(primary, move args)?
-    if git(dest, ["rev-parse", "HEAD"])?.trim() != tip.oid {
+    let admin = git_path(dest, ["rev-parse", "--absolute-git-dir", "--verify", "HEAD"])?
+    let suffix = "\n${tip.oid}"
+    if !admin.ends_with(suffix) || admin.len() <= suffix.len() {
         fail Problem { message: "branch changed during registration" }
     }
+    admin[0..admin.len() - suffix.len()].clone()
 }
 
 priv fn independent(source: str, dest: str, tip: Tip)

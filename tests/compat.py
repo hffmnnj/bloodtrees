@@ -115,6 +115,16 @@ def checks(bt: Path, scratch: Path) -> None:
     ok([str(bt), "add", str(fast), "--linked", "--branch", "clone-first"], repo)
     assert_checkout(fast, oid, "clone-first")
     assert (fast / ".git").is_file() and (repo / "file.txt").read_bytes() == b"private edits\n"
+    (fast / "file.txt").write_bytes(b"unsaved checkout edits\n")
+    same([str(bt), "wt"], repo, "remove", str(fast))
+    assert (fast / "file.txt").read_bytes() == b"unsaved checkout edits\n"
+    (fast / "file.txt").write_bytes(b"content\n")
+    if os.name == "posix":
+        # The direct exec fast path must fall back without decoding or
+        # replacing invalid UTF-8 bytes from a caller's argv.
+        raw = os.fsdecode(b"raw-\xff")
+        assert ok([str(bt), "git", "rev-parse", "--sq-quote", raw], repo).stdout == \
+            git(repo, "rev-parse", "--sq-quote", raw)
     list_same()
     payload = "import os,pathlib; (pathlib.Path(os.environ['BLOODTREES_OUT'])/'artifact').write_bytes(b'a'*65536)"
     if sys.platform.startswith("linux"):

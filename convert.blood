@@ -222,7 +222,7 @@ priv fn convert(plan: Conversion) needs { Shell, Extents } fails { Problem, std.
         // FETCH_HEAD update, tag import, branch reset, or automatic GC.
         let _ = git(primary, ["fetch", "--quiet", "--no-write-fetch-head", "--no-tags", "--no-auto-maintenance",
                               "--no-recurse-submodules", "--", source.clone(), oid.clone(), tree.clone()])?
-        register(primary, dest, tip_ref, fresh)?
+        let _ = register(primary, dest, tip_ref, fresh)?
     } else {
         independent(source, dest, tip_ref)?
         if plan.ignored { copy_excludes(source, dest)? }
