@@ -74,7 +74,7 @@ For any of the four race fixtures, add `--space-only` to measure exclusive worki
 
 Before editing, both copy-on-write tools used zero exclusive non-inline bytes on all four fixtures. Git's measurements were unchanged by the edits. The small files fit in Btrfs metadata, so the counter reports zero for all four tools. It cannot tell us which used less metadata.
 
-Each of four rounds rotates the order of Git, native-compatible `worktree add`, clone-first `add --linked` and independent `add`. The paired run alternates which binary goes first for the two clone-first modes. The baseline is the Linux build of [`9d06084`](https://github.com/hffmnnj/bloodtrees/commit/9d06084cd0b98407b77d716b1020630139cc1245). The report includes both executable hashes. The [previous run](https://github.com/hffmnnj/bloodtrees/blob/9d06084cd0b98407b77d716b1020630139cc1245/bench/linux-btrfs.json) used `3f4c45a` as the baseline.
+Each of four rounds rotates the order of Git, native-compatible `worktree add`, clone-first `add --linked` and independent `add`. The paired run alternates which binary goes first for the two clone-first modes. The baseline is the Linux build of [`9999c61`](https://github.com/hffmnnj/bloodtrees/commit/9999c617bd0ae035e3bc4648a71208ff2524b7e1). The report includes both executable hashes. The [previous run](https://github.com/hffmnnj/bloodtrees/blob/9999c617bd0ae035e3bc4648a71208ff2524b7e1/bench/linux-btrfs.json) used `9d06084` as the baseline.
 
 Creation time ends at command exit. This is distinct from the usable-checkout measurement below. Each checkout must have the requested commit, correct file set and hashes, no writable hard links, no ignored build output and clean Git status.
 
@@ -106,7 +106,9 @@ Both the content and name lookups require equal lengths on the same device. For 
 
 [Raw data](race.json) · [Harness](race.py) · [Animation source](../art/race.d)
 
-The ten timed comparisons and four-way storage results use [build 1fa17a9](https://github.com/hffmnnj/bloodtrees/tree/1fa17a9c421b8bef35e920223d42ec7ab6ed4a03). The separate paired storage test uses the [pre-pool build](https://github.com/hffmnnj/bloodtrees/tree/d771dd1356388307927c19deff67b0892b5e64c2/bench), which won 6 of 10 totals and 36 of 60 rounds. The rerun won 5 totals and 34 rounds. The old results include a 5.59 s tuned Git outlier; the rerun includes a 640 ms forced-copy outlier for btree. These are measurements on a busy host, not a controlled comparison of releases. [Earlier measurements](https://github.com/hffmnnj/bloodtrees/tree/94a0ba1f66d0a2e9967dbe6c399a91ce35310e9d/bench) and a [pre-lock-fix run](race-before-lock-fix.json) are also available.
+The ten timed comparisons, four-way storage matrix and paired storage test all used the same [Linux binary from 04006e3](https://github.com/hffmnnj/bloodtrees/tree/04006e3002cfc3699f7acb872b80eb38fa272bb7). Its SHA-256 starts with `e77265c412b9`. The separate [pool fixture](pool.json) retains its original build hash; rerunning it on this binary gave identical results across all four scopes.
+
+btree won **7 of 10 totals and 43 of 60 rounds**. The [previous matrix](https://github.com/hffmnnj/bloodtrees/tree/267575f3c58a5e82057950580abd12434156698f/bench) recorded 5 totals and 34 rounds, including a 640 ms forced-copy cycle. These runs share a host, not identical background load. The [paired storage test](linux-btrfs.json) found less than half a millisecond between builds for both linked and independent creation. Do not interpret the difference in leaderboard totals as a controlled speedup between releases. [Earlier measurements](https://github.com/hffmnnj/bloodtrees/tree/94a0ba1f66d0a2e9967dbe6c399a91ce35310e9d/bench) and a [pre-lock-fix run](race-before-lock-fix.json) are also available.
 
 All three tools create a full, detached, registered worktree at the same HEAD. The six rounds use every permutation of execution order. Git, git twig and btree each run six cycles. The commands are:
 
@@ -158,7 +160,13 @@ Look at `start` and `exit` events for `read-tree`, `ls-tree`, `check-attr`, `has
 
 For removal, trace `btree wt remove PATH` only after verifying the identity and cleanliness of the disposable checkout. Look inside `worktree remove` for the `status` child and its `index` refresh. Git may reread recently modified files to detect edits within the filesystem timestamp window. The benchmark does not backdate the source or delay retirement to wait out that window.
 
-### An optimization we rejected
+### Optimizations we rejected
+
+We also tried changing the compiler settings and the distribution of small files. These [216 traced adds](trials.json) are separate diagnostics, not additional rounds in the leaderboard.
+
+- On the small fixture, median time through first status was 46.89 ms with the standard build, 47.37 ms with thin LTO and 48.26 ms with full LTO. Both LTO variants used `--opt 3`. Each build ran 12 times.
+- Moving worker boundaries to nearby directory edges slowed median small-file creation from 30.07 to 31.17 ms and mixed creation from 34.78 to 37.23 ms (12 runs per build per fixture).
+- Inferring a short tree from index size and retrying the listing if wrong saved just 0.29 ms through first status on the medium fixture. Handing inline files to Git earlier saved 0.65 ms but increased CPU time from 91.46 to 100.69 ms (18 runs each). Neither closed the gap to four-worker Git.
 
 Preserving an old modification time made Git recheck fewer files at removal. On this host it also made Git report a clean checkout after a same-size edit that restored the previous timestamp. We discarded both that change and an experimental index cache. The [regression test](../tests/journey.py) checks for edits before and after the first status. Only Git writes the index.
 

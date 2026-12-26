@@ -14,15 +14,15 @@ btree wt list                                   # visible to Git and your IDE
 
 ## The race
 
-**Six worktrees created, 96 files edited and restored, six clean worktrees removed.** On a 64 MiB Linux Btrfs fixture, `btree add --linked` took **25.6% less time than stock Git** and **61.6% less than git twig** overall. Git and `btree` each won three rounds.
+**Six worktrees created, 96 files edited and restored, six clean worktrees removed in 1.87 seconds.** On a 64 MiB Linux Btrfs fixture, `btree add --linked` won all six rounds. The full cycle took **40.4% less time than stock Git** and **50.2% less than git twig** overall.
 
-![Replay of six measured checkout cycles: btree 2.76 seconds, Git 3.71 seconds, git twig 7.19 seconds.](art/race.gif)
+![Replay of six measured checkout cycles: btree 1.87 seconds, Git 3.13 seconds, git twig 3.75 seconds.](art/race.gif)
 
 | Tool | Create | Ready¹ | Remove | All six cycles |
 | --- | ---: | ---: | ---: | ---: |
-| **btree** | **141 ms** | **372 ms** | 77 ms | **2.76 s** |
-| Git | 265 ms | 469 ms | **41 ms** | 3.71 s |
-| git twig | 573 ms | 905 ms | 80 ms | 7.19 s |
+| **btree** | **62 ms** | **275 ms** | **24 ms** | **1.87 s** |
+| Git | 260 ms | 472 ms | 40 ms | 3.13 s |
+| git twig | 334 ms | 546 ms | 78 ms | 3.75 s |
 
 ¹ Ready includes creation **and the first `git status`**. Stage columns are medians. Totals include the edits and restores. Each tool ran on the same revision, in all six possible orders. Git handled every removal. Its timing varies with how recently files changed. These are measurements on one host, not a universal ranking.
 
@@ -30,20 +30,20 @@ btree wt list                                   # visible to Git and your IDE
 
 ### Ten comparisons, 60 rounds
 
-![Six-cycle Btrfs totals. btree led stock Git and git twig on large, small and mixed files, with a near tie on medium files.](art/field.svg)
+![Six-cycle Btrfs totals. btree led on large, small and mixed files. Stock Git led by 5 milliseconds on medium files.](art/field.svg)
 
-`btree` had the shortest total in **5 of 10 comparisons** and won **34 of 60 rounds**. It beat stock Git and git twig on [large](bench/race.json), [small](bench/small.json) and [mixed](bench/mixed.json) files. The [medium](bench/medium.json) result was effectively a tie: 444.063 ms for `btree` vs 444.417 ms for Git.
+`btree` had the shortest total in **7 of 10 comparisons** and won **43 of 60 rounds**. It beat stock Git and git twig on [large](bench/race.json), [small](bench/small.json) and [mixed](bench/mixed.json) files. On [medium files](bench/medium.json), Git and `btree` split the rounds 3–3. Git finished in 455 ms vs 460 ms for `btree`.
 
-**What if Git runs four checkout workers?** With a lower parallelism threshold, tuned Git won all four totals. It also allocated an independent copy of each non-inline file. On the 64 MiB fixture, [after 16 edits](bench/space.json), `btree` and git twig each used 64 KiB of exclusive file data. Both Git configurations used 64 MiB.
+**What if Git runs four checkout workers?** With a lower parallelism threshold, tuned Git won on small and medium files. `btree` won on large and mixed files. On the 64 MiB fixture, [after 16 edits](bench/space.json), `btree` and git twig each used 64 KiB of exclusive file data. Both Git configurations used 64 MiB.
 
 | Six cycles on Btrfs | btree | Tuned Git | Stock Git |
 | --- | ---: | ---: | ---: |
-| [64 × 1 MiB](bench/parallel.json) | 3.269 s | **2.271 s** | 2.986 s |
-| [1,024 × 500 B](bench/parallel-small.json) | 702 ms | **615 ms** | 788 ms |
-| [128 × 32 KiB](bench/parallel-medium.json) | 486 ms | **395 ms** | 440 ms |
-| [Small + 8 × 1 MiB](bench/parallel-mixed.json) | 990 ms | **955 ms** | 1,054 ms |
+| [64 × 1 MiB](bench/parallel.json) | **1.848 s** | 2.112 s | 3.079 s |
+| [1,024 × 500 B](bench/parallel-small.json) | 599 ms | **570 ms** | 697 ms |
+| [128 × 32 KiB](bench/parallel-medium.json) | 423 ms | **373 ms** | 443 ms |
+| [Small + 8 × 1 MiB](bench/parallel-mixed.json) | **889 ms** | 960 ms | 1,084 ms |
 
-**Two copy-only tests:** on [tmpfs](bench/tmpfs.json) `btree` took 336 ms vs Git's 398 ms. With [forced copies on Btrfs](bench/medium-copy.json), `btree` won five rounds but one 640 ms cycle put the total at 969 ms vs Git's 555 ms. [See every round and the optimizations we rejected.](bench/README.md#why-test-tuned-git-on-every-profile)
+**Two copy-only tests:** on [tmpfs](bench/tmpfs.json) `btree` took 363 ms vs Git's 391 ms. With [forced copies on Btrfs](bench/medium-copy.json), `btree` took 416 ms vs Git's 456 ms. [See the profiles and the optimizations we rejected.](bench/README.md#finding-the-bottleneck)
 
 **Tested on itself.** Eight concurrent worktrees built from one dirty checkout kept nine different edits to the same file isolated. The [dogfood test](tests/dogfood.py) rebuilt and ran `btree` inside one of them. A separate stress run registered **80 worktrees in groups of 16**, mixing adds and conversions. Another checked **5,250 file hashes and link counts** across SHA-1 and SHA-256 repositories.
 
@@ -53,14 +53,14 @@ btree wt list                                   # visible to Git and your IDE
 
 | Command | At creation | After edits | Median creation² |
 | --- | ---: | ---: | ---: |
-| `btree add PATH --linked` | 0 B | 64 KiB | 116 ms |
-| `btree add PATH` | 0 B | 64 KiB | 138 ms |
-| `btree wt add --detach PATH` | 0 B | 64 KiB | 595 ms |
-| `git worktree add --detach PATH` | 64 MiB | 64 MiB | 261 ms |
+| `btree add PATH --linked` | 0 B | 64 KiB | 60 ms |
+| `btree add PATH` | 0 B | 64 KiB | 81 ms |
+| `btree wt add --detach PATH` | 0 B | 64 KiB | 598 ms |
+| `git worktree add --detach PATH` | 64 MiB | 64 MiB | 284 ms |
 
 ² Separate four-round storage run, timed to command exit. The table measures exclusive **working-file extents**. Git files added another 8 KiB per checkout. Btrfs metadata and inline data aren't counted. **0 B does not mean a free checkout.** Editors that replace whole files may allocate more.
 
-- **Compared with the [previous build](https://github.com/hffmnnj/bloodtrees/commit/9d06084cd0b98407b77d716b1020630139cc1245):** in the paired run, median linked creation fell from 139 to 116 ms. Independent creation went from 154 to 138 ms.
+- **Compared with the [previous build](https://github.com/hffmnnj/bloodtrees/commit/9999c617bd0ae035e3bc4648a71208ff2524b7e1):** the paired storage run was nearly unchanged. Median linked creation went from 60.3 to 59.9 ms and independent creation from 80.5 to 80.7 ms. The [separate tracing run](bench/README.md#finding-the-bottleneck) showed larger gains on new branches and large files.
 - **Why is `wt add` slower?** It runs the full Git checkout, then compares and shares matching blocks. Use `add --linked` to share them from the start.
 - **Renames:** 16 MiB moved to new paths, **0 B** of exclusive file data in both clone-first modes.
 - **Different revisions:** two files differed by 260 KiB. Git allocated 2 MiB; both clone-first modes used **260 KiB**.
