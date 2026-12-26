@@ -411,6 +411,42 @@ class JourneyTests(unittest.TestCase):
         self.assertEqual(self._git(dest, "status", "--porcelain"), "")
         self.assertTrue(any(row.startswith("S ") for row in self._git(dest, "ls-files", "-t").splitlines()))
 
+    @unittest.skipUnless(sys.platform.startswith("linux") and shutil.which("flock"), "Linux registration lock")
+    def test_registration_is_exclusive_across_linked_callers_but_not_checkout(self):
+        # A second worktree add can read the first one's unfinished commondir.
+        # Probe exclusion from a separate process, also when started in a sibling.
+        guard = self.source / ".git/bloodtrees-register"
+        wrapper = self.scratch / "bin/git"
+        write_file(wrapper, b"""#!/bin/sh
+set -eu
+if [ "$1" = worktree ] && [ "$2" = add ]; then
+    if [ ! -f "$GUARD" ] || flock -n "$GUARD" true; then echo "unguarded registration" >&2; exit 71; fi
+    if [ "$REJECT" = yes ]; then echo "registration interrupted" >&2; exit 72; fi
+    echo add >> "$PROBE"
+elif [ "$1" = read-tree ]; then
+    flock -n "$GUARD" true || exit 73
+    echo read >> "$PROBE"
+fi
+exec "$REAL_GIT" "$@"
+""")
+        wrapper.chmod(0o755)
+        probe = self.scratch / "lock-events"
+        env = dict(self.env, REAL_GIT=self.git_bin, GUARD=str(guard), PROBE=str(probe),
+                   REJECT="yes", PATH=f"{wrapper.parent}:{self.env['PATH']}")
+        rejected = self._bt_proc(self.source, "add", self.scratch / "rejected", "--linked", env=env)
+        self.assertNotEqual(rejected.returncode, 0)
+        self.assertIn("registration interrupted", rejected.stderr)
+        env["REJECT"] = "no"
+        caller = self.source
+        for name in ("first", "second"):
+            dest = self.scratch / name
+            result = self._bt_proc(caller, "add", dest, "--linked", env=env)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(self._git(dest, "status", "--porcelain"), "")
+            caller = dest
+        self.assertEqual(probe.read_text().splitlines(), ["add", "read", "add", "read"])
+        self.assertEqual(guard.stat().st_size, 0)
+
     @unittest.skipUnless(sys.platform.startswith("linux"), "Linux grouped clones")
     def test_verified_index_keeps_git_objects_and_detects_edits(self):
         import struct

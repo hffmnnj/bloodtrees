@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Black-box integration tests for `bloodtrees convert` in disposable Git fixtures."""
 import os, subprocess, sys, tempfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 POSIX = os.name == "posix"
@@ -157,6 +158,34 @@ def run(primary, linked, root):
     assert git(converted, "symbolic-ref", "--short", "HEAD") == "fresh" and state(converted) == staged
     private_modes(converted)
     assert git(primary, "status", "--porcelain=v1", "--untracked-files=all") == ""
+
+    # Shared write-tree input, shared worktree registry, different callers.
+    before = worktrees(primary)
+    def another(i):
+        target = root / f"parallel {i}"
+        caller = primary if i % 2 else linked
+        if i < 4:
+            check(bt(standalone, "convert", "--to", "worktree", str(target),
+                     "--repo", str(caller), "--detach", "--apply"))
+            assert state(target) == staged
+        else:
+            check(bt(caller, "add", str(target), "--linked"))
+            assert git(target, "rev-parse", "HEAD") == git(caller, "rev-parse", "HEAD")
+            assert not git(target, "status", "--porcelain")
+        assert common_dir(target) == common_dir(primary)
+        return target
+    with ThreadPoolExecutor(8) as workers:
+        added = set(workers.map(another, range(8)))
+    assert worktrees(primary) == before | added
+    assert state(standalone) == staged and state(linked) == src
+    if sys.platform.startswith("linux"):
+        import fcntl
+        with (primary / ".git/bloodtrees-register").open("r+b") as guard:
+            fcntl.flock(guard, fcntl.LOCK_EX)
+            copy = root / "independent while registering"
+            check(bt(primary, "convert", "--to", "standalone", str(copy), "--apply"))
+            assert state(copy) == state(primary)
+        assert (primary / ".git/bloodtrees-stage").stat().st_size == 0
     print("convert integration tests passed")
 def main():
     global BINARY

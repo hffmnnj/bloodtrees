@@ -143,6 +143,8 @@ The link is for the CLI only. Editable checkout files are never hardlinked. A ZI
 
 `btree worktree` and `btree wt` forward the original arguments, streams and exit code to your installed Git. `btree git` accepts the full Git command line, including `-C` and `-c`. Set `BLOODTREES_MODE=worktree` to use `btree` itself in place of `git worktree`.
 
+**Running several agents?** `btree add --linked` and linked conversions coordinate registration across sibling checkouts. The file checkout work still runs in parallel. Native Git and `btree wt` don't participate in this lock. Avoid mixing the two registration paths at the same time.
+
 <details>
 <summary>Keep typing git worktree</summary>
 

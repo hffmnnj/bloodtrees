@@ -21,7 +21,7 @@ priv fn duplicate(src: str, dest: str, mode: u16, verify: bool) -> bool needs { 
     }
 }
 
-priv bundle Shell = { std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Stdio }
+priv bundle Shell = { std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Stdio, std.sys.Clock }
 
 priv struct Problem { message: str }
 

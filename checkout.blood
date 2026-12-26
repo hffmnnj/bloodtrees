@@ -614,20 +614,39 @@ priv fn list_tree(repo: str, oid: str, volume: i32, sparse: bool) -> Option<str>
     .Some(git(repo, ["ls-tree", flags, oid.clone()])?)
 }
 
-priv fn prepare(source: str, dest: str, tip: Tip, fresh: bool, opt: Add, volume: i32) -> Prepared
+// Concurrent Git registrations can observe an empty commondir while
+// another worktree is being added. Lock one stable inode in the common
+// directory, including for callers in sibling worktrees. Never unlink it.
+priv fn checkout_lock(admin: str, name: str, operation: str) -> std.os.Fd
+    needs { std.sys.Fs, std.sys.Clock } fails { Problem, std.sys.IoError } {
+    let lock = std.sys.Fs.open(std.path.join(admin, name), .ReadWriteCreateNoFollow)?
+    errdefer std.sys.Fs.close_quiet(move lock)
+    let start = std.sys.Clock.now()
+    loop {
+        std.sys.Fs.lock(lock, .ExclusiveNonBlocking) catch {
+            std.sys.IoError { kind: .WouldBlock, .. } => {
+                // A reference-transaction hook can call back into us.
+                if std.sys.Clock.now() - start >= 15000000000 {
+                    fail Problem { message: "$operation is busy: $admin" }
+                }
+                std.sys.Clock.sleep(std.time.Duration { ns: 1000000 })
+                continue
+            },
+            _ => ?,
+        }
+        return move lock
+    }
+}
+
+priv fn registration_lock(common: str) -> std.os.Fd needs { Shell } fails { Problem, std.sys.IoError } {
+    checkout_lock(common, "bloodtrees-register", "worktree registration")?
+}
+
+priv fn prepare(dest: str, tip: Tip, opt: Add, volume: i32, move listing: Option<str>) -> Prepared
     needs { Shell, std.tasks.Tasks } fails { Problem, std.sys.IoError } {
-    let tree: Option<str> = .None
-    if opt.linked {
-        let (_, listing) = all {
-            register_empty(source, dest, tip, fresh)?,
-            list_tree(source, tip.oid, volume, !opt.cones.is_empty())?
-        }
-        tree = listing
-        if std.sys.Fs.stat(std.path.join(dest, ".git"))?.kind != .File {
-            fail Problem { message: "expected a registered worktree at $dest" }
-        }
-    } else {
-        independent(source, dest, tip)?
+    let tree = listing
+    if opt.linked && std.sys.Fs.stat(std.path.join(dest, ".git"))?.kind != .File {
+        fail Problem { message: "expected a registered worktree at $dest" }
     }
     // read-tree uses the pinned object, never a possibly moving branch.
     // It only initializes this new checkout's index. No working files
@@ -760,19 +779,21 @@ priv fn outside(source: str, dest: str) -> bool needs { std.sys.Fs } fails { std
     true
 }
 
-priv struct SourceInfo { path: str, alternates: str, oid: str }
+priv struct SourceInfo { path: str, common: str, alternates: str, oid: str }
 
 priv fn source_info(rev: str) -> SourceInfo needs { Shell } fails { Problem, std.sys.IoError } {
-    let info = git(".", ["rev-parse", "--show-toplevel", "--path-format=absolute", "--git-path",
+    let info = git(".", ["rev-parse", "--show-toplevel", "--path-format=absolute", "--git-common-dir", "--git-path",
                          "objects/info/alternates", "--verify", "--end-of-options", "$rev^{commit}"])?.split("\n")
-    if info.len() == 4 && info[3].is_empty() {
-        return SourceInfo { path: std.sys.Fs.resolve(info[0])?, alternates: info[1].clone(), oid: info[2].clone() }
+    if info.len() == 5 && info[4].is_empty() {
+        return SourceInfo { path: std.sys.Fs.resolve(info[0])?, common: info[1].clone(),
+                            alternates: info[2].clone(), oid: info[3].clone() }
     }
     // An embedded newline in a repository path needs separate queries.
     let path = root()?
+    let common = git_path(path, ["rev-parse", "--path-format=absolute", "--git-common-dir"])?
     let alternates = git_path(path, ["rev-parse", "--path-format=absolute", "--git-path", "objects/info/alternates"])?
     let oid = git(path, ["rev-parse", "--verify", "--end-of-options", "$rev^{commit}"])?.trim()
-    SourceInfo { path, alternates, oid }
+    SourceInfo { path, common, alternates, oid }
 }
 
 priv fn volume_type(path: str) -> i32 needs { Extents } {
@@ -780,6 +801,23 @@ priv fn volume_type(path: str) -> i32 needs { Extents } {
         let dir = std.ffi.CStr.from_str(path) catch { std.Malformed { .. } => return 1 }
         Extents.volume(dir)
     }
+}
+
+priv fn start_checkout(source: str, dest: str, tip: Tip, opt: Add, fresh: bool) -> (u64, i32, Option<str>)
+    needs { Shell, Extents, std.tasks.Tasks } fails { Problem, std.sys.IoError } {
+    std.sys.Fs.create_dir_mode(dest, 0o700)?
+    errdefer std.sys.Stdio.eprintln("bloodtrees: checkout setup failed; inspect the unfinished destination before retrying")
+    let dev = std.sys.Fs.stat(dest)?.dev
+    let volume = if opt.copy || std.sys.Fs.stat(source)?.dev != dev { 0 } else { volume_type(dest) }
+    if !opt.linked {
+        independent(source, dest, tip)?
+        return (dev, volume, .None)
+    }
+    let (_, tree) = all {
+        register_empty(source, dest, tip, fresh)?,
+        list_tree(source, tip.oid, volume, !opt.cones.is_empty())?
+    }
+    (dev, volume, tree)
 }
 
 priv fn add(opt: Add) needs { Shell, Extents, std.tasks.Tasks } fails { Problem, std.sys.IoError } {
@@ -797,13 +835,17 @@ priv fn add(opt: Add) needs { Shell, Extents, std.tasks.Tasks } fails { Problem,
     }
     if std.sys.Fs.exists(info.alternates)? { fail Problem { message: "source borrows its Git objects; use a self-contained clone" } }
     let tip = Tip { oid: oid.clone(), branch: opt.branch.clone() }
-    let fresh = opt.linked && new_branch(source, opt.branch, oid)?
-    // mkdir, not a check-then-clone into a possibly occupied directory.
-    std.sys.Fs.create_dir_mode(dest, 0o700)?
+    let (dev, initial, listing) = if opt.linked {
+        let lock = registration_lock(info.common)?
+        defer std.sys.Fs.close_quiet(move lock)
+        let fresh = new_branch(source, opt.branch, oid)?
+        start_checkout(source, dest, tip, opt, fresh)?
+    } else {
+        start_checkout(source, dest, tip, opt, false)?
+    }
     errdefer std.sys.Stdio.eprintln("bloodtrees: creation failed; inspect the unfinished destination before retrying")
-    let dev = std.sys.Fs.stat(dest)?.dev
-    let volume = if opt.copy || std.sys.Fs.stat(source)?.dev != dev { 0 } else { volume_type(dest) }
-    let plan = prepare(source, dest, tip, fresh, opt, volume)?
+    let volume = initial
+    let plan = prepare(dest, tip, opt, volume, move listing)?
     let state = std.path.join(plan.admin, "bloodtrees")
     std.sys.Fs.create_dir_mode(state, 0o700)?
     if std.sys.Fs.stat(state)?.dev != dev ||

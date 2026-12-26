@@ -172,6 +172,15 @@ priv fn new_branch(primary: str, branch: str, oid: str) -> bool needs { Shell } 
     false
 }
 
+// Even a read of an unchanged staging area via write-tree can take
+// index.lock. Serialize those short reads by the source checkout's admin
+// directory, never holding that guard while registering the destination.
+priv fn staged_tree(source: str, admin: str) -> str needs { Shell } fails { Problem, std.sys.IoError } {
+    let lock = checkout_lock(admin, "bloodtrees-stage", "source index")?
+    defer std.sys.Fs.close_quiet(move lock)
+    git(source, ["write-tree"])?.trim()
+}
+
 priv fn convert(plan: Conversion) needs { Shell, Extents } fails { Problem, std.sys.IoError } {
     let source = root()?
     let dest = std.sys.Fs.resolve(plan.dest)?
@@ -187,7 +196,6 @@ priv fn convert(plan: Conversion) needs { Shell, Extents } fails { Problem, std.
         let _ = git(source, ["check-ref-format", "--branch", branch.clone()])?
     }
     let primary = if plan.linked { std.sys.Fs.resolve(plan.repo)? } else { source.clone() }
-    let fresh = false
     if plan.linked {
         let actual = git_path(primary, ["rev-parse", "--show-toplevel"])?
         if std.sys.Fs.stat(actual)?.file_id() != std.sys.Fs.stat(primary)?.file_id() || !outside(primary, dest)? {
@@ -196,7 +204,7 @@ priv fn convert(plan: Conversion) needs { Shell, Extents } fails { Problem, std.
         if git(primary, ["rev-parse", "--show-object-format"])? != git(source, ["rev-parse", "--show-object-format"])? {
             fail Problem { message: "source and primary use different Git object formats" }
         }
-        fresh = new_branch(primary, branch, oid)?
+        if !plan.apply { let _ = new_branch(primary, branch, oid)? }
     }
     let ignored = if plan.ignored { ignored_paths(source, source)? } else { "" }
     if plan.ignored && plan.linked && ignored_paths(primary, source)? != ignored {
@@ -213,11 +221,20 @@ priv fn convert(plan: Conversion) needs { Shell, Extents } fails { Problem, std.
     }
     // Record the real index as a tree, not a diff. This preserves partially
     // staged files and binary blobs without committing or stashing anything.
-    let tree = git(source, ["write-tree"])?.trim()
+    let source_admin = git_path(source, ["rev-parse", "--absolute-git-dir"])?
+    let tree = staged_tree(source, source_admin)?
     let tip_ref = Tip { oid: oid.clone(), branch: branch.clone() }
-    std.sys.Fs.create_dir_mode(dest, 0o700)?
-    errdefer std.sys.Stdio.eprintln("bloodtrees: conversion incomplete; original kept. Inspect the destination and Git worktree list before retrying.")
+    let created = false
+    errdefer {
+        if created { std.sys.Stdio.eprintln("bloodtrees: conversion incomplete; original kept. Inspect the destination and Git worktree list before retrying.") }
+    }
     if plan.linked {
+        let common = git_path(primary, ["rev-parse", "--path-format=absolute", "--git-common-dir"])?
+        let lock = registration_lock(common)?
+        defer std.sys.Fs.close_quiet(move lock)
+        let fresh = new_branch(primary, branch, oid)?
+        std.sys.Fs.create_dir_mode(dest, 0o700)?
+        created = true
         // Import only the requested commit and staged tree. No remote or
         // FETCH_HEAD update, tag import, branch reset, or automatic GC.
         let _ = git(primary, ["fetch", "--quiet", "--no-write-fetch-head", "--no-tags", "--no-auto-maintenance",
@@ -225,6 +242,8 @@ priv fn convert(plan: Conversion) needs { Shell, Extents } fails { Problem, std.
         register_empty(primary, dest, tip_ref, fresh)?
         let _ = checked_admin(dest, tip_ref.oid)?
     } else {
+        std.sys.Fs.create_dir_mode(dest, 0o700)?
+        created = true
         independent(source, dest, tip_ref)?
         if plan.ignored { copy_excludes(source, dest)? }
     }
@@ -238,7 +257,7 @@ priv fn convert(plan: Conversion) needs { Shell, Extents } fails { Problem, std.
        (plan.ignored && ignored_paths(dest, dest)? != ignored) {
         fail Problem { message: "HEAD, index or working status did not match; inspect both checkouts" }
     }
-    if git(source, ["rev-parse", "HEAD"])?.trim() != oid || git(source, ["write-tree"])?.trim() != tree ||
+    if git(source, ["rev-parse", "HEAD"])?.trim() != oid || staged_tree(source, source_admin)? != tree ||
        changes(source)? != status || !unchanged(files, snapshot(source, plan.ignored)?) {
         fail Problem { message: "the source changed during conversion" }
     }

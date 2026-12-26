@@ -73,7 +73,7 @@ The edit pass changes one aligned 4 KiB block in each of 16 files. It checks the
 
 ## Pool existing worktrees
 
-[Raw data](pool.json) · [Harness](pool.py) · [Safety checks](../tests/pool.py)
+[Raw data](pool.json) · [Measured revision](https://github.com/hffmnnj/bloodtrees/tree/80dfdb1e072fca4eb9cade0b39094af4472befc6) · [Harness](pool.py) · [Safety checks](../tests/pool.py)
 
 The fixture creates a primary checkout and three Git worktrees. Each branch moves eight 1 MiB files to a different directory, changes the header of another file, and has 16 small files in common with the primary. Two worktrees also contain a 4 KiB uncommitted edit each. The primary is switched back to a commit without the moved files or header variants.
 
@@ -141,5 +141,9 @@ The [first pipelined build](pre-recheck.json) won 7 of 10 totals and 47 of 60 ro
 ## Dogfooding and artwork
 
 Run the CLI against a fresh clone of the current commit with `python3 tests/dogfood.py ./bloodtrees /path/to/blood`. The test creates eight checkouts concurrently from a dirty source, checks independent edits to the same file, builds a new CLI inside a worktree, executes it, and checks cleanup against its preview. It retains the test clone and edits for inspection.
+
+This caught an intermittent failure when Git read another registration's still-empty `commondir`. Linked adds and conversions now take an advisory lock on `bloodtrees-register` in the common Git directory. Conversions use a separate `bloodtrees-stage` lock in the source Git admin directory because `write-tree` can take `index.lock` even when the staged files haven't changed.
+
+The empty coordination files stay in place; the open handles hold the locks. A busy caller waits up to 15 seconds. [Registration checks](../tests/journey.py) verify that a failed registration releases the lock before the next add and that `read-tree` runs outside it. [Conversion tests](../tests/convert.py) mix simultaneous adds and conversions from the same staged source.
 
 `ldc2 -run art/draw.d` rebuilds the static illustrations. `ldc2 -run art/field.d` draws the [field test](../art/field.svg) and [tuned Git comparison](../art/parallel.svg) from the eight Btrfs races. `bash art/replay.sh` renders the recorded race with LDC, librsvg and FFmpeg. It reads `bench/race.json`, writes `art/race.gif` and prints the location of the individual frames.
