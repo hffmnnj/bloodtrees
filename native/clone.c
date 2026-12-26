@@ -89,6 +89,7 @@ int bt_clone(const char *from, const char *to, int mode, int verify) {
 #include <linux/magic.h>
 #include <linux/openat2.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
 #include <sys/syscall.h>
@@ -351,6 +352,56 @@ static int64_t pool_private(struct donor donors[2], int dst, const struct stat *
 }
 #endif
 
+// Write only to an unnamed inode. No name, even a raced hard link, can
+// redirect a patch into a live file. Git will verify the linked result.
+int64_t bt_delta(const char *from, const char *dir, const char *name, int mode,
+                 const unsigned char *blob, size_t len) {
+#if defined(__linux__)
+    struct stat st;
+    int in = pool_open(from, 0, &st);
+    if (in < 0) return 0;
+    int64_t matched = 0;
+    struct open_how how = {
+        .flags = O_DIRECTORY | O_CLOEXEC | O_RDONLY, .resolve = RESOLVE_NO_SYMLINKS
+    };
+    int parent = syscall(SYS_openat2, AT_FDCWD, dir, &how, sizeof(how));
+    int out = parent < 0 ? -1 : openat(parent, ".", O_TMPFILE | O_RDWR | O_CLOEXEC, mode & 0777);
+    if (out >= 0 && st.st_size == (off_t)len && !ioctl(out, FICLONE, in)) {
+        unsigned char buf[8 * pool_block];
+        size_t start = 0;
+        for (size_t pos = 0; pos < len; pos += sizeof buf) {
+            size_t n = len - pos < sizeof buf ? len - pos : sizeof buf;
+            if (pread(in, buf, n, pos) != (ssize_t)n) { matched = 0; break; }
+            for (size_t i = 0; i < n; i += pool_block) {
+                size_t size = n - i < pool_block ? n - i : pool_block;
+                if (memcmp(buf + i, blob + pos + i, size)) continue;
+                // Flush a contiguous span of differences at the next
+                // match. Unrelated files fall back without a single write.
+                size_t diff = pos + i - start;
+                if (diff && pwrite(out, blob + start, diff, start) != (ssize_t)diff) {
+                    matched = -1;
+                    goto done;
+                }
+                matched += size;
+                start = pos + i + size;
+            }
+        }
+        if (matched && start < len && pwrite(out, blob + start, len - start, start) != (ssize_t)(len - start))
+            matched = -1;
+        if (matched > 0 && linkat(out, "", parent, name, AT_EMPTY_PATH))
+            matched = errno == EEXIST ? -1 : 0;
+    }
+done:
+    if (out >= 0 && close(out)) matched = -1;
+    if (parent >= 0) close(parent);
+    close(in);
+    return matched;
+#else
+    (void)from; (void)dir; (void)name; (void)mode; (void)blob; (void)len;
+    return 0;
+#endif
+}
+
 // A streaming FNV-1a hint partitions dependency versions, even when
 // filenames change. A collision cannot authorize a remap: pool_extent
 // still checks real blocks before the kernel's independent comparison.
@@ -412,25 +463,51 @@ int64_t bt_pool(const char *primary, const char *peer, const char *to,
 
 #if defined(__linux__)
 
-// Compare large regions first. A dense patch near the start must not spend
-// the entire budget before we even try the rest of the file. Each window
-// costs one request when identical and at most 127 when unrelated.
+enum { window_blocks = 4096, window_bytes = window_blocks * pool_block };
+struct match { uint16_t start, blocks; };
+
+static int longest_first(const void *a, const void *b) {
+    return ((const struct match *)b)->blocks - ((const struct match *)a)->blocks;
+}
+
+// Try one kernel request for a whole window. On a miss, scan once and
+// submit just the matching runs. A binary split can spend all its requests
+// finding differences without sharing anything, even at 98% similarity.
 static int64_t share_window(int src, int dst, uint64_t off, uint64_t len) {
-    enum { budget = 127 };
-    struct range { uint64_t start, size; } queue[budget];
-    queue[0] = (struct range){off, len};
-    unsigned count = 1;
+    int64_t whole = compare_range(src, dst, off, len);
+    if (whole || len <= pool_block) return whole;
+    // Even an alternating sequence has at most this many matching runs.
+    struct match runs[window_blocks / 2];
+    unsigned count = 0;
+    unsigned char a[8 * pool_block], b[sizeof a];
+    for (uint64_t pos = 0; pos < len; pos += sizeof a) {
+        size_t n = len - pos < sizeof a ? len - pos : sizeof a;
+        if (pread(src, a, n, off + pos) != (ssize_t)n ||
+            pread(dst, b, n, off + pos) != (ssize_t)n) return -1;
+        for (size_t i = 0; i < n; i += pool_block) {
+            size_t size = n - i < pool_block ? n - i : pool_block;
+            if (memcmp(a + i, b + i, size)) continue;
+            uint16_t block = (pos + i) / pool_block;
+            if (count && runs[count - 1].start + runs[count - 1].blocks == block)
+                runs[count - 1].blocks++;
+            else
+                runs[count++] = (struct match){block, 1};
+        }
+    }
+    // Keep the existing 127-ioctl ceiling per 16 MiB. Prefer long runs
+    // over isolated blocks. Only FIDEDUPERANGE can authorize the remap.
+    if (count > 126) {
+        qsort(runs, count, sizeof *runs, longest_first);
+        count = 126;
+    }
     int64_t total = 0;
     for (unsigned i = 0; i < count; i++) {
-        struct range r = queue[i];
-        int64_t n = compare_range(src, dst, r.start, r.size);
+        uint64_t start = runs[i].start * pool_block;
+        uint64_t size = runs[i].blocks * pool_block;
+        if (size > len - start) size = len - start;
+        int64_t n = compare_range(src, dst, off + start, size);
         if (n < 0) return -1;
         total += n;
-        if (n || r.size <= 4096 || count + 2 > budget) continue;
-        uint64_t mid = ((r.size / 2 + 4095) / 4096) * 4096;
-        if (mid >= r.size) continue;
-        queue[count++] = (struct range){r.start, mid};
-        queue[count++] = (struct range){r.start + mid, r.size - mid};
     }
     return total;
 }
@@ -449,9 +526,8 @@ int64_t bt_dedupe(const char *from, const char *to, uint64_t dev, uint64_t inode
         uint64_t size = a.st_size < b.st_size ? a.st_size : b.st_size;
         if (a.st_size != b.st_size) size &= ~4095ULL;
         total = 0;
-        const uint64_t chunk = 16 * 1024 * 1024;
-        for (uint64_t off = 0; off < size; off += chunk) {
-            int64_t n = share_window(src, dst, off, size - off < chunk ? size - off : chunk);
+        for (uint64_t off = 0; off < size; off += window_bytes) {
+            int64_t n = share_window(src, dst, off, size - off < window_bytes ? size - off : window_bytes);
             if (n < 0) {
                 total = -1;
                 break;

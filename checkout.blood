@@ -60,7 +60,7 @@ priv struct Entry {
     oid: str
     executable: bool
     binary: bool
-    small: bool = false
+    blob_size: u64 = 2048
 }
 
 @derive(Copy)
@@ -97,7 +97,7 @@ priv fn tree_entry(row: str, oid_len: u64) -> Option<Entry> {
     if !relative_name(name) { return .None }
     let size = if tab == end { 2048 } else { std.num.parse_u64(row[end..tab].trim()) ?? 2048 }
     .Some(Entry { path: name, oid: row[12..end].clone(), executable: row.starts_with("100755 "),
-                  binary: false, small: size < 2048 })
+                  binary: false, blob_size: size })
 }
 
 // Git validates the index before this point. A tab, newline, or leading
@@ -188,6 +188,7 @@ priv fn other_path(source: str, oid: str, mut seed: Seed) -> str needs { std.sys
 priv struct Candidate {
     job: u64
     info: std.sys.Stat
+    discarded: bool = false
 }
 
 priv struct CloneJob {
@@ -421,6 +422,68 @@ priv fn stage_verified(dest: str, state: str, batch: Vec<Entry>, jobs: Vec<Clone
     Verified { files, hashes, raw: seed.raw }
 }
 
+// A Git checkout followed by deduplication first allocates the whole
+// blob. Instead patch just the differing blocks of an unnamed clone.
+priv fn delta_candidate(state: str, e: Entry, job: CloneJob) -> u64
+    needs { Extents, std.sys.Process } fails { Problem, std.sys.IoError } {
+    let cmd = std.sys.command("git")
+    cmd.cwd = state.clone()
+    cmd.args = ["cat-file", "blob", e.oid.clone()]
+    let blob = std.sys.run_bytes(cmd, e.blob_size)?
+    if blob.truncated || blob.status != .Code(0) || blob.stdout.len() != e.blob_size {
+        fail Problem { message: "unexpected Git blob for ${e.path}" }
+    }
+    provide { std.mem.Arena } {
+        let a = std.ffi.CStr.from_str(job.from) catch { std.Malformed { .. } => return 0 }
+        let dir = std.ffi.CStr.from_str(std.path.parent(job.temp) ?? "") catch { std.Malformed { .. } => return 0 }
+        let name = std.ffi.CStr.from_str(std.path.file_name(job.temp) ?? "") catch { std.Malformed { .. } => return 0 }
+        let shared = Extents.delta(a, dir, name, job.mode.to_i32(), blob.stdout.view_of())
+        if shared < 0 { fail Problem { message: "could not stage changed file: ${e.path}" } }
+        shared.to_u64()
+    }
+}
+
+// Limit blob capture to one file at a time, and hash all the new private
+// copies together. The ordinary publication pass checks the stamps again.
+priv fn patch_misses(state: str, batch: Vec<Entry>, jobs: Vec<CloneJob>, mut verified: Verified) -> u64
+    needs { std.sys.Process, std.sys.Fs, Extents, std.tasks.Tasks } fails { Problem, std.sys.IoError } {
+    let patched: Vec<Candidate> = []
+    let indices: Vec<u64> = []
+    let total: u64 = 0
+    for j in 0..verified.files.len() {
+        let f = verified.files[j]
+        let job = jobs[f.job]
+        let e = batch[job.index]
+        if verified.hashes[j] == e.oid || job.moved || e.blob_size != f.info.len ||
+           e.blob_size < 262144 || e.blob_size > 16777216 { continue }
+        if std.sys.Fs.stat(job.temp)? != f.info { fail Problem { message: "candidate changed: ${e.path}" } }
+        std.sys.Fs.remove(job.temp)?
+        let shared = delta_candidate(state, e, job)?
+        if shared == 0 {
+            // No replacement exists. Leave this path to Git.
+            verified.files[j].discarded = true
+            continue
+        }
+        let info = std.sys.Fs.stat(job.temp)?
+        if info.kind != .File || info.nlink != 1 || info.len != e.blob_size || info.mode != f.info.mode {
+            fail Problem { message: "unsafe patched candidate: ${e.path}" }
+        }
+        total += shared
+        patched.push(Candidate { job: f.job, info })
+        indices.push(j)
+    }
+    if !patched.is_empty() {
+        let hashes = verify_candidates(state, patched, jobs)?
+        for i in 0..patched.len() {
+            let e = batch[jobs[patched[i].job].index]
+            if hashes[i] != e.oid { fail Problem { message: "failed to verify patched candidate: ${e.path}" } }
+            verified.files[indices[i]] = patched[i].clone()
+            verified.hashes[indices[i]] = hashes[i].clone()
+        }
+    }
+    total
+}
+
 // Stage candidates privately. Compare the clone, not its potentially
 // changing source, with the requested blob. Nothing from a dirty source
 // reaches the new working tree until Git confirms its exact object ID.
@@ -457,19 +520,23 @@ priv fn clone_batch(source: str, dest: str, state: str, batch: Vec<Entry>, last:
     }
     if !names.is_empty() { seed.wrote_paths = true }
     if !raw || !verified.raw { seed.raw = false }
+    if attr_free && !auto && !crlf {
+        seed.totals.partial_bytes += patch_misses(state, batch, jobs, mut verified)?
+    }
     let files = verified.files
     let expected = folders.len()
     for j in 0..files.len() {
         let file = files[j]
         let job = jobs[file.job]
         let e = batch[job.index]
-        let current = std.sys.Fs.stat(job.temp)?
-        if current != file.info { fail Problem { message: "candidate changed during verification: ${e.path}" } }
+        if !file.discarded && std.sys.Fs.stat(job.temp)? != file.info {
+            fail Problem { message: "candidate changed during verification: ${e.path}" }
+        }
         if verified.hashes[j] != e.oid {
             if std.os.target() == .Linux && !job.moved && file.info.len > 4096 {
                 seed.mismatches.push(e.path.clone())
             }
-            std.sys.Fs.remove(job.temp)?
+            if !file.discarded { std.sys.Fs.remove(job.temp)? }
             continue
         }
         if job.folder is .Some(k) { folders[k].verified += 1 }
@@ -733,7 +800,7 @@ priv fn populate(source: str, dest: str, state: str, volume: i32, plan: Prepared
         let entry = if use_tree { tree_entry(row, oid_len) } else { parse_entry(row, with_eol) }
         let .Some(e) = entry else { continue }
         if e.path.len() > 4096 { continue }
-        if copy || (e.small && rows.len() > 256) {
+        if copy || (e.blob_size < 2048 && rows.len() > 256) {
             seed.git_paths.push(e.path.clone())
             continue
         }
