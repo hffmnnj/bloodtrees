@@ -72,7 +72,9 @@ priv fn pool_batch(files: Vec<PoolFile>, apply: bool, mut result: Sharing)
 
 priv fn pool_index(path: str) -> Vec<Entry> needs { std.sys.Process } fails { Problem, std.sys.IoError } {
     let entries: Vec<Entry> = []
-    let rows = git(path, ["--no-optional-locks", "-c", "core.fsmonitor=false", "ls-files", "-stz"])?.split("\0")
+    // A collapsed directory has no working files to compare. Let Git
+    // report its single skip-worktree entry instead of expanding it.
+    let rows = git(path, ["--no-optional-locks", "-c", "core.fsmonitor=false", "ls-files", "-stz", "--sparse"])?.split("\0")
     for row in rows {
         if parse_entry(row, false) is .Some(e) { entries.push(e) }
     }

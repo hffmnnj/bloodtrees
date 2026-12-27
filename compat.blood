@@ -94,7 +94,7 @@ priv fn compare_batch(base: str, dest: str, paths: Vec<str>, mut report: Sharing
 priv fn compact_tree(base: str, dest: str, apply: bool) -> Sharing
     needs { Shell, Extents, std.tasks.Tasks } fails { Problem, std.sys.IoError } {
     let report = Sharing {}
-    let rows = git(dest, ["ls-files", "-stz"])?.split("\0")
+    let rows = git(dest, ["ls-files", "-stz", "--sparse"])?.split("\0")
     let pending: Vec<str> = []
     for row in rows {
         let .Some(e) = parse_entry(row, false) else { continue }

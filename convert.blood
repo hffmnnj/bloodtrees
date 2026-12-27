@@ -44,7 +44,7 @@ priv fn check_index(source: str) needs { Shell } fails { Problem, std.sys.IoErro
             fail Problem { message: "finish the active Git operation first ($file)" }
         }
     }
-    for row in git(source, ["ls-files", "-svz"])?.split("\0") {
+    for row in git(source, ["ls-files", "-svz", "--sparse"])?.split("\0") {
         if !row.is_empty() && (!row.starts_with("H ") || row.starts_with("H 160000 ")) {
             fail Problem { message: "conversion requires a full, merged index without submodules or hidden entries" }
         }
