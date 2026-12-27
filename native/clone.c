@@ -887,9 +887,9 @@ static int pack_bound(struct pack_names names, int actual, const struct stat *st
     return 1;
 }
 
-static int pack_input(struct pack_names names, struct stat *st) {
+static int pack_input(struct pack_names names, struct stat *st, int writable) {
     if (!names.path || !names.twin) return -1;
-    int fd = pool_open_count(names.path, 0, st, *names.twin ? 2 : 1);
+    int fd = pool_open_count(names.path, writable, st, *names.twin ? 2 : 1);
     if (fd >= 0 && !pack_bound(names, fd, st)) { close(fd); return -1; }
     return fd;
 }
@@ -1010,11 +1010,11 @@ int bt_pack_available(void) {
 #if defined(__linux__)
 // A nonnegative result owns an open descriptor. -2 is a routine skip
 // during discovery, but a changed candidate when revisiting a plan.
-// -3 identifies a compressed donor and is never accepted for writes.
-static int pack_open(struct pack_names names, uint64_t dev, uint64_t inode, uint64_t size, struct stat *st, int discover) {
+static int pack_candidate(struct pack_names names, uint64_t dev, uint64_t inode, uint64_t size,
+                          struct stat *st, int writable) {
     if (!inode || size < pack_unit || size > pack_max) return -1;
     struct statfs fs;
-    int fd = pack_input(names, st);
+    int fd = pack_input(names, st, writable);
     if (fd < 0) return -1;
     int result = -1;
     if (st->st_dev != dev || st->st_ino != inode || (uint64_t)st->st_size != size || fstatfs(fd, &fs) ||
@@ -1023,10 +1023,19 @@ static int pack_open(struct pack_names names, uint64_t dev, uint64_t inode, uint
     unsigned flags = 0;
     if (ioctl(fd, FS_IOC_GETFLAGS, &flags)) goto done;
     if (flags & (FS_NOCOW_FL | FS_IMMUTABLE_FL | FS_APPEND_FL | FS_NOCOMP_FL)) { result = -2; goto done; }
+    return fd;
+done:
+    return close(fd) ? -1 : result;
+}
+
+// -3 identifies a compressed donor. The ordinary compression pass
+// must never replace an existing compressed mapping.
+static int pack_open(struct pack_names names, uint64_t dev, uint64_t inode, uint64_t size, struct stat *st, int discover) {
+    int fd = pack_candidate(names, dev, inode, size, st, 0);
+    if (fd < 0) return fd;
     int64_t mapped = pack_map(fd, 0, size, discover ? pack_discover : pack_private, NULL);
     if (!mapped) return fd;
-    if (mapped != -1) result = mapped == -3 ? -3 : -2;
-done:
+    int result = mapped == -1 || mapped == -3 ? (int)mapped : -2;
     return close(fd) ? -1 : result;
 }
 
@@ -1051,7 +1060,7 @@ static int pack_equal(int source, int fd, off_t pos, off_t end) {
 static int pack_peer(int fd, const struct stat *st, struct pack_names names, uint64_t inode,
                      const uint64_t *prior, const struct pack_names *apply_to) {
     struct stat s;
-    int source = pack_input(names, &s);
+    int source = pack_input(names, &s, 0);
     if (source < 0) return -1;
     int result = -1;
     uint64_t times[4];
@@ -1071,6 +1080,190 @@ done:
     return close(source) ? -1 : result;
 }
 #endif
+
+// Segments are *already* compressed. Match only whole, aligned 128 KiB
+// extents at equal file offsets. Sharing a fragment could keep the old
+// allocation alive while also introducing a reference to a second one.
+uint64_t bt_segments_root(const char *root) {
+#if defined(__linux__)
+    int fd = open_source(AT_FDCWD, root, O_PATH | O_DIRECTORY | O_CLOEXEC);
+    if (fd < 0) return 0;
+    uint64_t mount = pack_mount(fd);
+    return close(fd) ? 0 : mount;
+#else
+    (void)root;
+    return 0;
+#endif
+}
+
+#if defined(__linux__)
+static int segment_bound(int fd, struct pack_names names, const struct stat *st, uint64_t mount) {
+    if (!pack_unchanged(fd, st) || pack_mount(fd) != mount) return 0;
+    if (*names.twin) return pack_bound(names, fd, st);
+    int current = open_source(AT_FDCWD, names.path, O_PATH | O_CLOEXEC);
+    if (current < 0) return 0;
+    int ok = pack_unchanged(current, st) && pack_mount(current) == mount;
+    return !close(current) && ok;
+}
+
+// FIEMAP can join adjacent mappings even for separate compressed units.
+// Query just the first byte to see the underlying length, rather than
+// assuming that a longer mapping is safely divisible at this boundary.
+static int isolated_unit(int fd, uint64_t off, unsigned flags) {
+    _Alignas(struct fiemap) unsigned char buf[sizeof(struct fiemap) + sizeof(struct fiemap_extent)] = {0};
+    struct fiemap *map = (void *)buf;
+    map->fm_start = off;
+    map->fm_length = map->fm_extent_count = 1;
+    if (ioctl(fd, FS_IOC_FIEMAP, map)) return -1;
+    const struct fiemap_extent *e = map->fm_extents;
+    return map->fm_mapped_extents == 1 && e->fe_logical == off && e->fe_length == pack_unit &&
+        (e->fe_flags & ~FIEMAP_EXTENT_LAST) == (flags & ~FIEMAP_EXTENT_LAST);
+}
+
+// Hash four independent lanes so that one multiply doesn't stall
+// the next. Every byte participates, even in mostly zero-filled data.
+static uint64_t unit_hint(uint64_t seed, const unsigned char *data) {
+    uint64_t lane[4] = { seed, seed + 1, seed + 2, seed + 3 };
+    for (size_t i = 0; i < pack_unit; i += sizeof lane) {
+        for (size_t j = 0; j < 4; j++) {
+            uint64_t word;
+            memcpy(&word, data + i + j * sizeof word, sizeof word);
+            uint64_t v = lane[j] ^ word;
+            lane[j] = ((v << 27) | (v >> 37)) * UINT64_C(11400714819323198485);
+        }
+    }
+    return mix_bytes(seed, (const unsigned char *)lane, sizeof lane);
+}
+
+struct segment_probe {
+    uint64_t *keys;
+    uint64_t seed;
+    unsigned char block[pack_unit];
+};
+
+// Discovery fills a sparse hint vector (bit 0 = shared, zero = absent).
+// Revalidation instead requires contiguous, full extents in [start,end).
+// Never use a physical address or a fingerprint as proof of equality.
+static int segments(int fd, uint64_t start, uint64_t end, uint64_t size, int target, struct segment_probe *probe) {
+    enum { page = 64 };
+    _Alignas(struct fiemap) unsigned char buf[sizeof(struct fiemap) + page * sizeof(struct fiemap_extent)];
+    struct fiemap *map = (void *)buf;
+    int found = 0;
+    while (start < end) {
+        memset(buf, 0, sizeof buf);
+        map->fm_start = start;
+        map->fm_length = end - start;
+        map->fm_extent_count = page;
+        if (ioctl(fd, FS_IOC_FIEMAP, map) || map->fm_mapped_extents > page) return -1;
+        if (!map->fm_mapped_extents) break;
+        for (unsigned i = 0; i < map->fm_mapped_extents && start < end; i++) {
+            const struct fiemap_extent *e = &map->fm_extents[i];
+            uint64_t off = e->fe_logical;
+            if (off < start || !e->fe_length || e->fe_length > UINT64_MAX - off) return -1;
+            // A build can reserve space beyond EOF with KEEP_SIZE.
+            if (probe && (e->fe_flags & FIEMAP_EXTENT_UNWRITTEN)) {
+                start = off + e->fe_length;
+                continue;
+            }
+            if (off + e->fe_length > ((size + pool_block - 1) & ~(uint64_t)(pool_block - 1))) return -1;
+            int shared = !!(e->fe_flags & FIEMAP_EXTENT_SHARED);
+            unsigned flags = e->fe_flags & ~(FIEMAP_EXTENT_LAST | FIEMAP_EXTENT_SHARED);
+            uint64_t length = e->fe_length;
+            if (flags == FIEMAP_EXTENT_ENCODED && length > pack_unit &&
+                !(off % pack_unit) && off + pack_unit <= end) {
+                int full = isolated_unit(fd, off, e->fe_flags);
+                if (full < 0) return -1;
+                if (full) {
+                    length = pack_unit;
+                    map->fm_mapped_extents = i + 1;
+                }
+            }
+            int full = flags == FIEMAP_EXTENT_ENCODED && length == pack_unit &&
+                !(off % pack_unit) && off + length <= end;
+            if (!probe) {
+                if (!full || start != off || (target && shared)) return -1;
+            } else if (full) {
+                if (pread(fd, probe->block, pack_unit, off) != pack_unit) return -1;
+                uint64_t h = unit_hint(probe->seed ^ off, probe->block);
+                probe->keys[off / pack_unit] = (h & ~UINT64_C(1)) | 2 | shared;
+                found++;
+            }
+            start = off + length;
+        }
+    }
+    return probe ? found : start == end ? 1 : -1;
+}
+
+// Stamp: device, inode, size, checkout mount ID and both timestamps.
+static int segment_open(struct pack_names names, const uint64_t *id, int writable,
+                        struct stat *st, int revisit) {
+    if (!id[3]) return -1;
+    int fd = pack_candidate(names, id[0], id[1], id[2], st, writable);
+    if (fd < 0) return fd;
+    uint64_t times[4];
+    pack_times(st, times);
+    if (pack_mount(fd) != id[3] || (revisit && memcmp(times, id + 4, sizeof times))) {
+        close(fd);
+        return -1;
+    }
+    return fd;
+}
+#endif
+
+int bt_segments_scan(const char *path, const char *twin, uint64_t *id, size_t n, uint64_t scope,
+                     uint64_t *keys, size_t count) {
+#if defined(__linux__)
+    if (!path || !twin || n != 8 || !id || !keys || count != id[2] / pack_unit || scope > 1) return -1;
+    struct pack_names names = {path, twin, *twin ? id[3] : 0};
+    struct stat st;
+    int fd = segment_open(names, id, 0, &st, 0);
+    if (fd < 0) return fd == -2 ? 0 : -1;
+    pack_times(&st, id + 4);
+    struct segment_probe *probe = malloc(sizeof *probe);
+    if (!probe) { close(fd); return -1; }
+    probe->keys = keys;
+    probe->seed = id[0] ^ (scope << 63);
+    int found = segments(fd, 0, id[2], id[2], 0, probe);
+    free(probe);
+    if (!segment_bound(fd, names, &st, id[3])) found = -1;
+    return close(fd) ? -1 : found;
+#else
+    (void)path; (void)twin; (void)id; (void)n; (void)scope; (void)keys; (void)count;
+    return -1;
+#endif
+}
+
+int bt_segments_match(const char *src, const char *a, const uint64_t *from, size_t n,
+                      const char *dst, const char *b, const uint64_t *to, size_t m,
+                      uint64_t first, uint64_t count, int apply) {
+#if defined(__linux__)
+    if (!src || !dst || !a || !b || !from || !to || n != 8 || m != 8 || from[0] != to[0] ||
+        from[1] == to[1] || first >= pack_max / pack_unit || !count || count > 128 ||
+        (first + count) * pack_unit > from[2] || (first + count) * pack_unit > to[2] ||
+        (apply != 0 && apply != 1)) return -1;
+    struct pack_names source = {src, a, *a ? from[3] : 0}, dest = {dst, b, *b ? to[3] : 0};
+    struct stat old, current;
+    int input = segment_open(source, from, 0, &old, 1);
+    if (input < 0) return -1;
+    int out = segment_open(dest, to, apply, &current, 1);
+    if (out < 0) { close(input); return -1; }
+    uint64_t pos = first * pack_unit, end = pos + count * pack_unit;
+    int result = pack_equal(input, out, pos, end);
+    if (result == 1) {
+        if (segments(input, pos, end, from[2], 0, NULL) != 1 ||
+            segments(out, pos, end, to[2], 1, NULL) != 1 ||
+            !segment_bound(input, source, &old, from[3]) || !segment_bound(out, dest, &current, to[3]) ||
+            (apply && compare_range(input, out, pos, end - pos) != (int64_t)(end - pos))) result = -1;
+    }
+    if (!segment_bound(input, source, &old, from[3]) || !segment_bound(out, dest, &current, to[3])) result = -1;
+    if (close(out)) result = -1;
+    return close(input) ? -1 : result;
+#else
+    (void)src; (void)a; (void)from; (void)n; (void)dst; (void)b; (void)to; (void)m;
+    (void)first; (void)count; (void)apply;
+    return -1;
+#endif
+}
 
 // Anchor one name to the registered checkout, including on Git recheck.
 // pack_bound verifies that its twin resolves on this same mount.
@@ -1098,7 +1291,7 @@ int64_t bt_pack_hint(const char *path, const char *twin, uint64_t mount, uint64_
 #if defined(__linux__)
     struct stat st;
     struct pack_names names = {path, twin, mount};
-    int fd = pack_input(names, &st);
+    int fd = pack_input(names, &st, 0);
     if (fd < 0) return -1;
     int64_t result = st.st_dev == dev && st.st_ino == inode ? read_hint(fd, st.st_size) : -1;
     if (!pack_unchanged(fd, &st) || !pack_bound(names, fd, &st)) result = -1;

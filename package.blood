@@ -7,6 +7,7 @@ Package {
         symbols: ["bt_descriptor_limit", "bt_clone", "bt_source_lengths", "bt_delta_open", "bt_delta_write", "bt_delta_finish", "bt_delta_close",
                   "bt_dedupe", "bt_symlink", "bt_volume", "bt_publish", "bt_exact_count", "bt_pool", "bt_pool_hint", "bt_pool_volume",
                   "bt_can_zstd", "bt_zstd", "bt_pack_available", "bt_pack_local", "bt_pack_hint", "bt_pack_scan", "bt_pack_probe", "bt_pack_finish",
+                  "bt_segments_root", "bt_segments_scan", "bt_segments_match",
                   "bt_retire_output", "bt_clean_open", "bt_clean_close"]
         common: Link { c_sources: ["native/clone.c", "native/clean.c"] }
     }

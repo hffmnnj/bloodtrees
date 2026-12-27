@@ -1,0 +1,270 @@
+namespace bloodtrees
+
+// One key per complete Btrfs compression unit. The disk size of an
+// encoded extent isn't its logical length; never add these to `space`.
+priv const SEGMENT_BYTES: u64 = 131072
+
+@derive(std.Json)
+priv struct SegmentUsage {
+    path: str
+    candidates: u64 = 0
+    files: u64 = 0
+    segments: u64 = 0
+    matched_bytes: u64 = 0
+    unavailable: u64 = 0
+    error: str = ""
+}
+
+@derive(std.Json)
+priv struct SegmentReport {
+    version: u64 = 1
+    complete: bool = true
+    apply: bool
+    candidates: u64 = 0
+    files: u64 = 0
+    segments: u64 = 0
+    matched_bytes: u64 = 0
+    unavailable: u64 = 0
+    worktrees: Vec<SegmentUsage> = []
+}
+
+@derive(Copy)
+priv struct SegmentRef {
+    tree: u64
+    item: u64
+}
+
+priv struct SegmentWork {
+    target: SegmentRef
+    keys: Vec<u64>
+}
+
+priv struct SegmentIndex {
+    trees: Vec<PackTree> = []
+    work: Vec<SegmentWork> = []
+    donors: Map<u64, SegmentRef> = Map.new()
+}
+
+priv struct SegmentHints {
+    count: i32 = -1
+    stamp: [u64; 5] = [0, 0, 0, 0, 0]
+    keys: Vec<u64> = []
+}
+
+priv fn segment_mount(root: str) -> u64 needs { Extents } fails { Problem } {
+    provide { std.mem.Arena } {
+        let path = pack_name(root) catch { std.Malformed { .. } => fail Problem { message: "invalid checkout path" } }
+        let mount = Extents.segments_root(path)
+        if mount == 0 { fail Problem { message: "could not identify the checkout mount: $root" } }
+        mount
+    }
+}
+
+// Stamp layout at the native boundary: device, inode, size, mount
+// and both seconds and nanoseconds of the modification and change times.
+priv fn segment_probe(root: str, mount: u64, scope: u64, file: InstalledFile, twin: PackTwin) -> SegmentHints
+    needs { Extents } {
+    if twin.mount != 0 && twin.mount != mount { return SegmentHints {} }
+    if !pack_size(file.size) { return SegmentHints { count: 0 } }
+    provide { std.mem.Arena } {
+        let path = pack_name(std.path.join(root, file.path)) catch { std.Malformed { .. } => return SegmentHints {} }
+        let alias = pack_name(twin.path) catch { std.Malformed { .. } => return SegmentHints {} }
+        let id: [u64; 8] = [file.dev, file.inode, file.size, mount, 0, 0, 0, 0]
+        let keys = Vec.filled(file.size / SEGMENT_BYTES, 0u64)
+        let n = Extents.segments_scan(path, alias, mut id[0..8], scope, mut keys.view_of_mut())
+        SegmentHints { count: n, stamp: [mount, id[4], id[5], id[6], id[7]], keys }
+    }
+}
+
+priv fn segment_tree(root: str, common: str, links: bool, mut index: SegmentIndex) -> PackTree
+    needs { Shell, Extents, std.tasks.Tasks } fails { Problem, std.sys.IoError } {
+    let pairs = PackPairs { enabled: links }
+    let rows = pool_entries(root, ["target", "build"], SEGMENT_BYTES, mut pairs)?
+    pool_member(root, common)?
+    include_pairs(root, mut rows, mut pairs)?
+    let mount = segment_mount(root)?
+    let tree = PackTree { usage: PackUsage { path: root.clone() }, pairs: !pairs.twins.is_empty() }
+    for scope in 0..rows.len() {
+        let group = rows[scope]
+        let start: u64 = 0
+        while start < group.len() {
+            let count = std.num.min(group.len() - start, 64u64)
+            let hints = std.tasks.for_n_bounded(count, 4, |i: u64| -> SegmentHints {
+                let file = group[start + i]
+                segment_probe(root, mount, scope, file, twin_of(pairs.twins, file.path))
+            })
+            for i in 0..count {
+                let file = group[start + i]
+                let hint = hints.replace(i, SegmentHints {}) ?? SegmentHints {}
+                if hint.count < 0 { fail Problem { message: "could not inspect ${file.path}" } }
+                if hint.count == 0 { continue }
+                let plan = PackPlan { savings: 0, stamp: hint.stamp }
+                let at = SegmentRef { tree: index.trees.len(), item: tree.items.len() }
+                let private = false
+                // Prefer existing shared blocks, even if they occur later
+                // in the argument list. A shared block is never a target.
+                for key in hint.keys {
+                    if key == 0 { continue }
+                    if key % 2 == 0 { private = true; continue }
+                    if !index.donors.contains(key / 2) { let _ = index.donors.insert(key / 2, at) }
+                }
+                if private { index.work.push(SegmentWork { target: at, keys: move hint.keys }) }
+                tree.items.push(PackItem { file: file.clone(), twin: twin_of(pairs.twins, file.path), scope, plan })
+            }
+            start += count
+        }
+    }
+    tree
+}
+
+priv fn segment_id(item: PackItem) -> [u64; 8] {
+    let st = item.plan.stamp
+    [item.file.dev, item.file.inode, item.file.size, st[0], st[1], st[2], st[3], st[4]]
+}
+
+priv fn segment_match(source: PackTree, a: PackItem, dest: PackTree, b: PackItem, first: u64, count: u64, apply: bool)
+    -> i32 needs { Extents } {
+    // Fingerprints only select comparisons. Keep the scopes separate
+    // even on a collision, and never compare a file with itself.
+    if a.scope != b.scope || a.file.dev != b.file.dev || a.file.inode == b.file.inode { return 0 }
+    provide { std.mem.Arena } {
+        let src = pack_name(std.path.join(source.usage.path, a.file.path)) catch { std.Malformed { .. } => return -1 }
+        let left = pack_name(a.twin.path) catch { std.Malformed { .. } => return -1 }
+        let dst = pack_name(std.path.join(dest.usage.path, b.file.path)) catch { std.Malformed { .. } => return -1 }
+        let right = pack_name(b.twin.path) catch { std.Malformed { .. } => return -1 }
+        let from = segment_id(a)
+        let to = segment_id(b)
+        Extents.segments_match(src, left, from[0..8], dst, right, to[0..8], first, count, if apply { 1 } else { 0 })
+    }
+}
+
+// Git can stage a name without changing the working file's timestamps.
+// Remember each participating index before preflight and reject a
+// replacement, including on the donor side of a cross-tree comparison.
+priv struct SegmentGuard {
+    path: str
+    stat: std.sys.Stat
+}
+
+priv fn check_segment_index(guard: Option<SegmentGuard>) needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
+    let .Some(old) = guard else { fail Problem { message: "missing Git index guard" } }
+    if old.stat.kind != .File || std.sys.Fs.stat(old.path)? != old.stat {
+        fail Problem { message: "Git index changed during segment scan: ${old.path}" }
+    }
+}
+
+priv fn segment_ranges(trees: Vec<PackTree>, work: SegmentWork, mut donors: Map<u64, SegmentRef>,
+                       guards: Vec<Option<SegmentGuard>>, apply: bool, mut row: SegmentUsage)
+    needs { Extents, std.sys.Fs } fails { Problem, std.sys.IoError } {
+    let dest = trees[work.target.tree]
+    let file = dest.items[work.target.item]
+    let start: u64 = 0
+    let matched = false
+    while start < work.keys.len() {
+        let key = work.keys[start]
+        if key == 0 || key % 2 != 0 { start += 1; continue }
+        let .Some(origin) = donors.lookup(key / 2) else {
+            let _ = donors.insert(key / 2, work.target)
+            start += 1
+            continue
+        }
+        // One kernel request per contiguous run, up to 16 MiB.
+        let end = start + 1
+        while end < work.keys.len() && end - start < 128 {
+            let next = work.keys[end]
+            if next == 0 || next % 2 != 0 { break }
+            let .Some(other) = donors.lookup(next / 2) else { break }
+            if other.tree != origin.tree || other.item != origin.item { break }
+            end += 1
+        }
+        let source = trees[origin.tree]
+        if apply {
+            check_segment_index(guards[origin.tree])?
+            check_segment_index(guards[work.target.tree])?
+        }
+        let result = segment_match(source, source.items[origin.item], dest, file, start, end - start, apply)
+        if result < 0 { fail Problem { message: "could not compare or share ${file.file.path}" } }
+        if result == 1 {
+            if !matched { row.files += 1; matched = true }
+            row.segments += end - start
+            row.matched_bytes += (end - start) * SEGMENT_BYTES
+        }
+        start = end
+    }
+}
+
+priv fn segment_recheck(tree: PackTree, common: str) needs { Shell, Extents } fails { Problem, std.sys.IoError } {
+    if tree.items.is_empty() { return }
+    if segment_mount(tree.usage.path)? != tree.items[0].plan.stamp[0] {
+        fail Problem { message: "checkout mount changed: ${tree.usage.path}" }
+    }
+    pack_recheck(tree, common)?
+}
+
+priv fn segment_pass(common: str, targets: Vec<str>, links: bool, mut report: SegmentReport, mut current: u64)
+    needs { Shell, Extents, std.tasks.Tasks } fails { Problem, std.sys.IoError } {
+    let index = SegmentIndex {}
+    for i in 0..targets.len() {
+        current = i
+        let tree = segment_tree(targets[i], common, links, mut index)?
+        report.worktrees[i].candidates = tree.items.len()
+        index.trees.push(move tree)
+    }
+    if index.work.is_empty() { return }
+    let guards: Vec<Option<SegmentGuard>> = []
+    if report.apply {
+        for i in 0..index.trees.len() {
+            current = i
+            if index.trees[i].items.is_empty() { guards.push(.None); continue }
+            let path = std.path.join(registry_link(targets[i], ".git", "gitdir: ")?, "index")
+            guards.push(.Some(SegmentGuard { path: path.clone(), stat: std.sys.Fs.stat(path)? }))
+            segment_recheck(index.trees[i], common)?
+        }
+        for i in 0..guards.len() {
+            current = i
+            if guards[i].is_some() { check_segment_index(guards[i])? }
+        }
+    }
+    let last = index.trees.len()
+    for work in index.work {
+        current = work.target.tree
+        if report.apply && current != last && index.trees.len() > 1 {
+            segment_recheck(index.trees[current], common)?
+        }
+        last = current
+        segment_ranges(index.trees, work, mut index.donors, guards, report.apply, mut report.worktrees[current])?
+    }
+}
+
+priv fn segment_artifacts(common: str, targets: Vec<str>, links: bool, apply: bool, json: bool)
+    needs { Shell, Extents, std.tasks.Tasks } fails { Problem, std.sys.IoError } {
+    let report = SegmentReport { apply }
+    for path in targets { report.worktrees.push(SegmentUsage { path: path.clone() }) }
+    let current: u64 = 0
+    segment_pass(common, targets, links, mut report, mut current) catch {
+        Problem { message } => { report.worktrees[current].error = message },
+        std.sys.IoError { path, kind } => { report.worktrees[current].error = "$path ($kind)" },
+    }
+    for row in mut report.worktrees {
+        if !row.error.is_empty() { row.unavailable = 1; report.complete = false }
+        report.unavailable += row.unavailable
+        report.candidates += row.candidates
+        report.files += row.files
+        report.segments += row.segments
+        report.matched_bytes += row.matched_bytes
+    }
+    if json {
+        std.sys.Stdio.write_out("${std.json.encode(report)}\n")?
+    } else {
+        for row in report.worktrees {
+            std.sys.Stdio.write_out("${space_size(row.matched_bytes)} matched · ${row.files} files · ${display_field(row.path)}\n")?
+            if !row.error.is_empty() { std.sys.Stdio.eprintln("bloodtrees: ${display_field(row.error)}") }
+        }
+        let label = if apply { "Shared:" } else { "Preview only:" }
+        std.sys.Stdio.write_out("$label ${report.segments} compressed segments (${space_size(report.matched_bytes)} logical, not disk savings)\n")?
+    }
+    if !report.complete {
+        if apply { fail Problem { message: "incomplete segment pass; earlier remaps may have succeeded" } }
+        fail Problem { message: "incomplete segment preview; no files changed" }
+    }
+}

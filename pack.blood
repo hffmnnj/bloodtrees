@@ -500,12 +500,16 @@ priv fn record_pack(mut report: PackReport, usage: PackUsage) {
 }
 
 priv fn pack_artifacts(args: Vec<str>) needs { Shell, Extents, std.tasks.Tasks } fails { Problem, std.sys.IoError } {
-    if std.os.target() != .Linux || Extents.pack_available() != 1 {
+    let action = args[1]
+    if action == "--segments" && std.os.target() != .Linux {
+        fail Problem { message: "compact --segments requires Linux Btrfs" }
+    }
+    if action == "--zstd" && (std.os.target() != .Linux || Extents.pack_available() != 1) {
         fail Problem { message: "compact --zstd requires Linux Btrfs and libzstd.so.1" }
     }
     let base = root()?
     let entry = registry(base)?
-    if entry.paths[0] != base { fail Problem { message: "run compact --zstd from the primary checkout" } }
+    if entry.paths[0] != base { fail Problem { message: "run compact $action from the primary checkout" } }
     let targets: Vec<str> = []
     let apply = false
     let json = false
@@ -516,7 +520,7 @@ priv fn pack_artifacts(args: Vec<str>) needs { Shell, Extents, std.tasks.Tasks }
         if arg == "--json" && !json { json = true; continue }
         if arg == "--link-pairs" && !pairs { pairs = true; continue }
         if arg.starts_with("-") || arg.is_empty() {
-            fail Problem { message: "usage: btree compact --zstd PATH [PATH...] [--link-pairs] [--json] [--apply]" }
+            fail Problem { message: "usage: btree compact $action PATH [PATH...] [--link-pairs] [--json] [--apply]" }
         }
         let path = std.sys.Fs.resolve(arg)?
         if path == base || !entry.paths.contains(path) || targets.contains(path) {
@@ -526,7 +530,8 @@ priv fn pack_artifacts(args: Vec<str>) needs { Shell, Extents, std.tasks.Tasks }
         if !survey_volume(path) { fail Problem { message: "requires Btrfs with 4 KiB blocks and openat2" } }
         targets.push(path)
     }
-    if targets.is_empty() { fail Problem { message: "compact --zstd needs at least one linked checkout" } }
+    if targets.is_empty() { fail Problem { message: "compact $action needs at least one linked checkout" } }
+    if action == "--segments" { return segment_artifacts(entry.common, targets, pairs, apply, json)? }
     let report = PackReport { apply }
     let run = PackRun { pairs }
     for path in targets {
