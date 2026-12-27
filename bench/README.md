@@ -233,6 +233,31 @@ Ready is creation plus the first `git status --porcelain`. Only creation contrib
 
 Timings vary. In the [earlier single-reader trial](stream-single.json), the same previous build took 241 ms rather than 429 ms on the longer source. The streamed version took 144 ms in both runs. The clean control here was 3 ms slower to create than the previous build.
 
+### When filenames get reused
+
+[72 checkouts](rotations.json) · [Benchmark](stream.py) · [Dirty donors and edit isolation](../tests/rotated.py)
+
+Imagine a set of numbered assets. A new version moves every asset one place to the right. The old names still exist, but none holds the file you want. Looking only for missing names forced the [previous build](https://github.com/hffmnnj/bloodtrees/tree/7045a61e43e56615b4a30d016bc56bc6b709f029) to write every asset again.
+
+| Requested version | Previous ready | btree ready | Git, 4 workers | Private file data, previous → btree |
+| --- | ---: | ---: | ---: | ---: |
+| 32 × 1 MiB, complete rotation | 218.16 ms | **158.76 ms** | 166.83 ms | 32 MiB → **0 B** |
+| 32 × 1 MiB, one fell out of the set | 213.78 ms | 177.99 ms | **160.24 ms** | 32 MiB → **1 MiB** |
+| 128 × 64 KiB, complete rotation | 217.10 ms | 57.52 ms | **52.68 ms** | 8 MiB → **0 B** |
+| 128 × 64 KiB, unchanged control | 58.22 ms | 54.52 ms | **51.23 ms** | 0 B → 0 B |
+
+All three programs receive the full commit ID and create a detached linked checkout. Ready is creation plus first `git status --porcelain`, median of six fresh processes per tool in all six orders. Git won three ready times and allocated 32, 32, 8 and 8 MiB respectively. Storage is exclusive non-inline working-file data measured in **every** checkout, not the index, metadata or temporary space. The harness verifies the revision, contents, distinct inodes and source state before retiring each disposable worktree.
+
+For a requested revision other than `HEAD`, the new path checks the source index for another location even when the original path exists. With known blob sizes this starts at 4 KiB and requires the alternate to have the target length. If the same ID appears several times, an existing same-name source wins. A matching ID in the source index never proves the working file is clean: Git checks the private copy. On Btrfs a dirty alternate can supply unchanged ranges for a second, independently verified file.
+
+The [integration test](../tests/rotated.py) covers SHA-1 and SHA-256, executable bits, tabs and non-ASCII names, symlinks, missing or stale donors, and a second copy with local edits. Both linked and independent checkouts needed only 4 KiB of private data for a pair of swapped 512 KiB files with a single 4 KiB edit in the source.
+
+```sh
+# Build 7045a61 separately, as in "Switching sparse cones".
+python3 -B bench/stream.py ./bloodtrees --parent /path/on/btrfs \
+  --baseline "$prior/bloodtrees" --rotations --retire > local-rotations.json
+```
+
 ### More than one changed file
 
 | Files changed | btree create / ready | Previous | Stock Git | Private data, btree / Git |
@@ -903,6 +928,27 @@ python3 -B bench/linked.py ./bloodtrees --baseline /path/to/previous-btree \
 The early path accepts linked `HEAD` checkouts with or without `--branch`. A 4–80 KiB primary index is a hint. The batch must have 64–768 regular files, 1–128 MiB of data and a 64 KiB path budget. At 256 or more paths it skips prediction if more than a quarter are under 2 KiB. Normal checkout can also use wider batches on Linux.
 
 Git still lists the pinned tree independently. All paths, modes and object IDs must agree before a prediction is usable. If the tree is stale or needs conversion, Bloodtrees discards its private candidates and falls back. A dirty file either gets a verified patch from a Git blob or gets written from the new index. A branch switch fails even if the new branch points at the right commit. This is not a transaction: a late change can leave a checkout for inspection.
+
+### Packed repositories
+
+[54 checkouts](packed.json) · [Benchmark](linked.py) · [Publication checks](../tests/wide.py)
+
+Two Git commands can map a large portion of a pack just to look up object headers and read subtrees. Constraining `ls-tree -l` alone left the 1,024-directory case at about 31 MiB of peak RSS. The final build gives both `ls-tree -l` and `read-tree` 1 MiB pack windows with a 2 MiB mapping budget on Btrfs. These are command-local Git settings, not a cap on process memory. Bloodtrees also starts read-ahead on smaller clones and publishes scattered files in parallel, without replacing existing names.
+
+| Layout | Peak RSS, previous → btree | Git peak RSS | Ready, previous → btree | Git ready | Private file data, Git → btree |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 48 folders × 64 assets | 29,788 → **7,218 KiB** | 11,408 KiB | 329 → 311 ms | 197 ms | 24 MiB → 0 B |
+| 1,024 folders × 2 assets | 31,516 → **8,390 KiB** | 31,522 KiB | 491 → 400 ms | 266 ms | 24 MiB → 0 B |
+| 64 folders × 64 mixed files | 14,748 → **7,316 KiB** | 11,344 KiB | 257 → 225 ms | 175 ms | 10 MiB → 0 B |
+
+The median peak for the largest process during creation fell **50.4–75.8%** versus [7045a61](https://github.com/hffmnnj/bloodtrees/tree/7045a61e43e56615b4a30d016bc56bc6b709f029). Git with four workers was faster to first status on all three. Creation alone regressed from 191 to 198 ms on the first layout, even though the median through first status improved. The table compares complete builds, not isolated effects of each change.
+
+The generator packs each repository through `git clone --no-local`. Assets are 8 KiB each in the first layout and 12 KiB in the second. The third repeats eight sizes from 300 to 9,322 bytes. Every fixture also has 33 tiny files. Each tool ran six times in all six orders. Private data uses `btrfs filesystem du` on the first verified checkout per tool and excludes inline data, Git and metadata. Both Bloodtrees versions had zero exclusive non-inline bytes. **0 B does not mean a free checkout**: Git still writes inline files. Each sample records the first status, CPU time, output blocks and normal removal separately.
+
+```sh
+python3 -B bench/linked.py ./bloodtrees --parent /path/on/btrfs \
+  --baseline "$prior/bloodtrees" --packed > local-packed.json
+```
 
 ### Starting private clones during registration
 

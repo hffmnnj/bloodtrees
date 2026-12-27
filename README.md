@@ -56,6 +56,10 @@ Ready includes creation **and the first `git status`**. Stage columns are median
 <details>
 <summary>Switching revisions: speed, memory and disk use</summary>
 
+**Same names, different files.** After 32 assets traded places, `btree` found all [32 MiB under new names](bench/README.md#when-filenames-get-reused). The older checkout needed **0 B of private file data** and was ready in 159 ms, compared with 167 ms for four-worker Git. Git was faster on the other three cases. When one asset was missing, only its 1 MiB needed new blocks.
+
+**Packed repositories.** On [3,105 paths](bench/README.md#packed-repositories), the largest process used **7,218 KiB instead of 29,788 KiB** during creation. On 1,024 directories with two assets each, time to first status fell from 491 to 400 ms. Tuned Git finished in 266 ms, using 24 MiB of private file data versus 0 B.
+
 **One local edit.** A new linked checkout of 161 files took **34 ms instead of 114 ms** through first status, using **4 KiB** of private file data. Tuned Git took 35 ms and used 4 MiB. Git was faster on five of eight workloads. [All 144 checkouts](bench/README.md#keeping-verified-files-when-the-source-is-dirty)
 
 **80 changed files, one packed repository.** Reusing Git readers cut creation time from 74 to 55 ms. Through first status, Git was faster: 104 vs 124 ms. Bloodtrees used **2,880 vs 20,800 KiB** of private file data, and its largest process peaked at **11.6 vs 41.6 MiB** during creation. [Loose and packed repositories](bench/README.md#reusing-git-readers)
@@ -459,7 +463,7 @@ Use the same volume. Typical ext4 and NTFS setups or cross-volume checkouts may 
 <details>
 <summary>How Bloodtrees verifies a checkout</summary>
 
-A missing path triggers a lookup by Git object ID. The source index is a hint, not proof. Git checks attributes before any private copies become working files. On Linux, up to eight workers stream private filenames to Git for verification. Git can hash the first copy while the same worker clones the next file.
+A missing path triggers a lookup by Git object ID. For a different revision, Bloodtrees can also find a file under a new name when its old name is still occupied. The source index is a hint, not proof. Git checks attributes before any private copies become working files. On Linux, up to eight workers stream private filenames to Git for verification. Git can hash the first copy while the same worker clones the next file.
 
 On Linux, `btree` looks up neighboring source files through one open directory instead of walking the same path for each file. It opens candidates without following symlinks, using `openat2` or walking the path one directory at a time on older kernels. It rechecks each private copy after Git hashes it, then publishes verified siblings with one directory rename when possible. It never replaces a destination name. Directories with default ACLs or inherited group settings use Git's own checkout.
 
@@ -469,7 +473,7 @@ New files get fresh timestamps. Backdating them can make a same-size edit invisi
 
 Btrfs can store small files directly in metadata. Outside early cloning, `btree` uses target blob sizes to send files below 2 KiB to Git on full trees of at least 256 paths. This is a heuristic, not a measurement of the volume's inline limit. On Linux, batches without attributes can run in up to eight parallel Git checkout processes.
 
-On Linux Btrfs, btree can stream the requested Git blob in 32 KiB windows. It assembles an unnamed, sparse file from matching ranges and new writes. Whole blocks of zeroes need no allocation. When the length changes by a multiple of 4 KiB, it also checks for a shifted suffix. Git verifies the full blob ID before publication. This needs a same-path source of at least 128 KiB, a target from 256 KiB through 128 MiB and a successful tree-wide check for absent attributes. Other files can still share blocks after Git checks them out.
+On Linux Btrfs, btree can stream the requested Git blob in 32 KiB windows. It assembles an unnamed, sparse file from matching ranges and new writes. Whole blocks of zeroes need no allocation. When the length changes by a multiple of 4 KiB, it also checks for a shifted suffix. Git verifies the full blob ID before publication. This needs a source of at least 128 KiB, a target from 256 KiB through 128 MiB and a successful tree-wide check for absent attributes. Even a [locally edited, renamed file](tests/rotated.py) can supply the unchanged blocks. Other files can still share blocks after Git checks them out.
 
 Live compaction never patches your files. It compares up to eight tracked files at a time, groups matching blocks into runs, and asks the kernel to verify them again before sharing them in place.
 

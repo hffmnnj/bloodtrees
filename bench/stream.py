@@ -93,6 +93,18 @@ def layouts():
     yield "replace", [("image.bin", payload("replacement", len(body)), body)]
 
 
+def rotations():
+    # A numbered set of assets gains one new first member. The last
+    # item either rotates into that slot or leaves the current version.
+    for tag, count, size in (("rotate", 32, 1 << 20), ("advance", 32, 1 << 20),
+                             ("tiles", 128, 65536), ("unchanged", 128, 65536)):
+        old = [payload(f"{tag}:{i}", size) for i in range(count)]
+        current = old if tag == "unchanged" else old[-1:] + old[:-1]
+        if tag == "advance":
+            current[0] = payload("newest", size)
+        yield tag, [(f"assets/{i:03}.bin", old[i], current[i]) for i in range(count)]
+
+
 def fixture(root, tag, files):
     src = root / f"{tag}-source"
     run(root, "git", "init", "-q", "-b", "bench", src)
@@ -164,7 +176,7 @@ def repositories(root, cases, readers):
         yield f"{tag}-packed", packed, dict(info, delta_blobs=deltas), expected, current
 
 
-def benchmark(binary, parent, baseline, layout=False, readers=False, retire=False):
+def benchmark(binary, parent, baseline, layout=False, readers=False, retire=False, rotate=False):
     require(run(parent, "stat", "-f", "-c", "%T", ".") == "btrfs", "choose a Btrfs --parent")
     root = Path(tempfile.mkdtemp(prefix="bloodtrees-stream-", dir=parent))
     print(f"Retained fixture: {root}", file=sys.stderr)
@@ -176,7 +188,12 @@ def benchmark(binary, parent, baseline, layout=False, readers=False, retire=Fals
     if baseline:
         commands["previous"] = [baseline, "add", "--linked"]
     samples, fixtures, medians = [], {}, {}
-    if readers:
+    if rotate:
+        commands.pop("git")
+        commands["git-4"] = ["git", "-c", "checkout.workers=4", "-c", "checkout.thresholdForParallelism=16",
+                             "worktree", "add", "--detach"]
+        cases = dict(rotations())
+    elif readers:
         cases = dict(many=batch(80, 256 << 10, 80), uneven=uneven(), large=batch(128, 256 << 10, 128))
     elif layout:
         cases = dict(layouts())
@@ -193,6 +210,9 @@ def benchmark(binary, parent, baseline, layout=False, readers=False, retire=Fals
             for tool in order:
                 dest = root / f"{tag}-{i}-{tool}"
                 values = measure(meter, commands[tool], src, dest, info, expected, current, seen)
+                if rotate and tool != "previous":
+                    private = info["target_bytes"] if tool == "git-4" else (1 << 20 if tag == "advance" else 0)
+                    require(values[-1] == private, f"{tag} {tool}: expected {private} private bytes, got {values[-1]}")
                 for path, st in stamps.items():
                     after = path.stat()
                     require(os.path.samestat(after, st) and after.st_mtime_ns == st.st_mtime_ns, "source changed")
@@ -225,11 +245,12 @@ if __name__ == "__main__":
     cases = cli.add_mutually_exclusive_group()
     cases.add_argument("--layout", action="store_true", help="shifted, zeroed and unrelated data")
     cases.add_argument("--readers", action="store_true", help="many changed files, loose and packed")
+    cases.add_argument("--rotations", action="store_true", help="occupied asset names and unchanged control vs four-worker Git")
     cli.add_argument("--retire", action="store_true", help="retire verified disposable worktrees after measuring")
     args = cli.parse_args()
     baseline = args.baseline.resolve(strict=True) if args.baseline else None
     result = benchmark(args.binary.resolve(strict=True), args.parent.resolve(strict=True), baseline,
-                       args.layout, args.readers, args.retire)
+                       args.layout, args.readers, args.retire, args.rotations)
     samples = result.pop("samples")
     print(json.dumps(result, indent=2).removesuffix("\n}") + ',\n  "samples": [')
     print(",\n".join("    " + json.dumps(row) for row in samples))

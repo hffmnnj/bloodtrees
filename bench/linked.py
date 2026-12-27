@@ -19,8 +19,21 @@ FIELDS = ["create_ms", "first_status_ms", "ready_ms", "retire_ms", "cycle_ms",
           "create_cpu_ms", "maxrss_kib", "oublock"]
 
 
+PACKED = ("clustered", "scattered", "fragments")
+
+
 def fixture(root, kind):
-    if kind in ("deep", "branch"):
+    if kind == "clustered":
+        items = [(f"data/modules/views/pkg-{i // 64:04}/resources/part-{i:04}.bin", i, 8192)
+                 for i in range(3072)]
+    elif kind == "scattered":
+        items = [(f"data/modules/views/pkg-{i // 2:04}/resources/part-{i:04}.bin", i, 12288)
+                 for i in range(2048)]
+    elif kind == "fragments":
+        sizes = (3830, 300, 9322, 650, 1191, 2160, 572, 1017)
+        items = [(f"data/modules/views/pkg-{i // 64:04}/resources/part-{i:04}.bin", i, sizes[i % len(sizes)])
+                 for i in range(4096)]
+    elif kind in ("deep", "branch"):
         items = [(f"data/{i // 64:02}/vendor/library/data/src/assets/raw/segment-{i:04}.bin", i, 8192)
                  for i in range(512)]
     elif kind == "many":
@@ -35,6 +48,12 @@ def fixture(root, kind):
             items.extend([(f"data/lib-{i}.bin", 128 + i, 1 << 20) for i in range(4)])
     root.mkdir()
     source = seed(root, items)
+    if kind in PACKED:
+        packed = root / "packed"
+        run(root, "git", "clone", "-q", "--no-local", "--", source, packed)
+        packed_bytes = sum(p.stat().st_size for p in (packed / ".git/objects/pack").glob("*.pack"))
+        require(packed_bytes >= sum(n for _, _, n in items), "expected the fixture's random data in a pack")
+        source = packed
     rev = run(source, "git", "rev-parse", "HEAD")
     expected = {p: digest((source / p).read_bytes()) for p in run(source, "git", "ls-files").splitlines()}
     verify(source, rev, expected)
@@ -99,7 +118,7 @@ def run_case(root, kind, binaries):
     return dict(revision=rev, paths=len(wanted), exclusive_bytes=storage, medians=medians, samples=samples)
 
 
-def benchmark(parent, binaries):
+def benchmark(parent, binaries, packed=False):
     require(os.geteuid() and run(parent, "stat", "-f", "-c", "%T", ".") == "btrfs", "use non-root Btrfs")
     root = Path(tempfile.mkdtemp(prefix="bloodtrees-linked-", dir=parent))
     print("Retained sources:", root, file=sys.stderr)
@@ -107,7 +126,8 @@ def benchmark(parent, binaries):
     run(root, *shlex.split(os.environ.get("CC", "cc")), "-O2", "-Wall", "-Wextra", "-Werror",
         Path(__file__).resolve().with_name("meter.c"), "-o", root / "meter")
     cases = {}
-    for kind in ("clean", "dirty", "patch", "deep", "branch", "inline", "many", "large"):
+    kinds = PACKED if packed else ("clean", "dirty", "patch", "deep", "branch", "inline", "many", "large")
+    for kind in kinds:
         cases[kind] = run_case(root, kind, binaries)
         print(kind, {t: (v["ready_ms"], v["maxrss_kib"]) for t, v in cases[kind]["medians"].items()},
               file=sys.stderr, flush=True)
@@ -121,7 +141,8 @@ if __name__ == "__main__":
     parser.add_argument("binary", type=Path)
     parser.add_argument("--baseline", type=Path, required=True)
     parser.add_argument("--parent", type=Path, required=True)
+    parser.add_argument("--packed", action="store_true", help="test packed repositories with three asset layouts")
     args = parser.parse_args()
     binaries = {"previous": args.baseline.resolve(strict=True), "btree": args.binary.resolve(strict=True)}
     require(not binaries["previous"].samefile(binaries["btree"]), "supply a different baseline")
-    print(json.dumps(benchmark(args.parent.resolve(strict=True), binaries), indent=2))
+    print(json.dumps(benchmark(args.parent.resolve(strict=True), binaries, args.packed), indent=2))
