@@ -84,7 +84,9 @@ int bt_clone(const char *from, const char *to, int mode, int verify) {
 #include <sys/clonefile.h>
 #else
 #include <dirent.h>
+#include <dlfcn.h>
 #include <errno.h>
+#include <linux/btrfs.h>
 #include <linux/fs.h>
 #include <linux/fiemap.h>
 #include <linux/magic.h>
@@ -95,6 +97,7 @@ int bt_clone(const char *from, const char *to, int mode, int verify) {
 #include <sys/ioctl.h>
 #include <sys/syscall.h>
 #include <sys/vfs.h>
+#include <sys/statvfs.h>
 #include <sys/xattr.h>
 
 static int open_source(int dir, const char *from, unsigned flags) {
@@ -764,6 +767,172 @@ int64_t bt_pool(const char *primary, const char *peer, const char *to,
     return total;
 #else
     (void)primary; (void)peer; (void)to; (void)dev; (void)inode; (void)apply;
+    return -1;
+#endif
+}
+
+#if defined(__linux__)
+
+enum { pack_unit = 128 * 1024, pack_max = 1024 * 1024 * 1024 };
+typedef size_t (*compress_fn)(void *, size_t, const void *, size_t, int);
+
+// Count encoded logical bytes. An existing artifact must be backed
+// entirely by plain private extents. Never split a sparse, compressed,
+// shared, unwritten or pending mapping just to compress part of it.
+static int64_t pack_map(int fd, uint64_t start, uint64_t size, int anonymous) {
+    enum { page = 64 };
+    _Alignas(struct fiemap) unsigned char buf[sizeof(struct fiemap) + page * sizeof(struct fiemap_extent)];
+    struct fiemap *map = (void *)buf;
+    int64_t encoded = 0;
+    const uint64_t aligned = (size + pool_block - 1) & ~(uint64_t)(pool_block - 1);
+    while (start < aligned) {
+        memset(buf, 0, sizeof buf);
+        map->fm_start = start;
+        map->fm_length = size - start;
+        if (!start && anonymous) map->fm_flags = FIEMAP_FLAG_SYNC;
+        map->fm_extent_count = page;
+        if (ioctl(fd, FS_IOC_FIEMAP, map)) return -1;
+        if (!map->fm_mapped_extents) return -2;
+        for (unsigned i = 0; i < map->fm_mapped_extents; i++) {
+            const struct fiemap_extent *e = &map->fm_extents[i];
+            if (e->fe_logical != start || !e->fe_length || e->fe_length % pool_block ||
+                e->fe_length > aligned - start ||
+                (e->fe_flags & ~(FIEMAP_EXTENT_LAST | FIEMAP_EXTENT_ENCODED))) return -2;
+            if (e->fe_flags & FIEMAP_EXTENT_ENCODED) encoded += e->fe_length;
+            start += e->fe_length;
+        }
+    }
+    return encoded;
+}
+
+static int pack_unchanged(int fd, const struct stat *before) {
+    struct stat s;
+    return !fstat(fd, &s) && s.st_dev == before->st_dev && s.st_ino == before->st_ino &&
+        s.st_nlink == 1 && s.st_size == before->st_size &&
+        s.st_mtim.tv_sec == before->st_mtim.tv_sec && s.st_mtim.tv_nsec == before->st_mtim.tv_nsec &&
+        s.st_ctim.tv_sec == before->st_ctim.tv_sec && s.st_ctim.tv_nsec == before->st_ctim.tv_nsec;
+}
+
+// Estimate with the kernel's maximum compression unit, rounded to sectors.
+// Require a benefit across at least half the file, not just its header.
+static int64_t pack_estimate(int fd, size_t size, unsigned char *buf) {
+    void *lib = dlopen("libzstd.so.1", RTLD_NOW | RTLD_LOCAL);
+    if (!lib) return -1;
+    compress_fn compress = (compress_fn)dlsym(lib, "ZSTD_compress");
+    int64_t saved = 0;
+    size_t eligible = 0;
+    if (!compress) saved = -1;
+    for (size_t off = 0; compress && off < size; off += pack_unit) {
+        size_t len = size - off < pack_unit ? size - off : pack_unit;
+        if (pread(fd, buf, len, off) != (ssize_t)len) { saved = -1; break; }
+        size_t z = compress(buf + pack_unit, pack_unit * 2, buf, len, 1);
+        if (!z || z > pack_unit * 2) { saved = -1; break; }
+        size_t blocks = (len + pool_block - 1) / pool_block;
+        size_t packed = (z + pool_block - 1) / pool_block;
+        if (packed < blocks) {
+            eligible += len;
+            saved += (blocks - packed) * pool_block;
+        }
+    }
+    if (dlclose(lib) || saved < 0) return -1;
+    return eligible >= size / 2 && (uint64_t)saved >= size / 8 ? saved : 0;
+}
+
+// Never write, truncate or set properties on a user's file. Only the
+// anonymous donor receives writes. The kernel must compare every byte
+// again under lock before installing the compressed extents.
+static int pack_apply(const char *root, const char *path, int input, const struct stat *before,
+                      uint64_t size) {
+    int tmp = -1, dst = -1, result = -1;
+    int dir = open_source(AT_FDCWD, root, O_DIRECTORY | O_RDONLY | O_CLOEXEC);
+    if (dir < 0) return -1;
+    struct stat s;
+    struct statvfs fs;
+    if (fstat(dir, &s) || s.st_dev != before->st_dev || fstatvfs(dir, &fs) ||
+        !fs.f_frsize || fs.f_bavail <= 2 * size / fs.f_frsize) goto done;
+    tmp = openat(dir, ".", O_RDWR | O_TMPFILE | O_EXCL | O_CLOEXEC, 0600);
+    if (tmp < 0 || fstat(tmp, &s) || s.st_nlink || s.st_dev != before->st_dev ||
+        !S_ISREG(s.st_mode) || !pack_unchanged(input, before) || ioctl(tmp, FICLONE, input)) goto done;
+    // Compress the reflink, not the original. This avoids a full-sized
+    // copy and handles binary caches the normal write heuristic skips.
+    // The defrag ABI uses 3 for zstd, unlike the encoded-I/O ABI.
+    if (fstat(tmp, &s) || s.st_nlink || s.st_size != before->st_size) goto done;
+    struct btrfs_ioctl_defrag_range_args range = {
+        .len = size, .extent_thresh = 1, .compress_type = 3,
+        .flags = BTRFS_DEFRAG_RANGE_COMPRESS | BTRFS_DEFRAG_RANGE_START_IO
+    };
+#ifdef BTRFS_DEFRAG_RANGE_COMPRESS_LEVEL
+    struct btrfs_ioctl_defrag_range_args tight = range;
+    tight.flags |= BTRFS_DEFRAG_RANGE_COMPRESS_LEVEL;
+    tight.compress.type = 3;
+    tight.compress.level = 9;
+    if (ioctl(tmp, BTRFS_IOC_DEFRAG_RANGE, &tight)) {
+        if (errno != EINVAL && errno != EOPNOTSUPP && errno != ENOTTY) goto done;
+        if (ioctl(tmp, BTRFS_IOC_DEFRAG_RANGE, &range)) goto done;
+    }
+#else
+    if (ioctl(tmp, BTRFS_IOC_DEFRAG_RANGE, &range)) goto done;
+#endif
+    int64_t encoded = pack_map(tmp, 0, size, 1);
+    if (encoded < 0) goto done;
+    if ((uint64_t)encoded < size / 2) { result = 0; goto done; }
+    dst = open_source(AT_FDCWD, path, O_RDWR | O_CLOEXEC | O_NONBLOCK | O_NOATIME);
+    if (dst < 0) goto done;
+    for (uint64_t pos = 0; pos < size;) {
+        uint64_t limit = 16 * 1024 * 1024;
+        uint64_t n = size - pos < limit ? size - pos : limit;
+        if (!pack_unchanged(dst, before) || pack_map(dst, pos, size, 0) != 0 ||
+            compare_range(tmp, dst, pos, n) != (int64_t)n) goto done;
+        pos += n;
+    }
+    if (pack_unchanged(dst, before)) result = 1;
+done:
+    if (dst >= 0 && close(dst)) result = -1;
+    if (tmp >= 0 && close(tmp)) result = -1;
+    return close(dir) ? -1 : result;
+}
+#endif
+
+int bt_pack_available(void) {
+#if defined(__linux__)
+    void *lib = dlopen("libzstd.so.1", RTLD_NOW | RTLD_LOCAL);
+    if (!lib) return 0;
+    int ready = dlsym(lib, "ZSTD_compress") != NULL;
+    return !dlclose(lib) && ready;
+#else
+    return 0;
+#endif
+}
+
+int64_t bt_pack(const char *root, const char *path, uint64_t dev, uint64_t inode, uint64_t size, int apply) {
+#if defined(__linux__)
+    if (!inode || size < pack_unit || size > pack_max) return -1;
+    struct stat st;
+    struct statfs fs;
+    int fd = pool_open(path, 0, &st);
+    if (fd < 0) return -1;
+    int64_t result = -1;
+    if (st.st_dev != dev || st.st_ino != inode || (uint64_t)st.st_size != size || fstatfs(fd, &fs) ||
+        fs.f_type != BTRFS_SUPER_MAGIC || fs.f_bsize != pool_block) goto done;
+    if (st.st_uid != geteuid() || !(st.st_mode & S_IWUSR)) { result = 0; goto done; }
+    unsigned flags = 0;
+    if (ioctl(fd, FS_IOC_GETFLAGS, &flags)) goto done;
+    if (flags & (FS_NOCOW_FL | FS_IMMUTABLE_FL | FS_APPEND_FL | FS_NOCOMP_FL)) { result = 0; goto done; }
+    int64_t mapped = pack_map(fd, 0, size, 0);
+    if (mapped != 0) { result = mapped == -1 ? -1 : 0; goto done; }
+    unsigned char *buf = malloc(3 * pack_unit);
+    if (!buf) goto done;
+    result = pack_estimate(fd, size, buf);
+    free(buf);
+    if (!pack_unchanged(fd, &st)) result = -1;
+    if (apply && result > 0) {
+        int status = pack_apply(root, path, fd, &st, size);
+        if (status <= 0) result = status;
+    }
+done:
+    return close(fd) ? -1 : result;
+#else
+    (void)root; (void)path; (void)dev; (void)inode; (void)size; (void)apply;
     return -1;
 #endif
 }

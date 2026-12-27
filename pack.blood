@@ -1,0 +1,124 @@
+namespace bloodtrees
+
+@derive(std.Json)
+priv struct PackUsage {
+    path: str
+    candidates: u64 = 0
+    files: u64 = 0
+    input_bytes: u64 = 0
+    estimated_savings_bytes: u64 = 0
+    unavailable: u64 = 0
+    error: str = ""
+}
+
+@derive(std.Json)
+priv struct PackReport {
+    version: u64 = 1
+    complete: bool = true
+    apply: bool
+    candidates: u64 = 0
+    files: u64 = 0
+    input_bytes: u64 = 0
+    estimated_savings_bytes: u64 = 0
+    unavailable: u64 = 0
+    worktrees: Vec<PackUsage> = []
+}
+
+priv fn pack_file(root: str, file: InstalledFile, apply: bool) -> i64 needs { Extents } {
+    if file.size > 1073741824 { return 0 }
+    provide { std.mem.Arena } {
+        let dir = std.ffi.CStr.from_str(root) catch { std.Malformed { .. } => return -1 }
+        let path = std.ffi.CStr.from_str(std.path.join(root, file.path)) catch { std.Malformed { .. } => return -1 }
+        Extents.pack(dir, path, file.dev, file.inode, file.size, if apply { 1 } else { 0 })
+    }
+}
+
+// Reuse Git's ignored-file classification. Finish the listing and check
+// the registration before making even the first temporary allocation.
+priv fn pack_tree(path: str, common: str, apply: bool) -> PackUsage
+    needs { Shell, Extents, std.tasks.Tasks } fails { Problem, std.sys.IoError } {
+    let rows = pool_entries(path, ["target", "build"], 131072)?
+    pool_member(path, common)?
+    let usage = PackUsage { path: path.clone() }
+    for group in rows {
+        // Only preview in parallel. Apply stages a single anonymous file
+        // at a time and stops at the first error.
+        let estimates: Vec<i64> = if apply { [] } else {
+            std.tasks.for_n_bounded(group.len(), 4, |i: u64| -> i64 { pack_file(path, group[i], false) })
+        }
+        for i in 0..group.len() {
+            let file = group[i]
+            if file.size > 1073741824 { continue }
+            usage.candidates += 1
+            let savings = if apply { pack_file(path, file, true) } else { estimates[i] }
+            if savings < 0 {
+                usage.unavailable += 1
+                let action = if apply { "compress" } else { "inspect" }
+                if usage.error.is_empty() { usage.error = "could not $action ${file.path}" }
+                if apply { return usage }
+            } else if savings > 0 {
+                usage.files += 1
+                usage.input_bytes += file.size
+                usage.estimated_savings_bytes += savings.to_u64()
+            }
+        }
+    }
+    usage
+}
+
+priv fn pack_artifacts(args: Vec<str>) needs { Shell, Extents, std.tasks.Tasks } fails { Problem, std.sys.IoError } {
+    if std.os.target() != .Linux || Extents.pack_available() != 1 {
+        fail Problem { message: "compact --zstd requires Linux Btrfs and libzstd.so.1" }
+    }
+    let base = root()?
+    let entry = registry(base)?
+    if entry.paths[0] != base { fail Problem { message: "run compact --zstd from the primary checkout" } }
+    let targets: Vec<str> = []
+    let apply = false
+    let json = false
+    for i in 2..args.len() {
+        let arg = args[i]
+        if arg == "--apply" && !apply { apply = true; continue }
+        if arg == "--json" && !json { json = true; continue }
+        if arg.starts_with("-") || arg.is_empty() {
+            fail Problem { message: "usage: btree compact --zstd PATH [PATH...] [--json] [--apply]" }
+        }
+        let path = std.sys.Fs.resolve(arg)?
+        if path == base || !entry.paths.contains(path) || targets.contains(path) {
+            fail Problem { message: "expected a distinct linked checkout of $base: $path" }
+        }
+        pool_member(path, entry.common)?
+        if !survey_volume(path) { fail Problem { message: "requires Btrfs with 4 KiB blocks and openat2" } }
+        targets.push(path)
+    }
+    if targets.is_empty() { fail Problem { message: "compact --zstd needs at least one linked checkout" } }
+    let report = PackReport { apply }
+    for path in targets {
+        let usage = pack_tree(path, entry.common, apply) catch {
+            Problem { message } => PackUsage { path: path.clone(), unavailable: 1, error: message },
+            std.sys.IoError { path: item, kind } => PackUsage { path: path.clone(), unavailable: 1, error: "$item ($kind)" },
+        }
+        report.candidates += usage.candidates
+        report.files += usage.files
+        report.input_bytes += usage.input_bytes
+        report.estimated_savings_bytes += usage.estimated_savings_bytes
+        report.unavailable += usage.unavailable
+        report.worktrees.push(move usage)
+        if apply && report.unavailable > 0 { break }
+    }
+    report.complete = report.unavailable == 0
+    if json {
+        std.sys.Stdio.write_out("${std.json.encode(report)}\n")?
+    } else {
+        for row in report.worktrees {
+            std.sys.Stdio.write_out("${space_size(row.estimated_savings_bytes)} estimated savings · ${row.files} files · ${display_field(row.path)}\n")?
+            if !row.error.is_empty() { std.sys.Stdio.eprintln("bloodtrees: ${display_field(row.error)}") }
+        }
+        let label = if apply { "Remapped:" } else { "Preview only:" }
+        std.sys.Stdio.write_out("$label ${report.files} files (${space_size(report.input_bytes)}), estimated savings ${space_size(report.estimated_savings_bytes)}\n")?
+    }
+    if !report.complete {
+        if apply { fail Problem { message: "incomplete compression pass; earlier remaps may have succeeded" } }
+        fail Problem { message: "incomplete compression estimate; no files changed" }
+    }
+}

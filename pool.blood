@@ -233,6 +233,11 @@ priv fn in_scope(name: str, scope: str) -> bool {
 // arrives, but don't use any donor or modify a file until Git succeeds.
 priv fn pool_paths(path: str, scopes: Vec<str>) -> Vec<Vec<InstalledFile>>
     needs { std.sys.Process, std.sys.Fs } fails { Problem, std.sys.IoError } {
+    pool_entries(path, scopes, 2048)?
+}
+
+priv fn pool_entries(path: str, scopes: Vec<str>, minimum: u64) -> Vec<Vec<InstalledFile>>
+    needs { std.sys.Process, std.sys.Fs } fails { Problem, std.sys.IoError } {
     let args: Vec<str> = ["--no-optional-locks", "-c", "core.fsmonitor=false", "ls-files",
                           "-z", "--others", "--ignored", "--exclude-standard", "--"]
     let groups: Vec<Vec<InstalledFile>> = []
@@ -257,7 +262,7 @@ priv fn pool_paths(path: str, scopes: Vec<str>) -> Vec<Vec<InstalledFile>>
                     if !in_scope(name, scopes[i]) { continue }
                     let dest = std.path.join(path, name)
                     let st = std.sys.Fs.stat(dest) catch { std.sys.IoError { .. } => break }
-                    if st.kind == .File && st.len >= 2048 && st.nlink == 1 && st.inode != 0 {
+                    if st.kind == .File && st.len >= minimum && st.nlink == 1 && st.inode != 0 {
                         // Keep the capture limit for retained records, not
                         // for names already discarded from the stream.
                         retained += name.len() + 1
