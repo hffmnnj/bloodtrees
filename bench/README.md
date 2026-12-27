@@ -296,11 +296,33 @@ An exact rename preserves a Git blob ID. Editing the file as well loses both the
 
 Git used the full requested size and reached first status sooner in **all six** cases. The 256-file case took 70–388 ms with the new path. Even a 400.5 ms run on the header insertion stays in the data. Each cell is a median over all six orderings of the new build, [d6f4dce](https://github.com/hffmnnj/bloodtrees/tree/d6f4dce2f58f994e2dc086ffde92fbf303e2a2f3) and Git with four checkout workers. We used a busy host, not an isolated timing lab. Private bytes count exclusive Btrfs file extents, not Git or filesystem metadata.
 
-The fallback needs a different revision, a missing path, no exact object-ID donor, and a regular filename unique in both listings. A repeated target blob keeps the [single-copy path](#repeated-files-on-a-new-branch) instead. The two sizes must be within a factor of two and meet the [block-patching limits](#small-files-with-changed-blocks). This search runs only on a full, attribute-free checkout with a successful whole-tree preflight and listings of at most 512 KiB each. The name supplies a lead, not bytes to trust. Git verifies the reconstructed blob, even if the donor was locally edited.
+The fallback needs a different revision, a missing path and no exact object-ID donor. This first test used a regular filename unique in both listings. [Repeated filenames](#when-every-package-uses-the-same-filename) can also match when their parent directories distinguish them. A repeated target blob keeps the [single-copy path](#repeated-files-on-a-new-branch) instead. The two sizes must be within a factor of two and meet the [block-patching limits](#small-files-with-changed-blocks). This search runs only on a full, attribute-free checkout with a successful whole-tree preflight and listings of at most 512 KiB each. The name supplies a lead, not bytes to trust. Git verifies the reconstructed blob, even if the donor was locally edited.
 
 ```sh
 python3 -B bench/stream.py ./bloodtrees --parent /path/on/btrfs \
   --baseline /path/to/d6f4dce/bloodtrees --relocate --retire > local-relocate.json
+```
+
+### When every package uses the same filename
+
+[108 checkouts](nested.json) · [Benchmark](stream.py) · [Ambiguous names and dirty donors](../tests/relocated.py)
+
+Repeat the [directory move](#moving-a-directory-and-editing-its-files) with a separate `pkg-NNN/release/lib/index.bin` in every package. Now the filename alone can't identify a source. Bloodtrees compares paths from the filename back toward the root and stops at a suffix unique to one source and one requested file. It matches whole components, so `lib` doesn't match `xlib`. A tie gives Git the job instead.
+
+| Source edit | Requested files × KiB | Private data, before → now | Ready before | Ready now | Git ready |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Add a 4 KiB header | 128 × 32 | 4 MiB → **0 B** | 73.52 ms | 87.71 ms | 50.05 ms |
+| Remove a 4 KiB header | 128 × 16 | 2 MiB → **512 KiB** | 69.95 ms | 110.63 ms | 41.44 ms |
+| Replace a block | 64 × 64 | 4 MiB → **256 KiB** | 56.78 ms | 77.71 ms | 40.07 ms |
+| Replace half the file | 256 × 8 | 2 MiB → **1 MiB** | 106.14 ms | 261.72 ms | 64.02 ms |
+| Replace all data | 64 × 64 | 4 MiB → 4 MiB | 57.42 ms | 61.05 ms | 38.24 ms |
+| Move only | 128 × 32 | 0 B → 0 B | 93.09 ms | 94.30 ms | 60.67 ms |
+
+All four storage wins cost time. Git with four checkout workers won all six ready times and wrote the full requested size every time. Ready means creation through first status. Each median covers all six orders of the new binary, [e99f2ed](https://github.com/hffmnnj/bloodtrees/tree/e99f2ed1c5dbe9c65610e613a55b30c0e591ad09) and Git. The harness verifies the revision, hashes, source state, separate inodes and exclusive non-inline working-file data before retiring each disposable checkout. No Git administration or filesystem metadata is counted as working-file data.
+
+```sh
+python3 -B bench/stream.py ./bloodtrees --parent /path/on/btrfs \
+  --baseline /path/to/e99f2ed/bloodtrees --nested --retire > local-nested.json
 ```
 
 ### Native Git and rotated assets
@@ -657,7 +679,7 @@ The `--artifacts` pass uses the same rules below `target`, except that it skips 
 
 `--artifacts=build` checks ignored files below `build` outside `target` and `node_modules`. Three renamed copies of a 1 MiB file shared 2 MiB, while three unique files kept their own allocations. The harness places the other two ignored scopes inside `build` and verifies their extent counts don't change during this pass.
 
-Ordinary content and name lookups require equal lengths on the same device. For files at least 256 KiB, the scanner keeps the first path and its identity without reading its contents until it sees a second candidate. This avoids streaming unique multi-gigabyte build results. Rust's variable-length cache comparison runs before this filter.
+Ordinary content and name lookups require equal lengths on the same device. The pool keeps the first path and its identity without reading its contents until a second candidate appears. This applies to build and web output at all eligible sizes and to dependencies from 256 KiB. Smaller dependencies keep Git's order for the [shared-block sampling pass](#repeat-scans). Rust's variable-length cache comparison runs before this filter. A compression preview still has to inspect unique files to estimate their savings.
 
 For the first occurrence of a size from 256 KiB through 16 MiB under `target`, the scanner also recognizes `lib<crate>-<16 hex digits>.rlib` and `.rmeta`. It compares the previous variant on the same device with the same crate, extension and 256-byte size bucket. It's a bounded search, so it can miss useful matches across a bucket boundary. Different lengths can only share whole 4 KiB blocks. Later files of exactly the same size still use the ordinary lookup. In the [regression test](../tests/pool.py), two patched libraries and two renamed copies shared **6,283,264 bytes** instead of just the 3 MiB from renamed copies. A second pass found nothing else to share.
 
@@ -1073,6 +1095,30 @@ Each compressible file repeats a deterministic 4 KiB block. Both versions report
 
 ```sh
 python3 -B bench/pack_scan.py ./bloodtrees --baseline /path/to/previous/btree --parent /path/on/btrfs > local-scan.json
+```
+
+### Previewing many small outputs
+
+[96 measurements](survey.json) · [Harness](survey.py) · [Batch boundaries, compressed donors and actual remaps](../tests/pack_rebuild.py)
+
+Four linked worktrees, 2,048 ignored files each. Each cell compares [e99f2ed](https://github.com/hffmnnj/bloodtrees/tree/e99f2ed1c5dbe9c65610e613a55b30c0e591ad09) with the new scanner. `compact` previews compression alone. `space` also compares block sharing, checks tracked files and includes dependencies, build outputs, local hard-link pairs and static web assets. Both include small files.
+
+| 8,192 files | Reused | `compact` ms | `space` ms | `compact` peak KiB | `space` peak KiB |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Every fourth output varies by checkout | 4,608 | 371 → **248** | 672 → **541** | 9,450 → 8,968 | 10,800 → 10,750 |
+| 16 distinct contents | 8,176 | 523 → **317** | 813 → **602** | 8,910 → 9,064 | 9,816 → 9,760 |
+| Every size different | 0 | 169 → **156** | 258 → **165** | 14,014 → 9,310 | 17,396 → 11,528 |
+| Already shared dependencies | 0 | 137 → **129** | 226 → **216** | 6,226 → 6,256 | 7,592 → 7,594 |
+
+The two versions produced byte-identical JSON in all eight comparisons. All 96 previews wrote zero output blocks. Each median covers six fresh processes per tool, alternating order, with no cache flushes. Peak RSS is for the largest single process. File identities, hashes, timestamps, Git status, registrations, index bytes and extent unions matched before and after.
+
+The third input spans 8,192–16,383 bytes. All other files are 12 KiB. Each repeats a deterministic 1 KiB block. The dependency control starts with three reflink copies of each original, so all 96 MiB of apparent data already occupy 24 MiB and neither command proposes compression.
+
+The scanner reads metadata in groups, defers reads of unmatched sizes in the pool and drops a compression donor after its final possible use. Previews compare duplicates with up to four workers. This costs CPU on repeated files: for 16 distinct contents, `compact` CPU time rose from 801 to 989 ms while elapsed time fell 39.5%. With unique sizes, `space` used 37.3% less CPU. Applying a plan still rechecks Git membership and the files before remapping.
+
+```sh
+python3 -B bench/survey.py ./bloodtrees --parent /path/on/btrfs \
+  --baseline /path/to/e99f2ed/bloodtrees > local-survey.json
 ```
 
 ## Unchanged builds and cleanup

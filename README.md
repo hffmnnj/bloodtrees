@@ -125,6 +125,7 @@ Separate [four-round storage run](bench/linux-btrfs.json), timed to command exit
 
 - `wt add` runs a full Git checkout, then shares matching blocks. `add --linked` shares from the start.
 - **Renames:** 16 MiB moved to new paths, **0 B** of exclusive file data in both clone-first modes.
+- **Move and edit:** What if every package has a file called `index.bin`? After moving the whole folder and editing one block in each of [64 packages](bench/README.md#when-every-package-uses-the-same-filename), the older checkout needed **256 KiB instead of 4 MiB**. Git was faster.
 - **No source files to clone?** A branch added the same 1 MiB file in 16 places. Bloodtrees stored [one copy across 16 independently editable files](bench/README.md#repeated-files-on-a-new-branch). Git used 16 MiB and finished sooner.
 - **Different revisions:** two files differed by 260 KiB. Git allocated 2 MiB; both clone-first modes used **260 KiB**. In a [separate test with 64 scattered edits](bench/README.md#scattered-edits), the older version of a 16 MiB file used **256 KiB** with btree versus 16 MiB with Git and git twig. Git was faster.
 - **Files that grew or shrank:** streaming avoided writing a full 16 MiB file before sharing it. Linux counted **98% fewer output blocks** than the previous build. On a clean 32 MiB file, peak memory for the largest process fell from 36.1 to 5.8 MiB. [All 144 runs](bench/README.md#streaming-large-files)
@@ -320,6 +321,8 @@ btree space --repo ~/src/api --repo ~/src/web --under /var/tmp --json
 These are estimates, not guaranteed free space. If a registration is stale or a comparison fails, the report flags the partial result and exits nonzero. [How the report works](bench/README.md#estimate-savings)
 
 **Already shared?** On a [repeat scan of 6,144 build outputs](bench/README.md#repeat-scans), `btree space --include-ignored` took **116 ms instead of 233 ms**. When 192 files in the last checkout got a private block again, Bloodtrees read those 192 files there instead of all 1,536.
+
+**Thousands of small outputs?** Across [four checkouts with 8,192 different file sizes](bench/README.md#previewing-many-small-outputs), the combined preview fell from **258 to 165 ms** and used **34% less peak memory**. With just 16 distinct contents, checking duplicates in parallel saved time but used more CPU.
 
 <details>
 <summary>Make a chart without sharing your paths</summary>
