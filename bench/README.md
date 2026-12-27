@@ -134,18 +134,20 @@ Start with a full primary checkout and an edited, UI-only linked worktree. From 
 
 | API files | Tool | Private data | Peak RSS | Create | Ready | Cycle |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| 24 × 2 MiB | Git compact | 48 MiB | 6,912 KiB | 61.50 ms | **217.37 ms** | 380.68 ms |
-| | btree before | 48 MiB | 9,724 KiB | 403.48 ms | 558.51 ms | 572.99 ms |
-| | btree now | **0 B** | 5,970 KiB | 79.50 ms | 236.07 ms | **344.40 ms** |
-| 512 × 16 KiB, one dirty | Git compact | 8 MiB | 7,116 KiB | 27.38 ms | **61.06 ms** | **119.91 ms** |
-| | btree before | 8 MiB | 14,226 KiB | 94.94 ms | 127.34 ms | 186.00 ms |
-| | btree now | **4 KiB** | 6,326 KiB | 66.37 ms | 99.51 ms | 155.65 ms |
+| 24 × 2 MiB | Git compact | 48 MiB | 6,866 KiB | 63.59 ms | **221.78 ms** | **382.10 ms** |
+| | btree before | 48 MiB | 9,610 KiB | 409.69 ms | 566.25 ms | 577.23 ms |
+| | btree now | **0 B** | 7,228 KiB | 150.17 ms | 309.68 ms | 426.85 ms |
+| 512 × 16 KiB, one dirty | Git compact | 8 MiB | 7,184 KiB | 27.51 ms | **62.37 ms** | **117.88 ms** |
+| | btree before | 8 MiB | 14,148 KiB | 98.99 ms | 132.47 ms | 193.21 ms |
+| | btree now | **4 KiB** | 6,262 KiB | 95.42 ms | 132.11 ms | 189.07 ms |
 
 The first run kept all 48 MiB shared. In the second, the primary had an uncommitted change at the start of one 16 KiB file. Git rejected the clone's hash and wrote the committed file. The kernel then matched the remaining 12 KiB. The original edit stayed in the primary. The harness checks hashes, Git state and the caller's sparse selection. It measures the extra physical ranges across both copies and checks them against exclusive file data. The index cost another **4 KiB** and **36 KiB** respectively for all three tools. Inline data and filesystem metadata are excluded.
 
 Only an explicit `--linked --only` selection enables this lookup. Bloodtrees checks the caller's registration against the new checkout, asks Git about just the requested cones in a normal primary checkout, and matches paths and object IDs in index order. It skips untracked, conflicted, assume-unchanged and skip-worktree entries there. Git verifies the private clones, not the primary's index or timestamps. If the primary lookup fails, normal checkout continues. `--copy` bypasses the lookup.
 
-For one complete batch of untransformed candidates, Git checks the index against HEAD and rechecks attributes before publication. Only paths that needed repair get another working-file scan. Larger selections, missing candidates and filters still get a full check. All three tools use compact indexes and all six orders, with [the same timing rules](#compact-indexes). Ready includes first status. Cycle also counts normal Git removal. Peak RSS is the median maximum for a single process during creation. Git was ready sooner in both tests, and won the smaller-file cycle too.
+For a complete batch of untransformed candidates, Git checks the index against HEAD and rechecks attributes before publication. **Every selected path gets a working-file check after publication**, including clean clones. On Linux, up to eight Git readers can split one complete batch. Bloodtrees checks attributes and the index again before accepting it. An editor can change a file while other directories are still being published. The [handoff tests](../tests/sparse_donor.py) require that the edit survive and that the command refuse to mark the checkout complete.
+
+All three tools use compact indexes and all six orders, with [the same timing rules](#compact-indexes). Ready includes creation and first status. Cycle also counts normal Git removal. Peak RSS is the median maximum for a single process during creation. Git won both timing comparisons. The new build cut the large-file ready time by 45%; the smaller-file median barely moved. The samples retain a 2.02 s outlier for the previous build.
 
 ```sh
 # Build the previous revision in a fresh directory, then compare on Btrfs.
@@ -277,6 +279,30 @@ btree space --under /var/tmp --include-ignored --json > estimate.json
 ```
 
 The version 1 JSON object reports `complete`, `matched_bytes`, `worktrees` (the selected count), `scopes` and `repositories`. Each repository includes its primary and an array of worktrees. Each worktree includes a path, matched bytes and scope results. Each scope reports `name`, `matched_bytes`, `candidates` and `unavailable`. `error` on a repository or worktree explains a skipped scan. Check **both** the exit code and `complete` before using the totals. Bad arguments can fail before producing JSON.
+
+### Sparse inventories
+
+[262,144 paths](sparse_scan.json) · [2,097,152 paths](sparse_million.json) · [Benchmark](sparse_scan.py) · [Dirty and staged files](../tests/sparse_scan.py)
+
+How much work should it take to look at 512 files? Previously `btree space` asked Git to list every tracked path and then discarded the ones outside the checkout. Now it asks for the sparse index directly. Each omitted directory takes one record. With 262,144 paths per commit, the median survey was **40.7× faster** than [the previous build](https://github.com/hffmnnj/bloodtrees/tree/3598032fe5adc60d460abc61235c9ca6fb7549f5).
+
+| Preview | Before | Now | Peak RSS before → now | 2,097,152 paths |
+| --- | ---: | ---: | ---: | ---: |
+| `space` | 2,083.99 ms | **51.24 ms** | 75,324 → 4,868 KiB | 76.67 ms |
+| `compact --pool` | 2,092.89 ms | **50.67 ms** | 75,144 → 4,894 KiB | 75.66 ms |
+| `compact` | 794.74 ms | **11.36 ms** | 56,930 → 4,874 KiB | 17.76 ms |
+
+These are Git trees, not millions of files on disk. The fixture reuses a subtree with 512 distinct blobs across 512 or 4,096 project directories. The primary and two linked checkouts each select one project. Their v4 indexes hold 1,023 or 4,607 entries. `space` and `compact --pool` compare all three checkouts. Plain `compact` counts candidate pairs between one linked checkout and the primary. It doesn't predict savings.
+
+The first three numeric columns use the smaller project and six runs per tool in alternating order. The last column uses six runs of the new tool alone. A separate `space` attempt on the larger project hit the previous build's 128 MiB Git output limit. No time is assigned to that failure. Each result is a median; RSS is for the largest single process. All 54 timed previews reported zero output blocks. On each fixture the pool predicted 4 MiB. Applying it reduced the measured union from 6 MiB to 2 MiB, with unchanged file bytes, inodes, modification times and Git indexes. A repeat survey found no remaining matches.
+
+```sh
+# Build the previous revision as in "Switching sparse cones".
+python3 -B bench/sparse_scan.py ./bloodtrees --baseline "$prior/bloodtrees" \
+  --parent /path/on/btrfs > sparse_scan.json
+python3 -B bench/sparse_scan.py ./bloodtrees --projects 4096 \
+  --parent /path/on/btrfs > sparse_million.json
+```
 
 ### Compare two storage plans
 

@@ -263,6 +263,8 @@ btree space --repo ~/src/api --repo ~/src/web --under /var/tmp --json
 
 `--under` filters **where the worktrees live**, not which files to check inside them. Repeat it to include multiple locations. Bloodtrees asks each repository for its worktrees rather than searching a shared temporary directory.
 
+**Sparse checkouts stay sparse.** On a [262,144-path project](bench/README.md#sparse-inventories) with 512 files selected per checkout, `btree space` took **51 ms instead of 2.08 seconds** and used **93.5% less peak memory** for the largest process. At 2,097,152 paths it finished in 77 ms. Both tests predicted 4 MiB of savings, exactly what the filesystem gave back in shared file data.
+
 `--zstd` shows **two alternatives**. Both share tracked files and dependencies. One shares matching build blocks; the other compresses build files and shares exact duplicates. Compare the totals, don't add them. On four fresh [Cargo worktrees](bench/README.md#compare-two-storage-plans):
 
 | Plan | Estimate |
