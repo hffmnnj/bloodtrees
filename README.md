@@ -62,6 +62,8 @@ Ready includes creation **and the first `git status`**. Stage columns are median
 
 **Same names, different files.** After 32 assets traded places, `btree` found all [32 MiB under new names](bench/README.md#when-filenames-get-reused). The older checkout needed **0 B of private file data** and was ready in 159 ms, compared with 167 ms for four-worker Git. Git was faster on the other three cases. When one asset was missing, only its 1 MiB needed new blocks.
 
+**New directory, new content.** We moved 64 files and changed one 4 KiB block in each. The older revision needed **256 KiB instead of 4 MiB**. That saved disk at the cost of time: 62 ms to first status versus 32 ms for four-worker Git. [All 108 checkouts](bench/README.md#moving-a-directory-and-editing-its-files)
+
 **Packed repositories.** On [3,105 paths](bench/README.md#packed-repositories), the largest process used **7,218 KiB instead of 29,788 KiB** during creation. On 1,024 directories with two assets each, time to first status fell from 491 to 400 ms. Tuned Git finished in 266 ms, using 24 MiB of private file data versus 0 B.
 
 **One local edit.** A new linked checkout of 161 files took **34 ms instead of 114 ms** through first status, using **4 KiB** of private file data. Tuned Git took 35 ms and used 4 MiB. Git was faster on five of eight workloads. [All 144 checkouts](bench/README.md#keeping-verified-files-when-the-source-is-dirty)
@@ -152,6 +154,17 @@ btree compact --pool --dependencies ../review ../feature
 ```
 
 Pause installers, editors and builds before adding `--apply`. Apply compression **first**, then preview pooling again. Compression skips already shared data. Neither pass follows symlinks or changes hard-linked package caches.
+
+### Browser bundles and source maps
+
+Four worktrees, each with a different local edit, produced **15.14 MiB** of browser bundles and source maps. Sharing matching blocks took that to **6 MiB**. Compressing and reusing identical files took it to **784 KiB**. [The Bun build](bench/README.md#browser-bundles-and-source-maps) checked all six entry points per checkout before and after.
+
+```sh
+# From the primary checkout, preview web outputs only
+btree compact --zstd --web --small-files ../review ../feature
+```
+
+`--web` selects [static file types](bench/README.md#browser-bundles-and-source-maps) ignored by Git in `dist`, `.next`, `.svelte-kit`, `.nuxt`, `.output`, `.vite` and `.astro`. It skips tracked files, symlinks, hard links and anything inside `node_modules`, `target` or `build`. Stop writers and inspect the preview before adding `--apply`.
 
 ## Install
 
@@ -289,6 +302,7 @@ btree space --include-ignored              # plus node_modules, target, build
 btree space --include-ignored --from-primary  # primary's ignored files too
 btree space --include-ignored --zstd       # also compare compressing builds
 btree space --include-ignored --zstd --dependencies  # compress installs too
+btree space --include-ignored --zstd --web --small-files  # include browser bundles and maps
 btree space --repo ~/src/api --repo ~/src/web --under /var/tmp --json
 ```
 
@@ -296,7 +310,7 @@ btree space --repo ~/src/api --repo ~/src/web --under /var/tmp --json
 
 **Sparse checkouts stay sparse.** On a [262,144-path project](bench/README.md#sparse-inventories) with 512 files selected per checkout, `btree space` took **51 ms instead of 2.08 seconds** and used **93.5% less peak memory** for the largest process. At 2,097,152 paths it finished in 77 ms. Both tests predicted 4 MiB of savings, exactly what the filesystem gave back in shared file data.
 
-`--zstd` shows **two alternatives**. The first shares matching blocks. The second compresses builds and shares exact duplicates. By default both plans pool dependencies. Add `--dependencies` to estimate compressing them in the second plan instead. Compare the totals, don't add them. On four fresh [Cargo worktrees](bench/README.md#compare-two-storage-plans):
+`--zstd` shows **two alternatives**. The first shares matching blocks. The second compresses builds and shares exact duplicates. By default both plans pool dependencies. Add `--dependencies` to estimate compressing them in the second plan instead. `--web` adds static web outputs to both plans. Compare the totals, don't add them. On four fresh [Cargo worktrees](bench/README.md#compare-two-storage-plans):
 
 | Plan | Estimate |
 | --- | ---: |
@@ -317,6 +331,7 @@ From the Bloodtrees source directory, use [LDC](https://github.com/ldc-developer
 ```sh
 btree space --repo ~/src/api --include-ignored --json | ldc2 -run art/space.d > space.svg
 btree space --repo ~/src/api --include-ignored --zstd --json | ldc2 -run art/space.d > plans.svg
+btree space --include-ignored --zstd --web --dependencies --small-files --json | ldc2 -run art/space.d > web.svg
 ```
 
 </details>
@@ -342,6 +357,7 @@ The primary is read-only. Earlier worktrees in the list can supply blocks to lat
 btree compact --pool ../review ../feature --dependencies   # node_modules
 btree compact --pool ../review ../feature --artifacts      # target
 btree compact --pool ../review ../feature --artifacts=build  # build
+btree compact --pool ../review ../feature --web            # static web outputs
 ```
 
 The dependency pass finds renamed files across installs. Three test installations took **12 MiB before and 4 MiB + 4 KiB after**. The extra block held a local patch.
@@ -350,7 +366,7 @@ The `target` pass compares Rust incremental caches that grew between builds and 
 
 **Only one extra worktree?** Add `--from-primary` to any ignored-file pass. For example, `btree compact --pool ../review --dependencies --from-primary` checks the primary's installed dependencies for read-only matches. Without the flag, ignored files are compared only within the named worktrees. Tracked files already use the primary.
 
-Pause builds and installs before adding `--apply`. Ignored-file pooling starts at 2 KiB. Nested paths count once: `node_modules` takes priority over `target`, then `build`. Pooling skips symlinks, hard links, inline data, compressed destination mappings and blocks already shared. If a file becomes unavailable, earlier matches may already have been shared.
+Pause builds and installs before adding `--apply`. Ignored-file pooling starts at 2 KiB. Nested paths count once: `node_modules` takes priority over `target`, then `build`, then web outputs. Pooling skips symlinks, hard links, inline data, compressed destination mappings and blocks already shared. If a file becomes unavailable, earlier matches may already have been shared.
 
 ## Builds
 
@@ -476,6 +492,8 @@ Use the same volume. Typical ext4 and NTFS setups or cross-volume checkouts may 
 <summary>How Bloodtrees verifies a checkout</summary>
 
 A missing path triggers a lookup by Git object ID. For a different revision, Bloodtrees can also find a file under a new name when its old name is still occupied. The source index is a hint, not proof. Git checks attributes before any private copies become working files. On Linux, up to eight workers stream private filenames to Git for verification. Git can hash the first copy while the same worker clones the next file.
+
+**Moved the directory and edited the files?** When both the path and object ID are missing, a filename unique in both listings can point to a donor. On Linux Btrfs, `btree` compares blocks from a private copy with Git's requested blob and hashes the result before publishing it. [Ambiguous names, size limits and repeated blobs](tests/relocated.py) have separate checks.
 
 On Linux, `btree` looks up neighboring source files through one open directory instead of walking the same path for each file. It opens candidates without following symlinks, using `openat2` or walking the path one directory at a time on older kernels. It rechecks each private copy after Git hashes it, then publishes verified siblings with one directory rename when possible. It never replaces a destination name. Directories with default ACLs or inherited group settings use Git's own checkout.
 

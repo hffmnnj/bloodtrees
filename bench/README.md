@@ -279,6 +279,30 @@ python3 -B bench/stream.py ./bloodtrees --parent /path/on/btrfs \
   --baseline "$prior/bloodtrees" --rotations --retire > local-rotations.json
 ```
 
+### Moving a directory and editing its files
+
+[108 checkouts](relocate.json) · [Benchmark](stream.py) · [Donor and isolation checks](../tests/relocated.py)
+
+An exact rename preserves a Git blob ID. Editing the file as well loses both the old path and the ID. We repeated the [small-file experiment](#small-files-with-changed-blocks), moving `assets/` to `relocated/` before requesting the older revision. The first four cases save space; the last two are controls.
+
+| Change in the source | Files × requested KiB | Private before | Private now | Ready before | Ready now | Git ready |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Add a 4 KiB header | 128 × 32 | 4 MiB | **0 B** | 48.76 ms | 55.29 ms | 33.96 ms |
+| Remove a 4 KiB header | 128 × 16 | 2 MiB | **512 KiB** | 39.37 ms | 55.73 ms | 24.23 ms |
+| Replace a block | 64 × 64 | 4 MiB | **256 KiB** | 46.82 ms | 61.68 ms | 31.60 ms |
+| Replace half the file | 256 × 8 | 2 MiB | **1 MiB** | 46.22 ms | 180.27 ms | 28.54 ms |
+| Replace all data | 64 × 64 | 4 MiB | 4 MiB | 45.71 ms | 43.47 ms | 31.86 ms |
+| Move only | 128 × 32 | 0 B | 0 B | 37.05 ms | 37.20 ms | 33.35 ms |
+
+Git used the full requested size and reached first status sooner in **all six** cases. The 256-file case took 70–388 ms with the new path. Even a 400.5 ms run on the header insertion stays in the data. Each cell is a median over all six orderings of the new build, [d6f4dce](https://github.com/hffmnnj/bloodtrees/tree/d6f4dce2f58f994e2dc086ffde92fbf303e2a2f3) and Git with four checkout workers. We used a busy host, not an isolated timing lab. Private bytes count exclusive Btrfs file extents, not Git or filesystem metadata.
+
+The fallback needs a different revision, a missing path, no exact object-ID donor, and a regular filename unique in both listings. A repeated target blob keeps the [single-copy path](#repeated-files-on-a-new-branch) instead. The two sizes must be within a factor of two and meet the [block-patching limits](#small-files-with-changed-blocks). This search runs only on a full, attribute-free checkout with a successful whole-tree preflight and listings of at most 512 KiB each. The name supplies a lead, not bytes to trust. Git verifies the reconstructed blob, even if the donor was locally edited.
+
+```sh
+python3 -B bench/stream.py ./bloodtrees --parent /path/on/btrfs \
+  --baseline /path/to/d6f4dce/bloodtrees --relocate --retire > local-relocate.json
+```
+
 ### Native Git and rotated assets
 
 [72 checkouts](native.json) · [Harness](stream.py) · [Hook and identity tests](../tests/native_rotation.py)
@@ -714,6 +738,38 @@ for mode in plain pool zstd small both; do
   compsize -xb "$root/$mode-"{0..3}/node_modules > "$root/$mode.txt" || exit 1
 done
 python3 -B bench/dependencies.py --report "$root" > local-dependencies.json
+```
+
+### Browser bundles and source maps
+
+[Stored bytes and output hashes](web.json) · [Offline Bun build](web.py) · [Scope and late-staging tests](../tests/web.py)
+
+Each of four worktrees builds a six-page search index with Bun 1.4.2. Every checkout has a different edit to the first page. We measured only the four `dist/` directories together: 24 minified browser bundles and 24 external source maps. Every policy starts with four fresh worktrees and the same edits.
+
+| `btree compact` policy | Stored bytes | KiB | Reduction |
+| --- | ---: | ---: | ---: |
+| No changes | 15,876,096 | 15,504 | — |
+| `--pool --web` | 6,291,456 | 6,144 | 60.4% |
+| `--zstd --web` | 1,179,648 | 1,152 | 92.6% |
+| `--zstd --web --small-files` | **802,816** | **784** | **94.9%** |
+| Same, then `--pool --web` | 802,816 | 784 | 94.9% |
+
+The small-file pass covered all 48 outputs, including 30 duplicates. The final pool pass found nothing left. Before and after each policy, Node ran all 24 entry points and the script parsed every source map. Checks covered bytes, inode identities, modification times, Git status, HEAD and index bytes. Rebuilding the same worktree under another policy produced the same outputs. This generated index has repeated structure; don't extrapolate its compression ratio to arbitrary bundles.
+
+**The preview is not the measurement.** Pooling reported 11,870,208 matching private bytes, but `compsize` measured 9,584,640 fewer bytes. The small-file compression estimate exceeded the measured reduction by 160 KiB. A partially referenced extent can still occupy storage. We measured all four directories in a single `compsize -xb` invocation per policy, counting shared storage once. Sources, Git and filesystem metadata are excluded.
+
+`--web` covers ignored `.js`, `.mjs`, `.cjs`, `.css`, `.html`, `.json`, `.map`, `.svg`, `.wasm`, `.d.ts`, `.rsc`, `.xml` and `.txt` files under `dist`, `.svelte-kit`, `.next`, `.nuxt`, `.output`, `.vite` or `.astro` at any depth. `node_modules`, `target` and `build` have priority. A directory simply called `web` does not qualify. This pass does not follow symlinks or accept hard links, including pairs.
+
+`space --include-ignored --web` adds a `web` row to the pooling survey. With `--zstd`, version 3 JSON separates `compression`, `web_compression` and `dependency_compression`. The last is `null` unless you add `--dependencies`. The combined estimate replaces each compressed group's pooling estimate; it never adds both. Without `--web`, version 1 and 2 reports are unchanged. Unlike `space`, a `compact` command with `--web` targets **only** web assets.
+
+Run unprivileged on an uncompressed Linux Btrfs parent with Git, Bun, Node and `libzstd.so.1`. Inspect the retained directories first. Only `compsize` may need elevated access.
+
+```bash
+root=$(python3 -B bench/web.py ./bloodtrees --parent /path/on/btrfs) || exit 1
+for mode in plain pool zstd small both; do
+  compsize -xb "$root/$mode-"{0..3}/dist > "$root/$mode.txt" || exit 1
+done
+python3 -B bench/web.py --report "$root" > local-web.json
 ```
 
 ## Cargo builds

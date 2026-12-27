@@ -246,9 +246,16 @@ def project(root):
         yield oid[:7], src, info, expected, current
 
 
-def repositories(root, cases, readers):
+def repositories(root, cases, readers, relocate=False):
     for tag, files in cases.items():
         src, info, expected, current = fixture(root, tag, files)
+        if relocate:
+            run(src, "git", "mv", "--", "assets", "relocated")
+            run(src, "git", "-c", "user.name=Benchmark", "-c", "user.email=bench@example.invalid",
+                "commit", "-qm", "move donor directory")
+            current = {f"relocated/{Path(name).name}": value for name, value in current.items()}
+            info["donor_revision"] = run(src, "git", "rev-parse", "HEAD")
+            verify(src, info["donor_revision"], current)
         yield tag, src, info, expected, current
         if not readers:
             continue
@@ -284,11 +291,11 @@ def benchmark(binary, parent, baseline, case, retire):
         if baseline:
             commands["previous"] = [baseline, "wt", "add", "--detach"]
         cases = dict(twins() if repeated else rotations())
-    elif case in ("rotations", "pages", "moves", "twins", "project"):
+    elif case in ("rotations", "pages", "relocate", "moves", "twins", "project"):
         commands.pop("git")
         commands["git-4"] = ["git", "-c", "checkout.workers=4", "-c", "checkout.thresholdForParallelism=16",
                              "worktree", "add", "--detach"]
-        source = {"pages": pages, "rotations": rotations, "moves": moves, "twins": twins}
+        source = {"pages": pages, "relocate": pages, "rotations": rotations, "moves": moves, "twins": twins}
         cases = {} if case == "project" else dict(source[case]())
     elif case == "readers":
         cases = dict(many=batch(80, 256 << 10, 80), uneven=uneven(), large=batch(128, 256 << 10, 128))
@@ -298,7 +305,7 @@ def benchmark(binary, parent, baseline, case, retire):
         cases = {tag: single(tag) for tag in ("longer", "shorter", "text", "clean")}
         cases.update(mixed=batch(32, 1 << 20, 12), all=batch(16, 1 << 20, 16),
                      many=batch(80, 256 << 10, 80), few=batch(80, 256 << 10, 2))
-    inputs = project(root) if case == "project" else repositories(root, cases, case == "readers")
+    inputs = project(root) if case == "project" else repositories(root, cases, case == "readers", case == "relocate")
     for tag, src, info, expected, current in inputs:
         fixtures[tag] = info
         registry = run(src, "git", "worktree", "list", "--porcelain", "-z")
@@ -320,7 +327,7 @@ def benchmark(binary, parent, baseline, case, retire):
                 if case in ("rotations", "native") and tool != "previous":
                     private = info["target_bytes"] if tool in ("git", "git-4") else (1 << 20 if tag == "advance" else 0)
                     require(values[-1] == private, f"{tag} {tool}: expected {private} private bytes, got {values[-1]}")
-                if case == "pages" and tool != "previous":
+                if case in ("pages", "relocate") and tool != "previous":
                     private = info["files"] * BLOCK if tag in ("remove", "changed", "pair") else 0
                     if tool == "git-4" or tag == "unrelated":
                         private = info["target_bytes"]
@@ -365,6 +372,7 @@ if __name__ == "__main__":
     cases.add_argument("--rotations", dest="case", action="store_const", const="rotations", help="occupied asset names vs four-worker Git")
     cases.add_argument("--native", dest="case", action="store_const", const="native", help="same assets via wt add and stock git worktree add")
     cases.add_argument("--pages", dest="case", action="store_const", const="pages", help="8–64 KiB assets with shifted, changed or unrelated pages")
+    cases.add_argument("--relocate", dest="case", action="store_const", const="relocate", help="same page edits after moving the source directory")
     cases.add_argument("--project", dest="case", action="store_const", const="project", help="three pinned Bloodtrees revisions, requires full history")
     cases.add_argument("--moves", dest="case", action="store_const", const="moves", help="equal-length files with moved sections and controls")
     cases.add_argument("--twins", dest="case", action="store_const", const="twins", help="repeated blobs with no source files")

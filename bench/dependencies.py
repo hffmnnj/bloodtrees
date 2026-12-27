@@ -25,10 +25,10 @@ def stamp(tree):
             run(tree, "git", "rev-parse", "HEAD"), run(tree, "git", "status", "--porcelain")]
 
 
-def compact(tool, source, trees, mode):
+def compact(tool, source, trees, mode, scope="--dependencies"):
     result = {}
     if mode in ("zstd", "small", "both"):
-        cmd = [tool, "compact", "--zstd", "--dependencies", *trees, "--json"]
+        cmd = [tool, "compact", "--zstd", scope, *trees, "--json"]
         if mode != "zstd":
             cmd.append("--small-files")
         preview = json.loads(run(source, *cmd))
@@ -40,7 +40,7 @@ def compact(tool, source, trees, mode):
         require(json.loads(run(source, *cmd))["files"] == 0, "not idempotent")
         result.update({k: actual[k] for k in ("files", "reused_files", "input_bytes", "estimated_savings_bytes")})
     if mode in ("pool", "both"):
-        cmd = [tool, "compact", "--pool", "--dependencies", *trees]
+        cmd = [tool, "compact", "--pool", scope, *trees]
         preview = run(source, *cmd)
         start = time.monotonic()
         applied = run(source, *cmd, "--apply")
