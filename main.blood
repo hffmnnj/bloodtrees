@@ -2,10 +2,10 @@ namespace bloodtrees
 
 priv shareable extern service Extents {
     fn segments_root(path: std.ffi.CStr) -> u64 = "bt_segments_root"
-    fn segments_scan(path: std.ffi.CStr, twin: std.ffi.CStr, mut id: [u64], scope: u64,
+    fn segments_scan(path: std.ffi.CStr, twin: std.ffi.CStr, mut id: [u64], scope: u64, shifted: i32,
                      mut keys: [u64]) -> i32 = "bt_segments_scan"
     fn segments_match(src: std.ffi.CStr, a: std.ffi.CStr, from: [u64], dest: std.ffi.CStr, b: std.ffi.CStr,
-                      to: [u64], first: u64, count: u64, apply: i32) -> i32 = "bt_segments_match"
+                      to: [u64], first: u64, target: u64, count: u64, apply: i32) -> i32 = "bt_segments_match"
     fn pack_available() -> i32 = "bt_pack_available"
     fn pack_local(root: std.ffi.CStr, path: std.ffi.CStr, dev: u64, inode: u64) -> u64 = "bt_pack_local"
     fn pack_hint(path: std.ffi.CStr, twin: std.ffi.CStr, mount: u64, dev: u64, inode: u64) -> i64 = "bt_pack_hint"
@@ -57,7 +57,7 @@ bloodtrees (btree)   independent, space-efficient Git checkouts
   bloodtrees compact [--against PATH] [--build] [--apply]
   bloodtrees compact --pool PATH [PATH...] [--dependencies|--artifacts[=build]] [--from-primary] [--apply]
   bloodtrees compact --zstd PATH [PATH...] [--link-pairs] [--small-files] [--json] [--apply]
-  bloodtrees compact --segments PATH [PATH...] [--link-pairs] [--json] [--apply]
+  bloodtrees compact --segments PATH [PATH...] [--shifted] [--link-pairs] [--json] [--apply]
   bloodtrees space [--repo PATH]... [--under PATH]... [--include-ignored [--from-primary] [--zstd [--link-pairs] [--small-files]]] [--json]
   bloodtrees convert --to standalone NEW_PATH [--apply]
   bloodtrees convert --to worktree NEW_PATH --repo PRIMARY [--apply]
@@ -72,6 +72,7 @@ add --compact-index requests Git index v4 and, with --only, a sparse index.
 space is a read-only estimate for registered worktrees on Linux Btrfs.
 compact --zstd compresses private ignored target/ and build/ files in named linked checkouts.
 compact --segments shares matching compressed 128 KiB regions in those outputs (Linux Btrfs).
+--shifted also checks compressed regions at different 128 KiB offsets in distinct files.
 --link-pairs also considers two hard links to one ignored file in the same checkout and build scope.
 --small-files lowers the compression minimum from 128 KiB to 4,097 bytes in compact and space.
 --from-primary also reads ignored files in the primary checkout as donors only.

@@ -561,18 +561,20 @@ priv fn pack_artifacts(args: Vec<str>) needs { Shell, Extents, std.tasks.Tasks }
     let apply = false
     let json = false
     let pairs = false
+    let shifted = false
     let minimum = PACK_MIN
     for i in 2..args.len() {
         let arg = args[i]
         if arg == "--apply" && !apply { apply = true; continue }
         if arg == "--json" && !json { json = true; continue }
         if arg == "--link-pairs" && !pairs { pairs = true; continue }
+        if arg == "--shifted" && action == "--segments" && !shifted { shifted = true; continue }
         if arg == "--small-files" && action == "--zstd" && minimum == PACK_MIN {
             minimum = PACK_SMALL
             continue
         }
         if arg.starts_with("-") || arg.is_empty() {
-            let extra = if action == "--zstd" { " [--small-files]" } else { "" }
+            let extra = if action == "--zstd" { " [--small-files]" } else { " [--shifted]" }
             fail Problem { message: "usage: btree compact $action PATH [PATH...] [--link-pairs]$extra [--json] [--apply]" }
         }
         let path = std.sys.Fs.resolve(arg)?
@@ -584,7 +586,7 @@ priv fn pack_artifacts(args: Vec<str>) needs { Shell, Extents, std.tasks.Tasks }
         targets.push(path)
     }
     if targets.is_empty() { fail Problem { message: "compact $action needs at least one linked checkout" } }
-    if action == "--segments" { return segment_artifacts(entry.common, targets, pairs, apply, json)? }
+    if action == "--segments" { return segment_artifacts(entry.common, targets, pairs, shifted, apply, json)? }
     let report = PackReport { apply }
     let run = PackRun { pairs, minimum }
     for path in targets {

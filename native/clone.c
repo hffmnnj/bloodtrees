@@ -371,17 +371,22 @@ int bt_source_lengths(const char *dir, const unsigned char *paths, size_t length
 // must compare every byte before remapping an existing destination. Never
 // emulate this with copy, truncate or rename on a live checkout.
 #if defined(__linux__)
-static int64_t compare_range(int src, int dst, uint64_t off, uint64_t len) {
+static int64_t compare_at(int src, int dst, uint64_t from, uint64_t to, uint64_t len) {
     _Alignas(struct file_dedupe_range) unsigned char buf[
         sizeof(struct file_dedupe_range) + sizeof(struct file_dedupe_range_info)] = {0};
     struct file_dedupe_range *q = (void *)buf;
-    q->src_offset = q->info[0].dest_offset = off;
+    q->src_offset = from;
+    q->info[0].dest_offset = to;
     q->src_length = len;
     q->dest_count = 1;
     q->info[0].dest_fd = dst;
     if (ioctl(src, FIDEDUPERANGE, q) < 0 || q->info[0].status < 0)
         return -1;
     return q->info[0].status == FILE_DEDUPE_RANGE_SAME ? (int64_t)q->info[0].bytes_deduped : 0;
+}
+
+static int64_t compare_range(int src, int dst, uint64_t off, uint64_t len) {
+    return compare_at(src, dst, off, off, len);
 }
 
 // A pool may span many registered worktrees. Never follow a symlink,
@@ -1059,15 +1064,21 @@ static void pack_times(const struct stat *st, uint64_t out[4]) {
     out[2] = st->st_ctim.tv_sec; out[3] = st->st_ctim.tv_nsec;
 }
 
-static int pack_equal(int source, int fd, off_t pos, off_t end) {
+static int pack_equal_at(int source, int fd, off_t from, off_t to, off_t len) {
     unsigned char src[32768], dst[sizeof src];
-    while (pos < end) {
-        size_t n = end - pos < (off_t)sizeof src ? (size_t)(end - pos) : sizeof src;
-        if (pread(source, src, n, pos) != (ssize_t)n || pread(fd, dst, n, pos) != (ssize_t)n) return -1;
+    while (len > 0) {
+        size_t n = len < (off_t)sizeof src ? (size_t)len : sizeof src;
+        if (pread(source, src, n, from) != (ssize_t)n || pread(fd, dst, n, to) != (ssize_t)n) return -1;
         if (memcmp(src, dst, n)) return 0;
-        pos += n;
+        from += n;
+        to += n;
+        len -= n;
     }
     return 1;
+}
+
+static int pack_equal(int source, int fd, off_t pos, off_t end) {
+    return pack_equal_at(source, fd, pos, pos, end - pos);
 }
 
 // A size or hash match is just a hint. Probe both ends first: rebuilds
@@ -1157,6 +1168,7 @@ static uint64_t unit_hint(uint64_t seed, const unsigned char *data) {
 struct segment_probe {
     uint64_t *keys;
     uint64_t seed;
+    int shifted;
     unsigned char block[pack_unit];
 };
 
@@ -1203,7 +1215,7 @@ static int segments(int fd, uint64_t start, uint64_t end, uint64_t size, int tar
                 if (!full || start != off || (target && shared)) return -1;
             } else if (full) {
                 if (pread(fd, probe->block, pack_unit, off) != pack_unit) return -1;
-                uint64_t h = unit_hint(probe->seed ^ off, probe->block);
+                uint64_t h = unit_hint(probe->shifted ? probe->seed : probe->seed ^ off, probe->block);
                 probe->keys[off / pack_unit] = (h & ~UINT64_C(1)) | 2 | shared;
                 found++;
             }
@@ -1229,10 +1241,11 @@ static int segment_open(struct pack_names names, const uint64_t *id, int writabl
 }
 #endif
 
-int bt_segments_scan(const char *path, const char *twin, uint64_t *id, size_t n, uint64_t scope,
+int bt_segments_scan(const char *path, const char *twin, uint64_t *id, size_t n, uint64_t scope, int shifted,
                      uint64_t *keys, size_t count) {
 #if defined(__linux__)
-    if (!path || !twin || n != 8 || !id || !keys || count != id[2] / pack_unit || scope > 1) return -1;
+    if (!path || !twin || n != 8 || !id || !keys || count != id[2] / pack_unit || scope > 1 ||
+        (shifted != 0 && shifted != 1)) return -1;
     struct pack_names names = {path, twin, *twin ? id[3] : 0};
     struct stat st;
     int fd = segment_open(names, id, 0, &st, 0);
@@ -1242,23 +1255,24 @@ int bt_segments_scan(const char *path, const char *twin, uint64_t *id, size_t n,
     if (!probe) { close(fd); return -1; }
     probe->keys = keys;
     probe->seed = id[0] ^ (scope << 63);
+    probe->shifted = shifted;
     int found = segments(fd, 0, id[2], id[2], 0, probe);
     free(probe);
     if (!segment_bound(fd, names, &st, id[3])) found = -1;
     return close(fd) ? -1 : found;
 #else
-    (void)path; (void)twin; (void)id; (void)n; (void)scope; (void)keys; (void)count;
+    (void)path; (void)twin; (void)id; (void)n; (void)scope; (void)shifted; (void)keys; (void)count;
     return -1;
 #endif
 }
 
 int bt_segments_match(const char *src, const char *a, const uint64_t *from, size_t n,
                       const char *dst, const char *b, const uint64_t *to, size_t m,
-                      uint64_t first, uint64_t count, int apply) {
+                      uint64_t first, uint64_t target, uint64_t count, int apply) {
 #if defined(__linux__)
     if (!src || !dst || !a || !b || !from || !to || n != 8 || m != 8 || from[0] != to[0] ||
-        from[1] == to[1] || first >= pack_max / pack_unit || !count || count > 128 ||
-        (first + count) * pack_unit > from[2] || (first + count) * pack_unit > to[2] ||
+        from[1] == to[1] || first >= pack_max / pack_unit || target >= pack_max / pack_unit ||
+        !count || count > 128 || (first + count) * pack_unit > from[2] || (target + count) * pack_unit > to[2] ||
         (apply != 0 && apply != 1)) return -1;
     struct pack_names source = {src, a, *a ? from[3] : 0}, dest = {dst, b, *b ? to[3] : 0};
     struct stat old, current;
@@ -1266,20 +1280,20 @@ int bt_segments_match(const char *src, const char *a, const uint64_t *from, size
     if (input < 0) return -1;
     int out = segment_open(dest, to, apply, &current, 1);
     if (out < 0) { close(input); return -1; }
-    uint64_t pos = first * pack_unit, end = pos + count * pack_unit;
-    int result = pack_equal(input, out, pos, end);
+    uint64_t left = first * pack_unit, right = target * pack_unit, len = count * pack_unit;
+    int result = pack_equal_at(input, out, left, right, len);
     if (result == 1) {
-        if (segments(input, pos, end, from[2], 0, NULL) != 1 ||
-            segments(out, pos, end, to[2], 1, NULL) != 1 ||
+        if (segments(input, left, left + len, from[2], 0, NULL) != 1 ||
+            segments(out, right, right + len, to[2], 1, NULL) != 1 ||
             !segment_bound(input, source, &old, from[3]) || !segment_bound(out, dest, &current, to[3]) ||
-            (apply && compare_range(input, out, pos, end - pos) != (int64_t)(end - pos))) result = -1;
+            (apply && compare_at(input, out, left, right, len) != (int64_t)len)) result = -1;
     }
     if (!segment_bound(input, source, &old, from[3]) || !segment_bound(out, dest, &current, to[3])) result = -1;
     if (close(out)) result = -1;
     return close(input) ? -1 : result;
 #else
     (void)src; (void)a; (void)from; (void)n; (void)dst; (void)b; (void)to; (void)m;
-    (void)first; (void)count; (void)apply;
+    (void)first; (void)target; (void)count; (void)apply;
     return -1;
 #endif
 }
