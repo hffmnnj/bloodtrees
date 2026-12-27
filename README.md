@@ -56,6 +56,8 @@ Ready includes creation **and the first `git status`**. Stage columns are median
 <details>
 <summary>Switching revisions: speed, memory and disk use</summary>
 
+**Bloodtrees’ own history.** On [three real revisions](bench/README.md#checking-out-bloodtrees-itself), time through first status fell **30–33%** and peak single-process memory fell **39–62%** from the previous build. The most distant revision needed 532 KiB of private file data instead of Git’s 4,576 KiB. Four-worker Git was faster on all three.
+
 **Same names, different files.** After 32 assets traded places, `btree` found all [32 MiB under new names](bench/README.md#when-filenames-get-reused). The older checkout needed **0 B of private file data** and was ready in 159 ms, compared with 167 ms for four-worker Git. Git was faster on the other three cases. When one asset was missing, only its 1 MiB needed new blocks.
 
 **Packed repositories.** On [3,105 paths](bench/README.md#packed-repositories), the largest process used **7,218 KiB instead of 29,788 KiB** during creation. On 1,024 directories with two assets each, time to first status fell from 491 to 400 ms. Tuned Git finished in 266 ms, using 24 MiB of private file data versus 0 B.

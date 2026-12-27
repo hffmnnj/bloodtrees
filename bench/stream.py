@@ -180,6 +180,32 @@ def measure(meter, cmd, src, dest, info, expected, current, seen):
     return [add, status, round(add + status, 3), rss, writes, exclusive(paths)]
 
 
+def project(root):
+    # Pin both sides. The working tree containing this script can have
+    # edits; only committed objects from these exact revisions are used.
+    latest = "ab0e091cf38028fb681125c53b2e11e47339dbd9"
+    requests = [latest, "7045a61e43e56615b4a30d016bc56bc6b709f029", "65df88c87b418aac8ece94a36822efd707e7ba22"]
+    src = root / "primary"
+    repo = Path(__file__).resolve().parents[1]
+    run(root, "git", "clone", "-q", "--no-local", "--no-checkout", "--", repo, src)
+    require(any((src / ".git/objects/pack").glob("*.pack")), "expected a packed repository")
+    for oid in requests:
+        tree = src if oid == latest else root / f"expected-{oid[:7]}"
+        if tree != src:
+            run(root, "git", "clone", "-q", "--no-local", "--no-checkout", "--", src, tree)
+        run(tree, "git", "checkout", "-q", "--detach", oid)
+        names = run(tree, "git", "ls-files").splitlines()
+        expected = {p: digest((tree / p).read_bytes()) for p in names}
+        verify(tree, oid, expected)
+        size = sum((tree / p).stat().st_size for p in names)
+        if oid == latest:
+            current, total = expected, size
+            exclusive([src / p for p in names])
+        info = dict(files=len(names), donor_revision=latest, target_revision=oid,
+                    donor_bytes=total, target_bytes=size)
+        yield oid[:7], src, info, expected, current
+
+
 def repositories(root, cases, readers):
     for tag, files in cases.items():
         src, info, expected, current = fixture(root, tag, files)
@@ -216,11 +242,11 @@ def benchmark(binary, parent, baseline, case, retire):
         if baseline:
             commands["previous"] = [baseline, "wt", "add", "--detach"]
         cases = dict(rotations())
-    elif case in ("rotations", "pages"):
+    elif case in ("rotations", "pages", "project"):
         commands.pop("git")
         commands["git-4"] = ["git", "-c", "checkout.workers=4", "-c", "checkout.thresholdForParallelism=16",
                              "worktree", "add", "--detach"]
-        cases = dict(pages() if case == "pages" else rotations())
+        cases = {} if case == "project" else dict(pages() if case == "pages" else rotations())
     elif case == "readers":
         cases = dict(many=batch(80, 256 << 10, 80), uneven=uneven(), large=batch(128, 256 << 10, 128))
     elif case == "layout":
@@ -229,10 +255,11 @@ def benchmark(binary, parent, baseline, case, retire):
         cases = {tag: single(tag) for tag in ("longer", "shorter", "text", "clean")}
         cases.update(mixed=batch(32, 1 << 20, 12), all=batch(16, 1 << 20, 16),
                      many=batch(80, 256 << 10, 80), few=batch(80, 256 << 10, 2))
-    for tag, src, info, expected, current in repositories(root, cases, case == "readers"):
+    inputs = project(root) if case == "project" else repositories(root, cases, case == "readers")
+    for tag, src, info, expected, current in inputs:
         fixtures[tag] = info
         registry = run(src, "git", "worktree", "list", "--porcelain", "-z")
-        stamps = {src / name: (src / name).stat() for name in expected}
+        stamps = {src / name: (src / name).stat() for name in current}
         seen = {inode(path) for path in stamps}
         for i, order in enumerate(itertools.permutations(commands), 1):
             for tool in order:
@@ -282,6 +309,7 @@ if __name__ == "__main__":
     cases.add_argument("--rotations", dest="case", action="store_const", const="rotations", help="occupied asset names vs four-worker Git")
     cases.add_argument("--native", dest="case", action="store_const", const="native", help="same assets via wt add and stock git worktree add")
     cases.add_argument("--pages", dest="case", action="store_const", const="pages", help="8–64 KiB assets with shifted, changed or unrelated pages")
+    cases.add_argument("--project", dest="case", action="store_const", const="project", help="three pinned Bloodtrees revisions, requires full history")
     cli.add_argument("--retire", action="store_true", help="retire verified disposable worktrees after measuring")
     args = cli.parse_args()
     baseline = args.baseline.resolve(strict=True) if args.baseline else None

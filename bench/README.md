@@ -983,6 +983,30 @@ In the latest tuned tests the first btree add took **1,287 ms on large files, 15
 
 ## Finding the bottleneck
 
+### Checking out Bloodtrees itself
+
+[54 checkouts](project.json) · [Harness](stream.py) · [Attribute and edit tests](../tests/lf.py)
+
+Bloodtrees sets LF line endings for source files in `.gitattributes`. Even with those rules, the files on disk can often share every block. But Git still has to check that cleaning a file would give back the committed bytes.
+
+In a trace of the 205-path checkout, `git diff` spent about 18 ms comparing files and another 19 ms refreshing the index. Simply disabling that refresh made Git reject a clean checkout. The new path uses `git status` without optional writes, plus a separate check that the index matches the commit. A complete, bounded selection can split the working-file check across Git processes.
+
+| Revision | Previous ready | btree ready | Git ready | Peak KiB, previous → btree | Private KiB, Git → btree |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `ab0e091` · 205 paths | 95.82 ms | 66.76 ms | **43.72 ms** | 10,234 → 6,214 | 4,912 → 0 |
+| `7045a61` · 199 paths | 112.61 ms | 76.37 ms | **42.05 ms** | 12,470 → 6,180 | 4,836 → 348 |
+| `65df88c` · 186 paths | 114.17 ms | 76.99 ms | **41.49 ms** | 16,868 → 6,368 | 4,576 → 532 |
+
+Ready is creation plus first status, median of six fresh processes per tool in all six orders. Four-worker Git won all three medians. Peak is the largest process during creation, including Git children, not their sum. Both btree builds had the same exclusive non-inline working-file data in every run. We verified all working-file hashes against Git checkouts of the requested revisions, checked detached HEADs, registrations and distinct inodes, and rechecked the source. The fixture uses a local transport clone at `ab0e091` and passes full commit IDs. No private repositories or live worktrees are needed.
+
+The fast path requires a bounded, complete attribute listing. On Linux Btrfs it accepts `text`, `-text`, `text=auto`, `eol=lf` and the `linguist-generated` and `linguist-vendored` labels with automatic conversion off. It compares the rules again after publication and after Git verification. Filters, custom encodings, CRLF conversion and unknown attributes stay on the general path. In the separate LF test, 72 files each gained a 4 KiB header. Checking out the old version added **0 B** to the measured extent union, down from **2,359,296 B**. A same-length edit with its timestamp restored, a failing Git check and late attribute changes all prevented a success record.
+
+```sh
+# Run in a clone with full history. Build 1d087c4 separately as the baseline.
+python3 -B bench/stream.py ./bloodtrees --parent /path/on/btrfs \
+  --baseline "$prior/bloodtrees" --project --retire > local-project.json
+```
+
 ### Keeping verified files when the source is dirty
 
 [144 samples](linked.json) · [Benchmark](linked.py) · [Early hashing and failure tests](../tests/pipeline.py) · [Boundary and repair tests](../tests/wide.py)
@@ -1166,7 +1190,7 @@ unset GIT_TRACE2_EVENT
 
 Look at `start` and `exit` events for `read-tree`, `ls-tree`, `check-attr`, `hash-object` and `diff`. On Linux, verified files with a common parent can move into place as one directory. Detached checkouts can compare the index with HEAD while workers prepare the files. If either changes during that window, the comparison runs again after the workers finish.
 
-`checkout--worker` events confirm that tuned Git actually went parallel. For large lists of small files, look for simultaneous `checkout-index` processes instead. Each handles a contiguous range of paths, after btree creates the parents the workers would otherwise race to create. Batches with attributes go through a single Git command so a filter never has to coordinate between workers.
+`checkout--worker` events confirm that tuned Git actually went parallel. For large lists of small files, look for simultaneous `checkout-index` processes instead. Each handles a contiguous range of paths, after btree creates the parents the workers would otherwise race to create. Batches that may need a filter go through a single Git command so the filter never has to coordinate between workers.
 
 For removal, trace `btree wt remove PATH` only after verifying the identity and cleanliness of the disposable checkout. Look inside `worktree remove` for the `status` child and its `index` refresh. Git may reread recently modified files to detect edits within the filesystem timestamp window. The benchmark does not backdate the source or delay retirement to wait out that window.
 
