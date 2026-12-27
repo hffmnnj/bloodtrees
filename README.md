@@ -20,6 +20,16 @@ btree wt list                                   # Git's list of registered workt
 
 That’s **71.2% less file data**, counting the original files too. The measurement counts the union of file extents, not the size of the repository or the change in free disk space. [Reproduce the test](bench/README.md#pool-existing-worktrees)
 
+### When dependencies outweigh the source
+
+On Linux Btrfs, use `--zstd` when creating a checkout. New files inherit compression, even when a package manager or compiler writes directly into the tree.
+
+```sh
+btree add ../web --linked --zstd
+```
+
+In a [TypeScript build](bench/README.md#typescript-checkouts), the original source, a worktree, a private copy of TypeScript and the outputs after an edit used **29.65 MiB with Git, 28.11 MiB with `--linked` and 7.55 MiB with `--linked --zstd`**. The files matched byte for byte. A package manager that already shares dependencies can change that comparison.
+
 ### What an edit costs
 
 Two files can point to the same blocks without being hard links. Edit the third block of A and only A gets the new data. B stays unchanged.
@@ -228,6 +238,8 @@ btree add ../portable --copy
 
 `--only` selects Git sparse cones, including root files. `--copy` disables working-file cloning. In an independent checkout, `origin` points to the local source. Bring a branch back with `git fetch ../fix fix` and inspect `git log HEAD..FETCH_HEAD`.
 
+`add --zstd` sets a persistent Btrfs property on the **new checkout and its private Bloodtrees directory**. Cloned blocks stay shared. New files, including managed builds, inherit the policy. Btrfs decides what to compress. Files moved or linked in from elsewhere keep their original policy. No root access is needed. Use Linux Btrfs with anonymous file support and no inherited group or default ACL rules. Linked checkouts need suitable storage for Git administration too.
+
 ## Convert a checkout
 
 Run inside the checkout to convert. Preview first. **The original stays in place.**
@@ -265,7 +277,7 @@ btree status                          # see the policy and logical bytes
 
 ![Disk usage after a Rust edit: compression retains incremental builds. Both flags together use 0.25 MiB for the local crate and 12.67 MiB with dependencies.](art/builds.svg)
 
-`--zstd` sets a persistent property on **this checkout's new build directory only**. It needs no root access. It won't convert an existing plain directory, change the mount or rewrite old files. Btrfs decides which data to compress. Cleanup leaves the directory and its policy in place.
+`run --zstd` sets a persistent property on **this checkout's new build directory only**. It needs no root access. It won't convert an existing plain directory, change the mount or rewrite old files. Cleanup leaves the directory and its policy in place. If you used `add --zstd`, an ordinary `run` already inherits compression.
 
 **Short-lived Rust checkout?** `btree run --lean-cargo -- cargo build` skips incremental caches and dev debug info on any platform. You can combine both flags on Btrfs. Lean builds can make repeated edits slower. Changing Cargo settings doesn't remove existing outputs.
 

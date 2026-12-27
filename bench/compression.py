@@ -121,6 +121,16 @@ def prepare(parent, binary, deps):
     print(root)
 
 
+def usage(path, compressed):
+    lines = path.read_text().splitlines()
+    require(lines[0].startswith("Processed ") and "Disk Usage" in lines[1], "expected compsize -xb")
+    totals = {fields[0]: int(fields[2]) for fields in map(str.split, lines[2:])}
+    require(totals["TOTAL"] > 0 and totals["TOTAL"] == sum(v for k, v in totals.items() if k != "TOTAL"),
+            "invalid disk usage")
+    require(("zstd" in totals) == compressed, "unexpected encoding")
+    return dict(disk_bytes=totals["TOTAL"], zstd_bytes=totals.get("zstd", 0))
+
+
 def report(root):
     data = json.loads((root / "builds.json").read_text())
     expected = {f"{i}-{mode}" for i in range(1, 5) for mode in MODES}
@@ -130,14 +140,7 @@ def report(root):
         name = row["name"]
         out = root / "source/.git/worktrees" / name / "bloodtrees/build"
         require(out.resolve() == out and snapshot(out) == row.pop("digest"), "build changed")
-        lines = (root / f"{name}.txt").read_text().splitlines()
-        require(lines[0].startswith("Processed ") and "Disk Usage" in lines[1], "expected compsize -xb")
-        totals = {fields[0]: int(fields[2]) for fields in map(str.split, lines[2:])}
-        require(totals["TOTAL"] > 0 and totals["TOTAL"] == sum(v for k, v in totals.items() if k != "TOTAL"),
-                "invalid disk usage")
-        require(("zstd" in totals) == ("--zstd" in MODES[name[2:]]), "unexpected encoding")
-        row["disk_bytes"] = totals["TOTAL"]
-        row["zstd_bytes"] = totals.get("zstd", 0)
+        row.update(usage(root / f"{name}.txt", "--zstd" in MODES[name[2:]]))
     print(json.dumps(data, indent=2))
 
 

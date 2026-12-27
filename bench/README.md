@@ -242,6 +242,32 @@ These are historical fixtures, not a random sample of development projects. We s
 
 For each group we ran `btree compact --pool` with the linked paths in sorted order, confirmed the preview again, then ran with `--apply`. A second preview found no additional matches. We compared HEAD, Git status, index bytes, content hashes, file identities, sizes, modes and modification times before and after. No user worktree was remapped. To repeat the method on a fresh, deterministic fixture, use [pool.py](pool.py).
 
+## TypeScript checkouts
+
+[Measured bytes and hashes](working.json) · [Fixture](working.py)
+
+We built 80 generated modules and one entry point with TypeScript 6.0.3 on Linux Btrfs. Each checkout got **private copies** of the same 140 package files under `node_modules`. After the first build we changed one module and rebuilt with incremental compilation, declarations and source maps. Node ran both versions and printed 15,680 and 15,681. The final 81 source files, package and 244 build outputs matched byte for byte across all three checkouts.
+
+| Checkout | Stored bytes | Reduction vs Git |
+| --- | ---: | ---: |
+| Git, detached | 31,092,970 | — |
+| `btree add --linked` | 29,470,954 | 5.2% |
+| `btree add --linked --zstd` | 7,911,891 | 74.6% |
+
+One disk measurement per mode, not a timing test. Each `compsize 1.5 -xb` invocation counts the primary's source **and** one edited checkout together, so a shared extent counts once. Disk Usage includes inline data but excludes Git, directory metadata, the two root configuration files and external caches. This fixture isolates the effect of new writes. It doesn't run an installer or compare against hard-linked or reflinked package caches. Compression can cost CPU and reduce the opportunity to pool files later.
+
+Use an uncompressed Btrfs parent, Node and a trusted local TypeScript 6.0.3 package directory without symlinks. Run the build unprivileged. Inspect the four paths before measuring; only `compsize` may need elevated privileges.
+
+```sh
+root=$(python3 -B bench/working.py ./bloodtrees --parent /path/on/btrfs \
+  --typescript /path/to/typescript) || exit 1
+for name in git linked zstd; do
+  compsize -xb "$root/source/src" "$root/$name/src" "$root/$name/build" \
+    "$root/$name/node_modules" > "$root/$name.txt" || exit 1
+done
+python3 -B bench/working.py --report "$root" > local-typescript.json
+```
+
 ## Cargo builds
 
 [Raw results](cargo.json) · [Offline fixture](cargo.py)
