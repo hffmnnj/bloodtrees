@@ -1,0 +1,83 @@
+{
+  "host": "Linux-7.2.6-arch2-1-x86_64-with-glibc2.44",
+  "git": "git version 2.55.0",
+  "binaries": {
+    "previous": "553bc779955526040525f6107cdced573de578bc27abe92dc3141ef683f14c37",
+    "btree": "8efc29ef96068f76b23e089f45e29346ab4bc997da8879c47c5561984d72f577"
+  },
+  "packages": 512,
+  "worktrees": 2,
+  "files_per_package": 96,
+  "names_per_tree": 49152,
+  "names_total": 98304,
+  "eligible_per_tree": 1024,
+  "tiny_per_tree": 48128,
+  "eligible_bytes_per_tree": 10485760,
+  "extent_union_bytes": 20971520,
+  "donor_extent_bytes": 10485760,
+  "matched_bytes": 10485760,
+  "runs_per_binary": 6,
+  "columns": [
+    "tool",
+    "wall_ms",
+    "peak_process_kib",
+    "output_blocks"
+  ],
+  "samples": [
+    ["previous",520.1,7492,0],
+    ["btree",390.856,7664,0],
+    ["btree",390.831,7736,0],
+    ["previous",497.403,7536,0],
+    ["previous",498.612,7560,0],
+    ["btree",394.523,7684,0],
+    ["btree",397.107,7488,0],
+    ["previous",499.518,7516,0],
+    ["previous",502.62,7660,0],
+    ["btree",382.986,7656,0],
+    ["btree",385.666,7620,0],
+    ["previous",504.824,7676,0]
+  ],
+  "medians": {
+    "previous": {
+      "median_ms": 501.069,
+      "peak_kib_median": 7548,
+      "output_blocks_median": 0
+    },
+    "btree": {
+      "median_ms": 390.844,
+      "peak_kib_median": 7660,
+      "output_blocks_median": 0
+    }
+  },
+  "scopes": [
+    {
+      "name": "tracked",
+      "matched_bytes": 0,
+      "candidates": 0,
+      "unavailable": 0
+    },
+    {
+      "name": "node_modules",
+      "matched_bytes": 10485760,
+      "candidates": 2040,
+      "unavailable": 0
+    },
+    {
+      "name": "target",
+      "matched_bytes": 0,
+      "candidates": 0,
+      "unavailable": 0
+    },
+    {
+      "name": "build",
+      "matched_bytes": 0,
+      "candidates": 0,
+      "unavailable": 0
+    }
+  ],
+  "per_tree": [
+    0,
+    10485760
+  ],
+  "report_sha256": "64e5cf5774fa33caf8b7d082bcbe2d692ec294a01d74e72b770982d39dffbd5d"
+}

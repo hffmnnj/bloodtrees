@@ -1,0 +1,50 @@
+{
+  "host": "Linux-7.2.6-arch2-1-x86_64-with-glibc2.44",
+  "binary": "8efc29ef96068f76b23e089f45e29346ab4bc997da8879c47c5561984d72f577",
+  "git": "git version 2.55.0",
+  "node": "v26.9.0",
+  "typescript": "6.0.3",
+  "trees_per_mode": 4,
+  "runs": {
+    "plain": {
+      "disk_bytes": 97937704,
+      "zstd_bytes": 0
+    },
+    "pool": {
+      "share_ms": 63.063,
+      "pooled_bytes": 73224192,
+      "disk_bytes": 24713512,
+      "zstd_bytes": 0
+    },
+    "zstd": {
+      "compress_ms": 432.085,
+      "files": 76,
+      "reused_files": 57,
+      "input_bytes": 95205940,
+      "estimated_savings_bytes": 89571328,
+      "disk_bytes": 7350568,
+      "zstd_bytes": 4763648
+    },
+    "small": {
+      "compress_ms": 463.87,
+      "files": 188,
+      "reused_files": 141,
+      "input_bytes": 96825744,
+      "estimated_savings_bytes": 91316224,
+      "disk_bytes": 5593384,
+      "zstd_bytes": 4907008
+    },
+    "both": {
+      "compress_ms": 441.747,
+      "files": 188,
+      "reused_files": 141,
+      "input_bytes": 96825744,
+      "estimated_savings_bytes": 91316224,
+      "share_ms": 52.465,
+      "pooled_bytes": 282624,
+      "disk_bytes": 5310760,
+      "zstd_bytes": 4907008
+    }
+  },
+  "sha256": "d8688d47d4dcb992ca245bec4dfa0fe47c8eb2b80175d0040a34dcca39f29e5c"
+}

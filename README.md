@@ -131,6 +131,16 @@ btree add ../web --linked --zstd
 
 In a [TypeScript build](bench/README.md#typescript-checkouts), the original source, a worktree, a private copy of TypeScript and the outputs after an edit used **29.65 MiB with Git, 28.11 MiB with `--linked` and 7.55 MiB with `--linked --zstd`**. The files matched byte for byte. A package manager that already shares dependencies can change that comparison.
 
+**Already installed?** Four private copies of [TypeScript 6.0.3](bench/README.md#compress-installed-dependencies) used **93.40 MiB** in `node_modules` alone. Sharing identical blocks took that to **23.57 MiB**. Compressing first, then sharing what was left, took it to **5.06 MiB**. All four compilers still ran independently.
+
+```sh
+# From the primary checkout. Both commands preview only.
+btree compact --zstd --dependencies --small-files ../review ../feature
+btree compact --pool --dependencies ../review ../feature
+```
+
+Pause installers, editors and builds before adding `--apply`. Apply compression **first**, then preview pooling again. Compression skips already shared data. Neither pass follows symlinks or changes hard-linked package caches.
+
 ## Install
 
 Requires Git 2.37+. The [native workflow](.github/workflows/native.yml) packages `bloodtrees` and `btree` together. If using an archive, extract both names into the same directory on your `PATH`.
@@ -262,6 +272,7 @@ btree space                                # tracked files
 btree space --include-ignored              # plus node_modules, target, build
 btree space --include-ignored --from-primary  # primary's ignored files too
 btree space --include-ignored --zstd       # also compare compressing builds
+btree space --include-ignored --zstd --dependencies  # compress installs too
 btree space --repo ~/src/api --repo ~/src/web --under /var/tmp --json
 ```
 
@@ -269,7 +280,7 @@ btree space --repo ~/src/api --repo ~/src/web --under /var/tmp --json
 
 **Sparse checkouts stay sparse.** On a [262,144-path project](bench/README.md#sparse-inventories) with 512 files selected per checkout, `btree space` took **51 ms instead of 2.08 seconds** and used **93.5% less peak memory** for the largest process. At 2,097,152 paths it finished in 77 ms. Both tests predicted 4 MiB of savings, exactly what the filesystem gave back in shared file data.
 
-`--zstd` shows **two alternatives**. Both share tracked files and dependencies. One shares matching build blocks; the other compresses build files and shares exact duplicates. Compare the totals, don't add them. On four fresh [Cargo worktrees](bench/README.md#compare-two-storage-plans):
+`--zstd` shows **two alternatives**. The first shares matching blocks. The second compresses builds and shares exact duplicates. By default both plans pool dependencies. Add `--dependencies` to estimate compressing them in the second plan instead. Compare the totals, don't add them. On four fresh [Cargo worktrees](bench/README.md#compare-two-storage-plans):
 
 | Plan | Estimate |
 | --- | ---: |
@@ -396,7 +407,7 @@ btree compact --zstd ../review ../feature --small-files --link-pairs --apply
 
 Bloodtrees compresses an unnamed copy-on-write clone, not the original. If an identical compressed output is available, Bloodtrees checks the entire file and Btrfs compares each range again before sharing. Directory settings stay unchanged. Use `add --zstd` or `run --zstd` for future writes.
 
-Both passes require Linux Btrfs with 4 KiB blocks and `openat2`. Files must be owned and writable by the caller and between 128 KiB and 1 GiB by default. Only `--zstd --small-files` lowers the minimum to 4,097 bytes. Symlinks, `node_modules`, `.lock` and `.part.bin` files are excluded. `--link-pairs` and `--segments` require `statx` mount IDs.
+Both passes require Linux Btrfs with 4 KiB blocks and `openat2`. Files must be owned and writable by the caller and between 128 KiB and 1 GiB by default. Only `--zstd --small-files` lowers the minimum to 4,097 bytes. Both skip symlinks, `.lock` and `.part.bin` files. Build passes exclude `node_modules`; [`--zstd --dependencies`](#when-dependencies-outweigh-the-source) selects it instead. `--link-pairs` and `--segments` require `statx` mount IDs and apply only to builds.
 
 `--zstd` also needs unnamed temporary files and `libzstd.so.1`. Only fully allocated, private, uncompressed files can change in this pass. Existing files with at least half their data compressed can supply blocks, even when already shared.
 

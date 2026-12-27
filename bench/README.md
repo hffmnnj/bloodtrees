@@ -335,6 +335,25 @@ python3 -B bench/sparse_scan.py ./bloodtrees --projects 4096 \
   --parent /path/on/btrfs > sparse_million.json
 ```
 
+### Dependency inventories
+
+[All 12 runs](listing.json) · [Benchmark](listing.py) · [Packet boundary tests](../tests/listing.py)
+
+Most of the files in this fixture are too small to share. Two linked worktrees have 512 packages apiece, each with 96 files. Of **98,304 paths**, only 2,048 qualify. Instead of allocating a full path for each name, Bloodtrees checks batches of up to 512 Git records, reuses the last directory handle and keeps names only for candidates.
+
+| `btree space --include-ignored --json` | Median time | Peak process RSS | Estimate |
+| --- | ---: | ---: | ---: |
+| [Previous build](https://github.com/hffmnnj/bloodtrees/tree/f90e5a7674da9ac889f43cf42907f07bd9449d6a) | 501.07 ms | 7,548 KiB | 10 MiB |
+| Batched metadata | **390.84 ms** | 7,660 KiB | 10 MiB |
+
+The median scan took **22% less time** but used 112 KiB more peak memory. Six fresh processes per tool, alternating the order each round. Both builds returned identical reports, with zero output blocks. The benchmark verifies the starting extent union, donor bytes, files and Git state. It doesn't apply changes.
+
+```sh
+# Build f90e5a7 separately as in "Switching sparse cones".
+python3 -B bench/listing.py ./bloodtrees --baseline "$prior/bloodtrees" \
+  --parent /path/on/btrfs > local-listing.json
+```
+
 ### Compare two storage plans
 
 ```sh
@@ -344,9 +363,11 @@ jq 'select(.complete) | {share: .pool.matched_bytes, combined: .estimated_saving
 
 With `--zstd`, the version 1 response wraps the ordinary report in `pool` and includes a `compression` preview. The outer `estimated_savings_bytes` adds only the `tracked` and `node_modules` matches to the compression estimate. It **replaces** the `target` and `build` matches. Either plan can win. `--from-primary` affects pooling, never compression.
 
+Add `--dependencies` to get version 2. The combined total then uses only `tracked` from the pool, plus `compression` for builds and `dependency_compression` for installed packages. The three nested reports retain their version 1 formats. `--small-files` applies to both compression previews. `--link-pairs` applies only to builds. The combined total does **not** assume any further savings from pooling leftover plain files.
+
 The [combined survey test](../tests/space_zstd.py) compares both parts against separate previews in two repositories. It checks the worktree filter, duplicate scope, missing directories and the no-write contract.
 
-The [chart renderer](../art/space.d) accepts both report formats. On four fresh [Cargo worktrees](#share-compressed-builds), the [read-only preview](plans.json) estimated **201.59 MiB** from sharing alone and **241.27 MiB** when compressing builds instead. Both totals include the same 16 KiB of matching tracked blocks. These are estimates, not the measured results below. Reproduce the [comparison](../art/plans.svg) with `ldc2 -run art/space.d < bench/plans.json > art/plans.svg`. To draw just the matching blocks by scope, use `jq .pool bench/plans.json | ldc2 -run art/space.d > pool.svg`.
+The [chart renderer](../art/space.d) accepts the ordinary report and both plan versions. On four fresh [Cargo worktrees](#share-compressed-builds), the [read-only preview](plans.json) estimated **201.59 MiB** from sharing alone and **241.27 MiB** when compressing builds instead. Both totals include the same 16 KiB of matching tracked blocks. These are estimates, not the measured results below. Reproduce the [comparison](../art/plans.svg) with `ldc2 -run art/space.d < bench/plans.json > art/plans.svg`. To draw just the matching blocks by scope, use `jq .pool bench/plans.json | ldc2 -run art/space.d > pool.svg`.
 
 This is a live scan, not a snapshot. It does not flush pending writes, prune stale entries or run a build. A file can change or disappear between enumeration and comparison. Inline data, hard links, shared or compressed destination mappings and metadata are outside this estimate. Snapshots can keep even a matched extent allocated.
 
@@ -446,6 +467,42 @@ for name in git linked zstd; do
     "$root/$name/node_modules" > "$root/$name.txt" || exit 1
 done
 python3 -B bench/working.py --report "$root" > local-typescript.json
+```
+
+### Compress installed dependencies
+
+[Measured bytes and hashes](dependencies.json) · [Fixture](dependencies.py) · [Scope and isolation tests](../tests/pack_dependencies.py)
+
+<picture>
+  <source media="(max-width: 600px)" srcset="../art/press/packages-tall.svg">
+  <img src="../art/press/packages-wide.svg" alt="Same trees. Shorter shadows. Four private TypeScript 6.0.3 installs per policy on Linux Btrfs. Together the node_modules directories use 93.40 MiB as independent files, 23.57 MiB pooled, 7.01 MiB compressed, 5.33 MiB including small files and 5.06 MiB after also pooling.">
+</picture>
+
+Four worktrees each have their own install of TypeScript 6.0.3. How small can those **four `node_modules` directories together** get? Each row starts from a fresh set of private copies. All commands use `btree compact` with `--dependencies` and the four worktree paths.
+
+| Policy | Stored bytes | MiB | Reduction vs private |
+| --- | ---: | ---: | ---: |
+| No changes | 97,937,704 | 93.40 | — |
+| `--pool` | 24,713,512 | 23.57 | 74.8% |
+| `--zstd` | 7,350,568 | 7.01 | 92.5% |
+| `--zstd --small-files` | 5,593,384 | 5.33 | 94.3% |
+| `--zstd --small-files`, then `--pool` | **5,310,760** | **5.06** | **94.6%** |
+
+Compression found 188 eligible files including 141 duplicates. The final pool pass shared another 276 KiB of uncompressed blocks. Order matters: pooling first makes those blocks shared, so compression skips them. Each pass checked preview against apply and found no further changes on a repeat preview. In the final group compression took 442 ms and pooling took 52 ms. That's one observation each, not a timing comparison.
+
+Each of the 20 local compilers built the same 80 modules and entry point. Every program printed `15680`. File paths and bytes in `src`, `node_modules` and `build` matched across all runs. The fixture checks package identities and modification times, HEAD, Git status and index bytes before and after. The [isolation test](../tests/pack_dependencies.py) also edits one duplicate and verifies its sibling stays unchanged.
+
+`compsize -xb` counts each shared extent once and includes inline data. This measures **package files only**, not Git, sources, builds, metadata or a package manager's cache. The fixture writes private copies from a trusted local package without running an installer. Hard links and symlinks are excluded from compression. A package manager with a shared cache can start much smaller.
+
+Use the same setup as above with `libzstd.so.1`. Run the fixture unprivileged on an uncompressed Btrfs parent. Inspect the paths before measuring. Only `compsize` may need elevated access.
+
+```bash
+root=$(python3 -B bench/dependencies.py ./bloodtrees --parent /path/on/btrfs \
+  --typescript /path/to/typescript) || exit 1
+for mode in plain pool zstd small both; do
+  compsize -xb "$root/$mode-"{0..3}/node_modules > "$root/$mode.txt" || exit 1
+done
+python3 -B bench/dependencies.py --report "$root" > local-dependencies.json
 ```
 
 ## Cargo builds
@@ -1007,6 +1064,8 @@ The empty coordination files stay in place. A busy caller waits up to 15 seconds
 Run `ldc2 -i -Iart -run art/press/main.d` from the repository root to rebuild the [current README artwork](../art/press/). Install LDC, librsvg and ImageMagick. The D program typesets the wide and narrow covers over two committed illustrations and draws both sizes of the four plates and the footer. The [lettering](../art/press/glyphs.json) is included as outlines under the [SIL Open Font License](../art/press/OFL.txt).
 
 Run `ldc2 -i -Iart -run art/press/scan.d` for [One folder in leaf](#sparse-inventories). The renderer reads [sparse_million.json](sparse_million.json), checks the median against the raw samples, and draws one leaf or seed per index entry.
+
+Run `ldc2 -i -Iart -run art/press/packages.d` for [Same trees. Shorter shadows.](#compress-installed-dependencies) The length of each shadow is proportional to the stored bytes for that group of four installs in [dependencies.json](dependencies.json).
 
 The [animated plate](../art/press/race-wide.svg) reads [race.json](race.json). One second on the axis is one second of playback. Each tree appears when the checkout's first status finishes. The total appears after the sixth removal. For a replay with running edit and removal **counts**, use the [counter GIF](../art/race.gif). The older cover, GIF and individual benchmark charts below still have their own renderers. The older cover and GIF use Instrument Serif Regular and Liberation Sans at render time.
 
