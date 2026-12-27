@@ -540,6 +540,32 @@ for test in edited-copies native-copies; do
 done
 ```
 
+### Large copies in packed repositories
+
+[72 checkouts](large-copies.json) · [108 smaller controls](bounded-copies.json) · [Benchmark](stream.py) · [Failure cases](../tests/twins.py)
+
+Two paths need the same 16 MiB file. First, start with no working files. Then repeat with a single renamed file whose first 4 KiB differ. For each case, compare loose Git objects with a transport clone of the same commits. `git verify-pack` confirmed that Git stored the requested file in full in the first pack and as a delta in the second.
+
+| Starting point | Peak KiB, previous → new | Stock Git KiB | Ready, previous → new | Git ready | New file data, btree / Git |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Empty, loose | 22,276 → 22,406 | 22,506 | 329.91 → 334.26 ms | 237.74 ms | 16 / 32 MiB |
+| Empty, packed | 37,898 → **7,394** | 38,418 | 279.99 → 272.38 ms | 149.66 ms | 16 / 32 MiB |
+| Edited, loose | 21,772 → 21,802 | 22,564 | 380.86 → 371.61 ms | 237.93 ms | 4 KiB / 32 MiB |
+| Edited, packed | 53,724 → **38,580** | 54,544 | 366.50 → 334.85 ms | 160.25 ms | 4 KiB / 32 MiB |
+
+**Peak RSS fell 80.5% for the full packed object and 28.2% for the delta.** That's the largest individual process during creation, including Git children, not their sum. The delta still needs its base. Loose objects saw no memory improvement. Stock Git won all four ready times. These are medians through first status on Linux Btrfs, one sample per tool in each of six orders. Both btree versions used the same [incremental file data](#one-repair-for-many-copies) in every sample.
+
+The [previous build](https://github.com/hffmnnj/bloodtrees/tree/0b5238841754defe669c2da60319223fef3d9bcc) could map the pack while also holding the full file. Bloodtrees now asks Git to use 1 MiB pack windows with a 2 MiB mapping budget for a large single-blob repair. For missing files over 1 MiB in a small, attribute-free batch, Git can stream the first copy. The final verification workers can stream too. These settings apply only to the child commands. They don't change repository configuration or cap total memory.
+
+We repeated the six smaller [copy fixtures](bounded-copies.json) against the previous build and four-worker Git. The new build was ready sooner than the previous one on three inputs and later on three. Four-worker Git was fastest on all six. All storage measurements matched the earlier run. The [integration tests](../tests/twins.py) exercise small and large files with late edits, failed Git commands, collisions, changed attributes, conversion to CRLF and permission failures.
+
+```sh
+for test in large-copies edited-copies; do
+  python3 -B bench/stream.py ./bloodtrees --parent /path/on/btrfs \
+    --baseline /path/to/0b52388/bloodtrees --"$test" --retire > "local-$test.json"
+done
+```
+
 ### Sharing new files after Git checks them out
 
 [90 native checkouts](native-twins.json) · [Harness](stream.py) · [Editor and hook tests](../tests/tracked_scan.py)

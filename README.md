@@ -64,7 +64,7 @@ Ready includes creation **and the first `git status`**. Stage columns are median
 
 **New directory, new content.** We moved 64 files and changed one 4 KiB block in each. The older revision needed **256 KiB instead of 4 MiB**. That saved disk at the cost of time: 62 ms to first status versus 32 ms for four-worker Git. [All 108 checkouts](bench/README.md#moving-a-directory-and-editing-its-files)
 
-**Packed repositories.** On [3,105 paths](bench/README.md#packed-repositories), the largest process used **7,218 KiB instead of 29,788 KiB** during creation. On 1,024 directories with two assets each, time to first status fell from 491 to 400 ms. Tuned Git finished in 266 ms, using 24 MiB of private file data versus 0 B.
+**Packed repositories.** On [3,105 paths](bench/README.md#packed-repositories), the largest process used **7,218 KiB instead of 29,788 KiB** during creation. For [two copies of a new 16 MiB file](bench/README.md#large-copies-in-packed-repositories), peak memory fell **80.5%**, from 37,898 to 7,394 KiB. With an edited source, the two copies needed just 4 KiB of new file data. Git finished sooner.
 
 **One local edit.** A new linked checkout of 161 files took **34 ms instead of 114 ms** through first status, using **4 KiB** of private file data. Tuned Git took 35 ms and used 4 MiB. Git was faster on five of eight workloads. [All 144 checkouts](bench/README.md#keeping-verified-files-when-the-source-is-dirty)
 

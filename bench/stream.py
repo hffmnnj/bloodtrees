@@ -185,6 +185,47 @@ def edited_copies(root):
         yield tag, src, info, expected, current
 
 
+def large_copies(root):
+    # Each packed clone uses the same commits as its loose counterpart.
+    # Pack only after measuring the empty source; a later edit can turn
+    # the requested object into a delta against the newer one.
+    data = payload("big", 16 << 20)
+    files = [(f"pkg/{k}.bin", data, None) for k in "ab"]
+    src, info, expected, _ = fixture(root, "large", files)
+    oid = run(src, "git", "rev-parse", info["target_revision"] + ":pkg/a.bin")
+    current = {}
+    for label in ("empty", "edit"):
+        if label == "edit":
+            changed = payload("header", BLOCK) + data[BLOCK:]
+            (src / "after").mkdir()
+            (src / "after/a.bin").write_bytes(changed)
+            run(src, "git", "add", "--", "after")
+            run(src, "git", "-c", "user.name=Benchmark", "-c", "user.email=bench@example.invalid",
+                "commit", "-qm", "moved")
+            current["after/a.bin"] = digest(changed)
+        run(src, "git", "branch", label, "HEAD")
+        meta = dict(info, donor_revision=run(src, "git", "rev-parse", "HEAD"),
+                    donor_bytes=len(current) * len(data))
+        for form in ("loose", "packed"):
+            repo = src
+            details = meta.copy()
+            if form == "packed":
+                repo = root / (label + "-packed")
+                run(root, "git", "clone", "-q", "--no-local", "--branch", label, "--", src, repo)
+                packs = list((repo / ".git/objects/pack").glob("*.idx"))
+                require(packs, "no pack from transport clone")
+                report = run(repo, "git", "verify-pack", "-v", *packs)
+                rows = [s.split() for s in report.splitlines() if s.startswith(oid + " ")]
+                require(len(rows) == 1 and len(rows[0]) in (5, 7), "missing target in pack")
+                details["target_is_delta"] = len(rows[0]) == 7
+            else:
+                require((repo / ".git/objects" / oid[:2] / oid[2:]).is_file(), "expected loose target")
+            verify(repo, meta["donor_revision"], current)
+            if current:
+                require(exclusive([repo / "after/a.bin"]) == len(data), "expected private donor")
+            yield f"{label}-{form}", repo, details, expected, current
+
+
 def fixture(root, tag, files):
     src = root / f"{tag}-source"
     run(root, "git", "init", "-q", "-b", "bench", src)
@@ -315,7 +356,7 @@ def benchmark(binary, parent, baseline, case, retire):
         commands["previous"] = [baseline, "add", "--linked"]
     samples, fixtures, medians = [], {}, {}
     repeated = case in ("twins", "native-twins")
-    edited = case in ("edited-copies", "native-copies")
+    edited = case in ("edited-copies", "native-copies", "large-copies")
     columns = COLUMNS + (["unique_file_bytes"] if repeated else [])
     if edited:
         columns += ["added_file_bytes"]
@@ -334,6 +375,8 @@ def benchmark(binary, parent, baseline, case, retire):
         source = {"pages": pages, "relocate": pages, "nested": lambda: pages(nested=True),
                   "rotations": rotations, "moves": moves, "twins": twins}
         cases = {} if case in ("project", "edited-copies") else dict(source[case]())
+    elif case == "large-copies":
+        cases = {}
     elif case == "readers":
         cases = dict(many=batch(80, 256 << 10, 80), uneven=uneven(), large=batch(128, 256 << 10, 128))
     elif case == "layout":
@@ -344,6 +387,8 @@ def benchmark(binary, parent, baseline, case, retire):
                      many=batch(80, 256 << 10, 80), few=batch(80, 256 << 10, 2))
     if case == "project":
         inputs = project(root)
+    elif case == "large-copies":
+        inputs = large_copies(root)
     elif edited:
         inputs = edited_copies(root)
     else:
@@ -375,7 +420,8 @@ def benchmark(binary, parent, baseline, case, retire):
                     cost = unique(donors + [dest / name for name in expected]) - base
                     require(base == info["donor_bytes"], "source allocation changed")
                     if tool != "previous":
-                        want = BLOCK * len(current) if tool == "btree" else info["target_bytes"]
+                        shared = BLOCK * len(current) if current else info["distinct_bytes"]
+                        want = shared if tool == "btree" else info["target_bytes"]
                         require(cost == want, f"{tag} {tool}: expected {want} new bytes, got {cost}")
                     values.append(cost)
                 if case in ("rotations", "native") and tool != "previous":
@@ -433,6 +479,8 @@ if __name__ == "__main__":
     cases.add_argument("--twins", dest="case", action="store_const", const="twins", help="repeated blobs with no source files")
     cases.add_argument("--edited-copies", dest="case", action="store_const", const="edited-copies",
                        help="repeated blobs with one renamed and edited source file each")
+    cases.add_argument("--large-copies", dest="case", action="store_const", const="large-copies",
+                       help="two copies of a large file, loose or packed, with and without an edited donor")
     cases.add_argument("--native-copies", dest="case", action="store_const", const="native-copies",
                        help="edited copies using wt add and stock git worktree add")
     cases.add_argument("--native-nested", dest="case", action="store_const", const="native-nested",
