@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1184 410" role="img" aria-labelledby="title desc">
+<title id="title">Build directory size after editing one Rust source file</title>
+<desc id="desc">Each column scales to its own default. Medians of four rounds per project and setting, measured with compsize on Linux Btrfs.</desc>
+<rect width="1184" height="410" rx="24" fill="#171210"/>
+<g font-family="Helvetica Neue, Arial, sans-serif"><text x="42" y="64" font-size="38" fill="#f6eada" text-anchor="start">Cargo builds after one edit</text>
+<text x="1142" y="61" font-size="22" fill="#c8a38d" text-anchor="end">LINUX  /  BTRFS</text>
+<text x="42" y="122" font-size="21" fill="#c8a38d" text-anchor="start">btree run</text>
+<text x="42" y="175" font-size="25" fill="#f6eada" text-anchor="start">Default</text>
+<text x="42" y="226" font-size="25" fill="#f6eada" text-anchor="start">--zstd</text>
+<text x="42" y="277" font-size="25" fill="#f6eada" text-anchor="start">--lean-cargo</text>
+<text x="42" y="328" font-size="25" fill="#f6eada" text-anchor="start">Both flags</text>
+<text x="263" y="122" font-size="24" fill="#c8a38d" text-anchor="start">Local crate</text>
+<rect x="263" y="158" width="270" height="16" rx="3" fill="#462e25"/>
+<rect x="263" y="158" width="270.00" height="16" rx="3" fill="#f6eada"/>
+<text x="682" y="175" font-size="25" fill="#f6eada" text-anchor="end">7.62 MiB</text>
+<rect x="263" y="209" width="270" height="16" rx="3" fill="#462e25"/>
+<rect x="263" y="209" width="97.14" height="16" rx="3" fill="#ff704d"/>
+<text x="682" y="226" font-size="25" fill="#ff704d" text-anchor="end">2.74 MiB</text>
+<rect x="263" y="260" width="270" height="16" rx="3" fill="#462e25"/>
+<rect x="263" y="260" width="22.16" height="16" rx="3" fill="#f6eada"/>
+<text x="682" y="277" font-size="25" fill="#f6eada" text-anchor="end">0.63 MiB</text>
+<rect x="263" y="311" width="270" height="16" rx="3" fill="#462e25"/>
+<rect x="263" y="311" width="8.81" height="16" rx="3" fill="#ff704d"/>
+<text x="682" y="328" font-size="25" fill="#ff704d" text-anchor="end">0.25 MiB</text>
+<text x="723" y="122" font-size="24" fill="#c8a38d" text-anchor="start">With serde + serde_json</text>
+<rect x="723" y="158" width="270" height="16" rx="3" fill="#462e25"/>
+<rect x="723" y="158" width="270.00" height="16" rx="3" fill="#f6eada"/>
+<text x="1142" y="175" font-size="25" fill="#f6eada" text-anchor="end">80.08 MiB</text>
+<rect x="723" y="209" width="270" height="16" rx="3" fill="#462e25"/>
+<rect x="723" y="209" width="82.44" height="16" rx="3" fill="#ff704d"/>
+<text x="1142" y="226" font-size="25" fill="#ff704d" text-anchor="end">24.45 MiB</text>
+<rect x="723" y="260" width="270" height="16" rx="3" fill="#462e25"/>
+<rect x="723" y="260" width="128.72" height="16" rx="3" fill="#f6eada"/>
+<text x="1142" y="277" font-size="25" fill="#f6eada" text-anchor="end">38.18 MiB</text>
+<rect x="723" y="311" width="270" height="16" rx="3" fill="#462e25"/>
+<rect x="723" y="311" width="42.71" height="16" rx="3" fill="#ff704d"/>
+<text x="1142" y="328" font-size="25" fill="#ff704d" text-anchor="end">12.67 MiB</text>
+<text x="42" y="378" font-size="22" fill="#c8a38d" text-anchor="start">Each column uses its own scale. Median disk usage across four fresh checkouts per setting.</text>
+</g></svg>

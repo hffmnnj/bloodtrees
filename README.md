@@ -253,29 +253,42 @@ Local configuration, hooks, stashes and reflogs aren't migrated. Pause edits dur
 
 ## Builds
 
-For a short-lived Rust checkout, skip incremental caches and dev debug information from the first build:
+**Keep debug info and incremental builds.** On Linux Btrfs, start with `--zstd` to compress new build outputs. In a [Rust project with 11 dependencies](bench/README.md#compressed-builds), that took the build directory from **80.08 MiB to 24.45 MiB** after a source edit. The median rebuild took 184 ms instead of 170 ms.
 
 ```sh
-btree run --lean-cargo -- cargo build
+btree run --zstd -- cargo build       # first build in this checkout
+btree run -- cargo test               # still compressed
+btree status                          # see the policy and logical bytes
 ```
 
-The [offline Cargo test](bench/README.md#cargo-builds) used **648 KiB instead of 7,812 KiB** after a source edit, 91.7% less file data on Btrfs. That’s one small library and executable, not a typical savings estimate. Keep the default for debugging or repeated edits: incremental compilation can make rebuilds faster. Switching modes doesn't remove old output.
+![Disk usage after a Rust edit: compression retains incremental builds. Both flags together use 0.25 MiB for the local crate and 12.67 MiB with dependencies.](art/builds.svg)
+
+`--zstd` sets a persistent property on **this checkout's new build directory only**. It needs no root access. It won't convert an existing plain directory, change the mount or rewrite old files. Btrfs decides which data to compress. Cleanup leaves the directory and its policy in place.
+
+**Short-lived Rust checkout?** `btree run --lean-cargo -- cargo build` skips incremental caches and dev debug info on any platform. You can combine both flags on Btrfs. Lean builds can make repeated edits slower. Changing Cargo settings doesn't remove existing outputs.
+
+<details>
+<summary>How build storage and cleanup work</summary>
 
 ```sh
 btree run -- cargo build
 btree status
-btree compact --build --against ../other --apply   # Linux, retain both builds
+btree compact --build --against ../other           # Linux, preview sharing
 btree clean                                        # preview
 btree clean --apply                                # remove recorded outputs
 ```
 
 `run` directs Cargo targets, Go's build cache, Python bytecode and `BLOODTREES_OUT` into the checkout's own Git admin directory. Tools that ignore those settings keep their usual paths. `--lean-cargo` sets `CARGO_INCREMENTAL=0` and `CARGO_PROFILE_DEV_DEBUG=0` only for the command and its children.
 
-Build compaction compares bytes, never reuses one branch’s cached result as valid for another, and counts Cargo's internal hard links once. `status` and `clean` count every managed name but include the logical file size only once, and only if cleanup would remove the last link. Logical bytes are not guaranteed disk savings.
+Creating a compressed directory requires Linux Btrfs, `openat2` and private storage without inherited group or default ACL rules. If `--zstd` fails, the child doesn't start. Use plain `run` for other filesystems.
+
+Build compaction compares bytes, never reuses one branch’s cached result as valid for another, and counts Cargo's internal hard links once. Add `--apply` to share matching data. `status` and `clean` count every managed name but include the logical file size only once, and only if cleanup would remove the last link. Logical bytes are not guaranteed disk savings.
 
 In a Cargo smoke test on Btrfs, a debug executable with two names went from **4,489,216 exclusive bytes to 8,192**. Its SHA-256 stayed the same. Cleaning that checkout left the other executable runnable.
 
 Cleanup checks identity, size and timestamps against a manifest. It leaves unrelated files, changed outputs, symlinks, empty `.lock` files and directories alone. Locks keep managed builds and cleanup apart. Don't keep valuable files there: Git can retire the whole admin directory with the worktree.
+
+</details>
 
 ## Platforms
 

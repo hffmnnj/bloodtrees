@@ -1,0 +1,229 @@
+{
+  "measurement": "compsize 1.5 -xb, Disk Usage (TOTAL), bytes after edit; Linux Btrfs",
+  "std": {
+    "host": "Linux-7.2.6-arch2-1-x86_64-with-glibc2.44",
+    "binary_sha256": "d17525a545400b66a056f735632fc388927073fff35fba287a824b16a4509db8",
+    "git": "git version 2.55.0",
+    "rustc": "rustc 1.100.0 (0ef1bc386 2026-11-09)",
+    "cargo": "cargo 1.100.0 (3acc79c0c 2026-11-05)",
+    "fixture": "edec9aa6016d95c3dc7678099f801feef03e74ef",
+    "lock_sha256": "f91f7d03f4e0696995276960c1221accc5fddade7a93098a4cb2e918840c4056",
+    "serde": false,
+    "phases": [
+      "initial",
+      "noop",
+      "edit"
+    ],
+    "samples": [
+      {
+        "name": "1-default",
+        "ms": [300.546, 27.571, 112.085],
+        "disk_bytes": 7988382,
+        "zstd_bytes": 0
+      },
+      {
+        "name": "1-zstd",
+        "ms": [286.544, 28.118, 125.71],
+        "disk_bytes": 2874084,
+        "zstd_bytes": 1944292
+      },
+      {
+        "name": "1-lean",
+        "ms": [210.318, 27.143, 108.243],
+        "disk_bytes": 655699,
+        "zstd_bytes": 0
+      },
+      {
+        "name": "1-both",
+        "ms": [203.346, 24.933, 95.042],
+        "disk_bytes": 260543,
+        "zstd_bytes": 260543
+      },
+      {
+        "name": "2-zstd",
+        "ms": [265.5, 27.654, 123.905],
+        "disk_bytes": 2874085,
+        "zstd_bytes": 1944293
+      },
+      {
+        "name": "2-lean",
+        "ms": [218.764, 26.062, 99.708],
+        "disk_bytes": 655699,
+        "zstd_bytes": 0
+      },
+      {
+        "name": "2-both",
+        "ms": [203.673, 25.955, 95.886],
+        "disk_bytes": 260543,
+        "zstd_bytes": 260543
+      },
+      {
+        "name": "2-default",
+        "ms": [257.943, 25.792, 108.851],
+        "disk_bytes": 7988382,
+        "zstd_bytes": 0
+      },
+      {
+        "name": "3-lean",
+        "ms": [208.166, 25.261, 98.1],
+        "disk_bytes": 655699,
+        "zstd_bytes": 0
+      },
+      {
+        "name": "3-both",
+        "ms": [195.257, 25.402, 93.007],
+        "disk_bytes": 260542,
+        "zstd_bytes": 260542
+      },
+      {
+        "name": "3-default",
+        "ms": [257.707, 25.409, 111.401],
+        "disk_bytes": 7988382,
+        "zstd_bytes": 0
+      },
+      {
+        "name": "3-zstd",
+        "ms": [269.457, 26.046, 109.099],
+        "disk_bytes": 2874087,
+        "zstd_bytes": 1944295
+      },
+      {
+        "name": "4-both",
+        "ms": [209.269, 24.356, 94.748],
+        "disk_bytes": 260541,
+        "zstd_bytes": 260541
+      },
+      {
+        "name": "4-default",
+        "ms": [265.431, 26.147, 121.644],
+        "disk_bytes": 7988382,
+        "zstd_bytes": 0
+      },
+      {
+        "name": "4-zstd",
+        "ms": [271.923, 28.326, 116.223],
+        "disk_bytes": 2874084,
+        "zstd_bytes": 1944292
+      },
+      {
+        "name": "4-lean",
+        "ms": [214.569, 23.732, 103.381],
+        "disk_bytes": 655699,
+        "zstd_bytes": 0
+      }
+    ]
+  },
+  "serde": {
+    "host": "Linux-7.2.6-arch2-1-x86_64-with-glibc2.44",
+    "binary_sha256": "d17525a545400b66a056f735632fc388927073fff35fba287a824b16a4509db8",
+    "git": "git version 2.55.0",
+    "rustc": "rustc 1.100.0 (0ef1bc386 2026-11-09)",
+    "cargo": "cargo 1.100.0 (3acc79c0c 2026-11-05)",
+    "fixture": "df0549d161d0e4575d0449ab606935c08be8c537",
+    "lock_sha256": "a61bc872afa6bee2d28f0011e0c37f297251a8bda067ea99498f5eca32c9e82c",
+    "serde": true,
+    "phases": [
+      "initial",
+      "noop",
+      "edit"
+    ],
+    "samples": [
+      {
+        "name": "1-default",
+        "ms": [4179.485, 39.16, 164.771],
+        "disk_bytes": 83971283,
+        "zstd_bytes": 0
+      },
+      {
+        "name": "1-zstd",
+        "ms": [4252.108, 48.646, 170.251],
+        "disk_bytes": 25640619,
+        "zstd_bytes": 22871723
+      },
+      {
+        "name": "1-lean",
+        "ms": [4330.987, 39.511, 177.234],
+        "disk_bytes": 40033346,
+        "zstd_bytes": 0
+      },
+      {
+        "name": "1-both",
+        "ms": [4084.632, 37.503, 171.899],
+        "disk_bytes": 13283173,
+        "zstd_bytes": 11968357
+      },
+      {
+        "name": "2-zstd",
+        "ms": [4708.714, 64.397, 197.138],
+        "disk_bytes": 25640627,
+        "zstd_bytes": 22871731
+      },
+      {
+        "name": "2-lean",
+        "ms": [4815.255, 81.298, 180.371],
+        "disk_bytes": 40033346,
+        "zstd_bytes": 0
+      },
+      {
+        "name": "2-both",
+        "ms": [5858.143, 343.961, 190.778],
+        "disk_bytes": 13283186,
+        "zstd_bytes": 11968370
+      },
+      {
+        "name": "2-default",
+        "ms": [4676.517, 81.565, 165.394],
+        "disk_bytes": 83971283,
+        "zstd_bytes": 0
+      },
+      {
+        "name": "3-lean",
+        "ms": [4401.51, 76.713, 219.623],
+        "disk_bytes": 40033346,
+        "zstd_bytes": 0
+      },
+      {
+        "name": "3-both",
+        "ms": [4321.666, 65.451, 164.069],
+        "disk_bytes": 13283181,
+        "zstd_bytes": 11968365
+      },
+      {
+        "name": "3-default",
+        "ms": [4160.254, 80.824, 208.107],
+        "disk_bytes": 83971283,
+        "zstd_bytes": 0
+      },
+      {
+        "name": "3-zstd",
+        "ms": [5093.06, 85.065, 165.638],
+        "disk_bytes": 25644724,
+        "zstd_bytes": 22875828
+      },
+      {
+        "name": "4-both",
+        "ms": [4929.17, 78.692, 233.563],
+        "disk_bytes": 13283171,
+        "zstd_bytes": 11968355
+      },
+      {
+        "name": "4-default",
+        "ms": [4874.53, 80.84, 174.723],
+        "disk_bytes": 83971283,
+        "zstd_bytes": 0
+      },
+      {
+        "name": "4-zstd",
+        "ms": [4741.217, 66.287, 215.859],
+        "disk_bytes": 25640619,
+        "zstd_bytes": 22871723
+      },
+      {
+        "name": "4-lean",
+        "ms": [4161.247, 36.825, 181.852],
+        "disk_bytes": 40033346,
+        "zstd_bytes": 0
+      }
+    ]
+  }
+}

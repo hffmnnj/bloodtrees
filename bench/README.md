@@ -231,6 +231,40 @@ Cargo and rustc 1.100.0, `--frozen -j 2`, no external crates. These are unions o
 
 The flag sets `CARGO_INCREMENTAL=0` and `CARGO_PROFILE_DEV_DEBUG=0` for the child. It doesn't disable debug assertions. If you want incremental rebuilds but don't need dev debug information, try `CARGO_PROFILE_DEV_DEBUG=0 btree run -- cargo build` in a POSIX shell. Existing outputs can stay on disk when switching settings. Start from new checkouts for a fair comparison.
 
+### Compressed builds
+
+[96 build timings and 32 disk measurements](compression.json) · [Fixture](compression.py) · [Chart](../art/builds.svg)
+
+Both projects compile the same Rust library. The second parses JSON using serde and serde_json. Four new linked checkouts per project and setting each perform a first build, an unchanged rebuild and a rebuild after editing `main.rs`. Each setting goes first once. The harness runs the resulting program after every build and checks its output, the edit, incremental cache presence and compression inheritance. Cargo and rustc 1.100.0, `--frozen -j 3`.
+
+| Project | Flags | Disk after edit | First | Unchanged | Edited |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Local | Default | 7.62 MiB | 262 ms | 26 ms | 112 ms |
+| Local | `--zstd` | 2.74 MiB | 271 ms | 28 ms | 120 ms |
+| Local | `--lean-cargo` | 0.63 MiB | 212 ms | 26 ms | 102 ms |
+| Local | Both | 0.25 MiB | 204 ms | 25 ms | 95 ms |
+| With serde | Default | 80.08 MiB | 4,428 ms | 81 ms | 170 ms |
+| With serde | `--zstd` | 24.45 MiB | 4,725 ms | 65 ms | 184 ms |
+| With serde | `--lean-cargo` | 38.18 MiB | 4,366 ms | 58 ms | 181 ms |
+| With serde | Both | 12.67 MiB | 4,625 ms | 72 ms | 181 ms |
+
+Medians of four runs. `--zstd` alone kept the ordinary dev profile and used 69.5% less space with serde. The median first build cost 297 ms more and the edit cost 14 ms more. Timings include Bloodtrees startup and manifest updates, not flushing files or measuring them. Four samples on a shared host don't establish a general compile-speed difference.
+
+After the edit, we sync the files and read **Disk Usage** from the `TOTAL` row of `compsize 1.5 -xb` on each build directory. This counts compressed extents at their stored size, includes inline data and counts a shared extent once within that directory. It excludes filesystem metadata, the source checkout, external Cargo caches and peak usage. These numbers aren't directly comparable to the non-inline extent counts above. `btree status` reports logical bytes, not compressed sizes.
+
+Use a private Btrfs directory with compression off by default. Run the benchmark as an ordinary user. Only the separate `compsize` measurement may need elevated privileges. Inspect the named directories first and don't run it on untrusted or changing inputs.
+
+```bash
+root=$(python3 -B bench/compression.py ./bloodtrees --parent /path/on/btrfs) || exit 1
+for name in {1,2,3,4}-{default,zstd,lean,both}; do
+  dir="$root/source/.git/worktrees/$name/bloodtrees/build"
+  sudo compsize -xb "$dir" > "$root/$name.txt" || exit 1
+done
+python3 -B bench/compression.py --report "$root" > local-builds.json
+```
+
+Repeat with `--serde` on the first command and a different report filename. That run requires serde 1.0.230, serde_json 1.0.157 and their dependencies in the local Cargo cache. Neither project downloads crates. The report step verifies that file names, identities, modification times and contents still match the completed builds.
+
 ## Create → inspect → edit → restore → remove
 
 [Raw data](race.json) · [Harness](race.py) · [Animation source](../art/race.d)
@@ -440,5 +474,6 @@ Run these from the repository root. The cover and replay use Instrument Serif Re
 - `bash art/replay.sh` renders [race.json](race.json) with LDC, librsvg and FFmpeg. Each frame advances 100 ms until the last measured removal, then holds the final result. Each segment fills over the measured time for one cycle. The edited count advances when the whole batch finishes. The script writes `art/race.gif` and prints the location of the individual SVG frames.
 - `ldc2 -run art/pages.d` checks the five-way storage results and draws the [scattered edits chart](../art/pages.svg).
 - `ldc2 -run art/stream.d` checks the six runs for each btree and Git bar and draws the [large-file comparison](../art/stream.svg).
+- `ldc2 -run art/builds.d` checks four rounds for each Cargo setting and draws [build directory sizes](../art/builds.svg) using a separate baseline for each project.
 - `ldc2 -run art/field.d` draws the [field test](../art/field.svg) and [tuned Git comparison](../art/parallel.svg) from the eight Btrfs races.
 - `ldc2 -run art/repeat.d` draws the [two-run comparison](../art/repeat.svg). Its bars show (fastest rival time − btree time) / fastest rival time.
