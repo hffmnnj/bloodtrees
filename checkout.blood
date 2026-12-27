@@ -106,6 +106,7 @@ priv struct Locations {
     requested: str = ""
     inventory: str = ""
     moved: Map<str, str> = Map.new()
+    repeated: Set<str> = Set.new()
 }
 
 priv struct Seed {
@@ -268,17 +269,18 @@ priv fn shared_suffix(a: str, b: str) -> u64 {
     shared
 }
 
-// A directory move plus an edit loses both the full path and the blob
-// ID. A unique pair shares more trailing components with each other
-// than with either neighbor in suffix order. Don't split repeated blobs.
-priv fn moved_path(e: Entry, mut locations: Locations) -> str {
+// A move plus an edit loses both the full path and the blob ID. Find
+// the longest suffix that ties a source to one requested object. Names
+// for that same object may tie; another object or a second source may
+// not. Each run of identical IDs is walked from at most its two ends.
+priv fn moved_path(e: Entry, index: bool, mut locations: Locations) -> str {
     if !locations.inventory.is_empty() {
         let paths: Vec<Suffix> = []
         let seen: Set<str> = Set.new()
-        let repeated: Set<str> = Set.new()
         for row in locations.requested.split("\0") {
-            let .Some(item) = tree_entry(row, e.oid.len()) else { continue }
-            if !seen.insert(item.oid.clone()) { let _ = repeated.insert(item.oid.clone()) }
+            let entry = if index { parse_entry(row, false) } else { tree_entry(row, e.oid.len()) }
+            let .Some(item) = entry else { continue }
+            if !index && !seen.insert(item.oid.clone()) { let _ = locations.repeated.insert(item.oid.clone()) }
             paths.push(Suffix { key: suffix_key(item.path), oid: item.oid.clone() })
         }
         for row in locations.inventory.split("\0") {
@@ -286,20 +288,30 @@ priv fn moved_path(e: Entry, mut locations: Locations) -> str {
             paths.push(Suffix { key: suffix_key(item.path), source: item.path.clone() })
         }
         paths.sort_by(|a: Suffix, b: Suffix| -> std.Ordering { a.key.cmp(b.key) })
-        for i in 1..paths.len() {
-            let a = paths[i - 1]
-            let b = paths[i]
-            if a.oid.is_empty() == b.oid.is_empty() { continue }
-            let overlap = shared_suffix(a.key, b.key)
-            if overlap == 0 || (i > 1 && shared_suffix(paths[i - 2].key, a.key) >= overlap) ||
-               (i + 1 < paths.len() && shared_suffix(b.key, paths[i + 1].key) >= overlap) { continue }
-            let (id, path) = if a.oid.is_empty() { (b.oid.clone(), a.source.clone()) } else { (a.oid.clone(), b.source.clone()) }
-            if !repeated.contains(id) { let _ = locations.moved.insert(id, path) }
+        for i in 0..paths.len() {
+            let donor = paths[i]
+            if donor.source.is_empty() { continue }
+            let left = if i == 0 { 0u64 } else { shared_suffix(donor.key, paths[i - 1].key) }
+            let right = if i + 1 == paths.len() { 0u64 } else { shared_suffix(donor.key, paths[i + 1].key) }
+            let overlap = std.num.max(left, right)
+            if overlap == 0 { continue }
+            let id = paths[if left >= right { i - 1 } else { i + 1 }].oid.clone()
+            if id.is_empty() { continue }
+            let lo = i
+            let hi = i + 1
+            while lo > 0 && paths[lo - 1].oid == id { lo -= 1 }
+            while hi < paths.len() && paths[hi].oid == id { hi += 1 }
+            if (lo > 0 && shared_suffix(donor.key, paths[lo - 1].key) >= overlap) ||
+               (hi < paths.len() && shared_suffix(donor.key, paths[hi].key) >= overlap) { continue }
+            // If different names suggest different sources for this
+            // blob, leave the single materialization to Git.
+            let path = if locations.moved.contains(id) { "" } else { donor.source.clone() }
+            let _ = locations.moved.insert(id, path)
         }
         locations.requested = ""
         locations.inventory = ""
     }
-    locations.moved.get(e.oid) ?? ""
+    locations.moved.remove(e.oid) ?? ""
 }
 
 // A sparse caller often lacks every path in a newly requested cone.
@@ -700,7 +712,7 @@ priv fn plan_jobs(source: str, state: str, batch: Vec<Entry>, renames: bool, mut
             path = if hint is .Some(found) { found.path.clone() } else { "" }
             if !path.is_empty() && path != e.path { size = file_size(source, path) }
             if hint.is_none() && e.blob_size >= 4096 && e.blob_size <= 134217728 {
-                let relocated = moved_path(e, mut seed.locations)
+                let relocated = moved_path(e, false, mut seed.locations)
                 if !relocated.is_empty() && relocated != e.path {
                     let bytes = regular_size(source, relocated)
                     if patchable(bytes, e.blob_size) && bytes <= e.blob_size * 2 && e.blob_size <= bytes * 2 {
@@ -734,7 +746,8 @@ priv fn plan_jobs(source: str, state: str, batch: Vec<Entry>, renames: bool, mut
     jobs
 }
 
-// Ask Git to write the first missing path for each blob. Its siblings
+// Ask Git to write the first missing path for each blob unless a
+// verified patch has already supplied a copy. Its siblings
 // are still separate, privately staged, hash-verified files, each with
 // its own target mode. Keep the first path across batch boundaries.
 // The complete attribute preflight bounds the map and argument bytes.
@@ -856,6 +869,12 @@ priv fn publish_batch(state: str, dest: str, batch: Vec<Entry>, jobs: Vec<CloneJ
         }
         if job.folder is .Some(k) { folders[k].verified += 1 }
         else { expected += 1 }
+        // A name or an object ID alone cannot seed a checkout. Only use
+        // this path after its hash and stamp passed. write_fresh runs
+        // after publication; each copy and the final tree are rechecked.
+        if job.patch_first && job.moved && seed.locations.repeated.contains(e.oid) && !seed.fresh.contains(e.oid) {
+            let _ = seed.fresh.insert(e.oid.clone(), e.path.clone())
+        }
         if file.private_copy { seed.totals.written += 1; continue }
         seed.totals.bytes += file.info.len
         if job.moved { seed.totals.moved += 1 }
@@ -1343,7 +1362,7 @@ priv fn share_misses(source: str, dest: str, names: Vec<str>) -> u64 needs { Ext
     // that the kernel independently proves identical.
     let total: u64 = 0
     for name in names {
-        let matched = share_file(std.path.join(source, name), std.path.join(dest, name), LinkGuard {})
+        let matched = share_file(std.path.join(source, name), std.path.join(dest, name), LinkGuard {}, true)
         if matched > 0 { total += matched.to_u64() }
     }
     total

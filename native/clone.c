@@ -1581,29 +1581,46 @@ static int longest_first(const void *a, const void *b) {
     return ((const struct match *)b)->blocks - ((const struct match *)a)->blocks;
 }
 
-// Try one kernel request for a whole window. On a miss, scan once and
-// submit just the matching runs. A binary split can spend all its requests
-// finding differences without sharing anything, even at 98% similarity.
-static int64_t share_window(int src, int dst, uint64_t off, uint64_t len) {
-    int64_t whole = compare_range(src, dst, off, len);
-    if (whole || len <= pool_block) return whole;
-    // Even an alternating sequence has at most this many matching runs.
-    struct match runs[window_blocks / 2];
-    unsigned count = 0;
+// Record one possible source per destination sector. Prefer the same
+// offset, then align the ends of files after an insertion or deletion.
+// Only read full blocks when the files have different lengths.
+static int mark_matches(int src, int dst, uint64_t off, uint64_t begin, uint64_t end,
+                        int64_t shift, unsigned char *choice) {
     unsigned char a[8 * pool_block], b[sizeof a];
-    for (uint64_t pos = 0; pos < len; pos += sizeof a) {
-        size_t n = len - pos < sizeof a ? len - pos : sizeof a;
-        if (pread(src, a, n, off + pos) != (ssize_t)n ||
-            pread(dst, b, n, off + pos) != (ssize_t)n) return -1;
+    for (uint64_t pos = begin; pos < end; pos += sizeof a) {
+        size_t n = end - pos < sizeof a ? end - pos : sizeof a;
+        if (pread(src, a, n, (off_t)pos + shift) != (ssize_t)n ||
+            pread(dst, b, n, (off_t)pos) != (ssize_t)n) return -1;
         for (size_t i = 0; i < n; i += pool_block) {
             size_t size = n - i < pool_block ? n - i : pool_block;
-            if (memcmp(a + i, b + i, size)) continue;
-            uint16_t block = (pos + i) / pool_block;
-            if (count && runs[count - 1].start + runs[count - 1].blocks == block)
-                runs[count - 1].blocks++;
-            else
-                runs[count++] = (struct match){block, 1};
+            size_t block = (pos - off + i) / pool_block;
+            if (!choice[block] && !memcmp(a + i, b + i, size)) choice[block] = shift ? 2 : 1;
         }
+    }
+    return 0;
+}
+
+// Try one kernel request for the whole window. A binary split can spend
+// all its requests finding differences even at 98% similarity.
+static int64_t share_window(int src, int dst, uint64_t off, uint64_t len, uint64_t direct, int64_t shift, int scan) {
+    uint64_t end = off + len;
+    if (!scan && end <= direct) {
+        int64_t whole = compare_range(src, dst, off, len);
+        if (whole || (!shift && len <= pool_block)) return whole;
+    }
+    unsigned char choice[window_blocks] = {0};
+    if (mark_matches(src, dst, off, off, end < direct ? end : direct, 0, choice)) return -1;
+    if (shift) {
+        uint64_t begin = shift < 0 && off < (uint64_t)-shift ? (uint64_t)-shift : off;
+        if (mark_matches(src, dst, off, begin, end, shift, choice)) return -1;
+    }
+    // In the worst case every sector alternates between the two offsets.
+    struct match runs[window_blocks];
+    unsigned count = 0;
+    for (uint16_t i = 0; i * pool_block < len; i++) {
+        if (!choice[i]) continue;
+        if (i && choice[i - 1] == choice[i]) runs[count - 1].blocks++;
+        else runs[count++] = (struct match){i, 1};
     }
     // Keep the existing 127-ioctl ceiling per 16 MiB. Prefer long runs
     // over isolated blocks. Only FIDEDUPERANGE can authorize the remap.
@@ -1616,14 +1633,16 @@ static int64_t share_window(int src, int dst, uint64_t off, uint64_t len) {
         uint64_t start = runs[i].start * pool_block;
         uint64_t size = runs[i].blocks * pool_block;
         if (size > len - start) size = len - start;
-        int64_t n = compare_range(src, dst, off + start, size);
+        uint64_t to = off + start;
+        off_t from = (off_t)to + (choice[runs[i].start] == 2 ? shift : 0);
+        int64_t n = compare_at(src, dst, from, to, size);
         if (n < 0) return -1;
         total += n;
     }
     return total;
 }
 
-int64_t bt_dedupe(const char *from, const char *to, uint64_t dev, uint64_t inode, uint64_t links) {
+int64_t bt_dedupe(const char *from, const char *to, uint64_t dev, uint64_t inode, uint64_t links, int scan) {
     int flags = O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC;
     // A directory may have changed since the clone or inventory pass.
     int src = open_checked(from, O_RDONLY | flags);
@@ -1632,14 +1651,19 @@ int64_t bt_dedupe(const char *from, const char *to, uint64_t dev, uint64_t inode
     int64_t total = -1;
     struct stat a, b;
     if (dst >= 0 && !fstat(src, &a) && !fstat(dst, &b) &&
-        S_ISREG(a.st_mode) && S_ISREG(b.st_mode) &&
+        S_ISREG(a.st_mode) && S_ISREG(b.st_mode) && a.st_size >= 0 && b.st_size >= 0 &&
         a.st_dev == b.st_dev && a.st_ino != b.st_ino && b.st_nlink == links &&
         (inode ? (b.st_dev == dev && b.st_ino == inode) : links == 1)) {
-        uint64_t size = a.st_size < b.st_size ? a.st_size : b.st_size;
-        if (a.st_size != b.st_size) size &= ~4095ULL;
+        uint64_t direct = a.st_size < b.st_size ? a.st_size : b.st_size;
+        int64_t shift = a.st_size - b.st_size;
+        if (shift) direct &= ~4095ULL;
+        // Bound the extra scan to files within a factor of two. The
+        // difference between two nonnegative lengths fits in int64_t.
+        if (shift % pool_block || (uint64_t)llabs(shift) > direct) shift = 0;
+        uint64_t size = shift ? (uint64_t)b.st_size & ~4095ULL : direct;
         total = 0;
         for (uint64_t off = 0; off < size; off += window_bytes) {
-            int64_t n = share_window(src, dst, off, size - off < window_bytes ? size - off : window_bytes);
+            int64_t n = share_window(src, dst, off, size - off < window_bytes ? size - off : window_bytes, direct, shift, scan);
             if (n < 0) {
                 total = -1;
                 break;
@@ -1652,12 +1676,13 @@ int64_t bt_dedupe(const char *from, const char *to, uint64_t dev, uint64_t inode
     return total;
 }
 #else
-int64_t bt_dedupe(const char *from, const char *to, uint64_t dev, uint64_t inode, uint64_t links) {
+int64_t bt_dedupe(const char *from, const char *to, uint64_t dev, uint64_t inode, uint64_t links, int scan) {
     (void)from;
     (void)to;
     (void)dev;
     (void)inode;
     (void)links;
+    (void)scan;
     return -1;
 }
 #endif

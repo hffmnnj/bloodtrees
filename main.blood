@@ -30,7 +30,7 @@ priv shareable extern service Extents {
     fn delta_write(input: i32, fd: i32, offset: u64, blob: [u8], mut pending: [i64]) -> i64 = "bt_delta_write"
     fn delta_finish(input: i32, fd: i32, parent: i32, name: std.ffi.CStr, size: u64) -> i32 = "bt_delta_finish"
     fn delta_close(input: i32, fd: i32, parent: i32) -> i32 = "bt_delta_close"
-    fn dedupe(src: std.ffi.CStr, dest: std.ffi.CStr, dev: u64, inode: u64, links: u64) -> i64 = "bt_dedupe"
+    fn dedupe(src: std.ffi.CStr, dest: std.ffi.CStr, dev: u64, inode: u64, links: u64, scan: i32) -> i64 = "bt_dedupe"
     fn pool(primary: std.ffi.CStr, peer: std.ffi.CStr, dest: std.ffi.CStr, dev: u64, inode: u64, apply: i32) -> i64 = "bt_pool"
     fn pool_hint(path: std.ffi.CStr, dev: u64, inode: u64, mut mapped: [u64]) -> i64 = "bt_pool_hint"
     fn pool_volume(path: std.ffi.CStr) -> i32 = "bt_pool_volume"
