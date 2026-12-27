@@ -446,6 +446,10 @@ Order: new, previous, previous, new. Both new runs reused **54 of 116 files**, o
 
 Size and fingerprint only select candidates. Before counting an exact match, Bloodtrees compares the entire file. During apply, only successfully compressed files can supply blocks. The kernel compares again before each remap. Different repositories, `target/` and `build/` have separate sets of donors. A later write remains private to its checkout. In JSON, `reused_bytes` is the logical size of duplicates, **already included** in `input_bytes`. Neither field measures the extra savings over compression alone.
 
+The CLI now also checks previously packed files. A single pass collects plans for the named trees. It reads the contents of a compressed donor only if a private candidate in the same scope, on the same device, has a matching size. Existing compressed files are read-only sources, not targets. Before applying, Bloodtrees rechecks Git registrations and eligibility. Stop other writers first: these checks are not locks.
+
+The [cross-run test](../tests/pack_rebuild.py) puts new files first, includes same-size decoys and tests both privately compressed and already-shared sources. It stages a donor and then a target between Git listings. Both attempts stop without remapping. The [short-response test](../tests/pack_suffix.py) also simulates a kernel declining the first donor: the next identical file is evaluated separately and can still supply the third.
+
 Replay one run in Bash with the same prerequisites as above. Use `--together` only at creation. To compare versions, repeat with each executable and a fresh fixture.
 
 ```bash

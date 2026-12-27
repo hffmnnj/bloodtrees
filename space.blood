@@ -73,7 +73,7 @@ priv struct SpaceReport {
 
 priv struct PackSurvey {
     enabled: bool
-    peers: Map<str, PackPeer> = Map.new()
+    run: PackRun = PackRun {}
     report: PackReport = PackReport { apply: false }
 }
 
@@ -128,8 +128,8 @@ priv fn survey_tree(primary: str, common: str, mut tree: TreeUsage, mut tracked:
         record_scope(mut tree, scopes[i], counts)
     }
     if pack.enabled {
-        let usage = pack_rows(path, rows, 1, false, mut pack.peers)
-        record_pack(mut pack.report, usage)
+        let batch = pack_rows(path, rows, 1, mut pack.run)
+        pack.run.trees.push(move batch)
     }
 }
 
@@ -141,7 +141,7 @@ priv fn survey_repo(common: str, scopes: Vec<str>, from_primary: bool, mut repo:
     directory(common)?
     if !survey_volume(repo.primary) { fail Problem { message: "requires Btrfs with 4 KiB blocks and openat2" } }
     if repo.worktrees.is_empty() { return }
-    pack.peers = Map.new()
+    pack.run = PackRun {}
     let tracked = start_pool(repo.primary, "")?
     let versions: Vec<Versions> = []
     for _ in scopes { versions.push(Versions {}) }
@@ -155,10 +155,11 @@ priv fn survey_repo(common: str, scopes: Vec<str>, from_primary: bool, mut repo:
             std.sys.IoError { path, kind } => tree.error = "$path ($kind)",
         }
         if pack.enabled && !tree.error.is_empty() {
-            record_pack(mut pack.report, PackUsage { path: tree.path.clone(), unavailable: 1, error: tree.error.clone() })
+            pack.run.trees.push(PackTree { usage: PackUsage { path: tree.path.clone(), unavailable: 1, error: tree.error.clone() } })
         }
         repo.matched_bytes += tree.matched_bytes
     }
+    if pack.enabled { pack_publish(common, mut pack.run, mut pack.report) }
 }
 
 priv struct Registry {

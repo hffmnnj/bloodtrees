@@ -1,0 +1,189 @@
+#!/usr/bin/env python3
+"""Reuse compressed donors from an earlier run, even when listed last. Retain the fixture."""
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from pack import (  # noqa: E402
+    ENCODED, ENV, MIN, MTIME, PROP, digest, extent_check, fiemap, packed,
+    proc, prop, put, repo, require, run, snapshot,
+)
+from pack_peers import require_shared, shared_bytes  # noqa: E402
+from space_zstd import assembled, compact_preview, must_json  # noqa: E402
+
+
+def apply(binary, cwd, trees):
+    doc = must_json(binary, cwd, "compact", "--zstd", *trees, "--json", "--apply")
+    require(doc["version"] == 1 and doc["complete"] and doc["apply"] and not doc["unavailable"], doc)
+    return doc
+
+
+def counts(row):
+    return tuple(row[f] for f in ("candidates", "files", "input_bytes", "reused_files", "reused_bytes"))
+
+
+def late_add(binary, root, primary, recipient, donor, last):
+    # Stage a file after its tree was scanned, as Git starts listing the last tree.
+    wrapper = put(root, "bin/git", b"""#!/bin/sh
+set -eu
+case " $* " in
+  *" ls-files "*) if test "$PWD" = "$LAST"; then
+    "$REAL" -C "$CHANGED" add -f -- target/late.ignored
+  fi ;;
+esac
+exec "$REAL" "$@"
+""", 0o755)
+    rel = "target/late.ignored"
+    data = packed("late", 2 * MIN)
+    src = put(donor, rel, data)
+    extent_check(src, len(data))
+    require(apply(binary, primary, [donor])["files"] == 1, "donor setup")
+    dst = put(recipient, rel, data)
+    extent_check(dst, len(data))
+    original = (fiemap(src), fiemap(dst))
+    for tree in (donor, recipient):
+        env = dict(ENV, REAL=shutil.which("git"), LAST=str(last), CHANGED=str(tree),
+                   PATH=f"{wrapper.parent}:{ENV['PATH']}")
+        result = subprocess.run([binary, "compact", "--zstd", recipient, donor, last, "--apply", "--json"],
+                                cwd=primary, env=env, text=True, capture_output=True, timeout=60)
+        require(run(tree, "git", "ls-files", "--", rel) == rel, "handoff not reached")
+        doc = json.loads(result.stdout)
+        require(result.returncode == 1 and not doc["complete"] and not doc["files"], doc)
+        require(src.read_bytes() == dst.read_bytes() == data and original == (fiemap(src), fiemap(dst)), doc)
+
+
+def main(argv):
+    if len(argv) != 2 or not sys.platform.startswith("linux"):
+        print("usage: python3 -B tests/pack_rebuild.py ./bloodtrees (Linux Btrfs)", file=sys.stderr)
+        return 2
+    binary = Path(argv[1]).resolve(strict=True)
+    require(binary.is_file() and os.access(binary, os.X_OK), "not executable")
+    scratch = Path(tempfile.mkdtemp(prefix="bloodtrees-pack-rebuild-")).resolve()
+    print("Retained fixture:", scratch)
+    require(run(scratch, "stat", "-f", "-c", "%T", ".") == "btrfs", "set TMPDIR to a Btrfs directory")
+    ENV.update(XDG_CONFIG_HOME=str(scratch / "xdg"), GIT_OPTIONAL_LOCKS="0")
+    root = scratch / "fixture"
+    root.mkdir()
+    # linked-a sorts and is passed before linked-z, the donor tree below.
+    p1, a, u, z = root / "primary", root / "linked-a", root / "linked-u", root / "linked-z"
+    p2, f = root / "foreign-primary", root / "foreign-linked"
+    repo(p1)
+    repo(p2)
+    for tree in (a, u, z):
+        run(p1, "git", "worktree", "add", "-q", "--detach", tree)
+    run(p2, "git", "worktree", "add", "-q", "--detach", f)
+    priv_d, shared_d, build_d, prim_d, unm_d, for_d, decoy_d = (
+        packed("cross-run-private", MIN), packed("cross-run-shared", MIN),
+        packed("cross-run-build", MIN), packed("cross-run-primary", MIN),
+        packed("cross-run-unmentioned", MIN), packed("cross-run-foreign", MIN),
+        packed("same-size-decoy", MIN),
+    )
+    blobs = (priv_d, shared_d, build_d, prim_d, unm_d, for_d, decoy_d)
+    require(all(len(b) == MIN for b in blobs) and len({digest(b) for b in blobs}) == 7, "blob fixture")
+    priv = put(z, "target/priv-donor.ignored", priv_d)
+    sh1, sh2 = put(z, "target/shared-one.ignored", shared_d), put(z, "target/shared-two.ignored", shared_d)
+    bd = put(z, "build/build-donor.ignored", build_d)
+    ud = put(u, "target/unmentioned-donor.ignored", unm_d)
+    fd = put(f, "target/foreign-donor.ignored", for_d)
+    prim = put(p1, "target/primary-donor.ignored", b"")  # Compressed by hand: a tempting donor.
+    os.setxattr(prim, PROP, b"zstd")
+    prim.write_bytes(prim_d)
+    os.utime(prim, ns=(MTIME, MTIME))
+    encoded = sum(n for _l, _p, n, flags in fiemap(prim) if flags & ENCODED)
+    require(prop(prim) == b"zstd" and encoded >= MIN // 2 and digest(prim.read_bytes()) == digest(prim_d),
+            "primary donor fixture is not encoded")
+    for donor in (priv, sh1, sh2, bd, ud, fd):
+        extent_check(donor, MIN)
+    # First run: one private donor, one shared pair, one build donor.
+    doc = apply(binary, p1, (a, z, u))
+    require(counts(doc) == (5, 5, 5 * MIN, 1, MIN) and doc["estimated_savings_bytes"] > 0, doc)
+    require(counts(apply(binary, p2, (f,))) == (1, 1, MIN, 0, 0), "foreign first run")
+    for donor in (priv, bd, ud, fd):
+        extent_check(donor, MIN, True)
+    require_shared(sh1, sh2, MIN)
+    require(digest(prim.read_bytes()) == digest(prim_d), "first run touched the primary donor")
+    # New private outputs in linked-a, added after the donors were compressed.
+    specs = [
+        ("priv", "target/priv-recipient.ignored", priv_d),
+        ("shared", "target/shared-recipient.ignored", shared_d),
+        ("primary", "target/primary-recipient.ignored", prim_d),
+        ("unmentioned", "target/unmentioned-recipient.ignored", unm_d),
+        ("decoy", "target/decoy.ignored", decoy_d),
+        ("foreign", "target/foreign-recipient.ignored", for_d),
+        ("buildcross", "target/buildcross.ignored", build_d),
+        ("build", "build/build-recipient.ignored", build_d),
+        ("cross-scope", "build/cross-scope.ignored", priv_d),
+    ]
+    recip = {}
+    for label, name, data in specs:
+        recip[label] = put(a, name, data)
+        extent_check(recip[label], MIN)
+    donors = {"priv": priv, "shared1": sh1, "shared2": sh2, "build": bd,
+              "unmentioned": ud, "foreign": fd, "primary": prim}
+    stray = put(root, "unnamed-checkout/target/stray.ignored", priv_d)
+    trees, regs = (p1, a, u, z, p2, f), (p1, p2)
+    before = snapshot(root, trees, regs)
+    for bad in ((p1,), (root / "unnamed-checkout",), (a, root / "unnamed-checkout")):
+        result = proc(binary, p1, "compact", "--zstd", *bad, "--apply", "--json")
+        require(result.returncode != 0, f"accepted {bad}")
+    require(snapshot(root, trees, regs) == before, "rejected arguments mutated the fixture")
+    named = list(recip.values()) + list(donors.values())
+    inodes = {path: path.stat().st_ino for path in named}
+    # Recipients are named first; donors in linked-z must still supply them.
+    preview = compact_preview(binary, p1, (a, z))
+    foreign = compact_preview(binary, p2, (f,))
+    require(counts(preview) == (13, 9, 9 * MIN, 3, 3 * MIN) and preview["estimated_savings_bytes"] > 0, preview)
+    require(counts(preview["worktrees"][0]) == (9, 9, 9 * MIN, 3, 3 * MIN), preview)
+    require(counts(preview["worktrees"][1]) == (4, 0, 0, 0, 0), preview)
+    require(counts(foreign) == (1, 0, 0, 0, 0), foreign)
+    space = (binary, p1, "space", "--include-ignored", "--zstd", "--json",
+             "--repo", p2, "--repo", p1, "--under", f, "--under", a, "--under", z)
+    doc = must_json(*space)
+    require(doc["complete"] and doc["compression"] == assembled([foreign, preview]), doc)
+    require(snapshot(root, trees, regs) == before, "preview or space mutated the fixture")
+    applied = apply(binary, p1, (a, z))
+    require(applied == dict(preview, apply=True), "preview and apply disagree")
+    after = snapshot(root, trees, regs)
+    require(before[1:] == after[1:] and before[0].keys() == after[0].keys(), "Git or paths changed")
+    affected = {str(path.relative_to(root)) for path in named if path not in (prim, ud, fd)}
+    for name, old in before[0].items():
+        new = after[0][name]
+        require(old[:3] == new[:3] if name in affected else old == new, name)
+    require(all(path.stat().st_ino == inodes[path] for path in named), "an inode was replaced")
+    for label, _name, data in specs:
+        require(recip[label].read_bytes() == data, label)
+    for path, data in ((priv, priv_d), (sh1, shared_d), (sh2, shared_d), (bd, build_d),
+                       (ud, unm_d), (fd, for_d), (prim, prim_d)):
+        require(path.read_bytes() == data, path)
+    require_shared(recip["priv"], priv, MIN)
+    require_shared(recip["shared"], sh1, MIN)
+    require_shared(recip["build"], bd, MIN)
+    require_shared(sh1, sh2, MIN)
+    tempted = {"primary": prim, "unmentioned": ud, "decoy": priv, "foreign": fd,
+               "buildcross": bd, "cross-scope": priv}
+    for label, donor in tempted.items():
+        extent_check(recip[label], MIN, True)  # Fresh compression: encoded, never shared.
+        require(shared_bytes(recip[label], donor) == 0, f"unexpected sharing: {label}")
+    for command in (compact_preview, apply):
+        repeated = command(binary, p1, (a, z))
+        zeros = (repeated["files"], repeated["input_bytes"], repeated["estimated_savings_bytes"],
+                 repeated["reused_files"], repeated["reused_bytes"])
+        require(zeros == (0, 0, 0, 0, 0) and repeated["candidates"] == 13, repeated)
+        require(snapshot(root, trees, regs) == after, "repeat pass mutated the fixture")
+    comp = must_json(*space)["compression"]
+    require((comp["files"], comp["input_bytes"], comp["reused_files"], comp["reused_bytes"]) == (0, 0, 0, 0), comp)
+    require(stray.read_bytes() == priv_d, "unnamed stray changed")
+    late_add(binary, scratch, p1, a, z, u)
+    print("ok: new outputs reuse compressed donors from earlier runs, same repo and scope only")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv))

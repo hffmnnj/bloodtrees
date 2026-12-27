@@ -18,6 +18,7 @@ LIMIT = r"""
 #define _GNU_SOURCE
 #include <dlfcn.h>
 #include <linux/btrfs.h>
+#include <linux/fiemap.h>
 #include <linux/fs.h>
 #include <stdarg.h>
 #include <stdlib.h>
@@ -38,8 +39,20 @@ int ioctl(int fd, unsigned long request, ...) {
     }
     void *arg = va_arg(args, void *);
     va_end(args);
-    if (request != BTRFS_IOC_DEFRAG_RANGE) return real_ioctl(fd, request, arg);
     struct stat st;
+    if (getenv("DECLINE_FIRST")) {
+        // The first anonymous copy did not meet the compression threshold.
+        // Its duplicates still need independent plans before they can share.
+        int rc = real_ioctl(fd, request, arg);
+        if (!rc && !offset && request == FS_IOC_FIEMAP && !fstat(fd, &st) && !st.st_nlink) {
+            struct fiemap *map = arg;
+            for (unsigned i = 0; i < map->fm_mapped_extents; i++)
+                map->fm_extents[i].fe_flags &= ~FIEMAP_EXTENT_ENCODED;
+            offset = 1;
+        }
+        return rc;
+    }
+    if (request != BTRFS_IOC_DEFRAG_RANGE) return real_ioctl(fd, request, arg);
     struct btrfs_ioctl_defrag_range_args range = *(struct btrfs_ioctl_defrag_range_args *)arg;
     if (fstat(fd, &st) || st.st_nlink || !S_ISREG(st.st_mode) || range.start != offset ||
         range.len > (unsigned long long)st.st_size - offset) _exit(81);
@@ -92,7 +105,22 @@ def main():
             after = snapshot(root, (src, tree), (src,))
             key = str(target.relative_to(root))
             require(before[0][key][:3] == after[0][key][:3] and before[1:] == after[1:], "file or Git changed")
-    print("ok: successful short compression, partial EOF, no-progress refusal, metadata and Git state")
+    copies = []
+    for name in ("one", "two", "three"):
+        linked = root / name
+        run(src, "git", "worktree", "add", "--detach", "-q", linked)
+        file = put(linked, "target/copy.ignored", data[:M])
+        extent_check(file, M)
+        copies.append(file)
+    env = dict(ENV, LD_PRELOAD=str(root / "limit.so"), DECLINE_FIRST="1")
+    result = subprocess.run([binary, "compact", "--zstd", *(p.parent.parent for p in copies), "--apply", "--json"],
+                            env=env, cwd=src, text=True, capture_output=True, timeout=30)
+    doc = json.loads(result.stdout)
+    require(result.returncode == 0 and doc["complete"] and doc["files"] == 2 and doc["reused_files"] == 1, doc)
+    require([r["files"] for r in doc["worktrees"]] == [0, 1, 1], doc)
+    extent_check(copies[0], M)
+    require(all(p.read_bytes() == data[:M] for p in copies), "a skipped copy changed")
+    print("ok: successful short compression, partial EOF, stalled and declined copies, metadata and Git state")
 
 
 if __name__ == "__main__":

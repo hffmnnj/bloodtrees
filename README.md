@@ -147,16 +147,16 @@ btree compact --zstd ../review ../feature           # read-only estimate
 btree compact --zstd ../review ../feature --apply   # compress existing outputs
 ```
 
-Name the worktrees together so Bloodtrees can share identical files between them. It only considers ignored, untracked `target/` and `build/` outputs, keeping the two categories separate. The primary checkout never supplies compressed files.
+**Already packed one build?** Include it with the new one, in either order. Bloodtrees can reuse a compressed file from an earlier run instead of storing another copy. Only the named linked worktrees participate. Ignored `target/` outputs match other `target/` outputs, and `build/` matches `build/`. The primary checkout never supplies compressed files.
 
 <details>
 <summary>What changes on disk?</summary>
 
-Bloodtrees compresses an unnamed copy-on-write clone, not the original. If a file matches a previously compressed output in this pass, it reuses those blocks instead of making another clone. Btrfs compares every byte before remapping. Directory settings stay unchanged. Use `add --zstd` or `run --zstd` for future writes.
+Bloodtrees compresses an unnamed copy-on-write clone, not the original. If an identical compressed output is available, Bloodtrees checks the entire file and Btrfs compares each range again before sharing. Directory settings stay unchanged. Use `add --zstd` or `run --zstd` for future writes.
 
-Requires Linux Btrfs with 4 KiB blocks, `openat2`, unnamed temporary files and `libzstd.so.1`. Files must be private, uncompressed, fully allocated, writable by their owner and between 128 KiB and 1 GiB. Hard links, symlinks, `node_modules`, `.lock` and `.part.bin` files are excluded.
+Requires Linux Btrfs with 4 KiB blocks, `openat2`, unnamed temporary files and `libzstd.so.1`. Files must be fully allocated, writable by their owner and between 128 KiB and 1 GiB. Only private, uncompressed files can change. Existing files with at least half their data compressed can supply blocks, even when already shared. Hard links, symlinks, `node_modules`, `.lock` and `.part.bin` files are excluded.
 
-`--apply` stages one file at a time and checks for more than twice that file's size in available space before making a clone. If the kernel only compresses part of the clone, Bloodtrees checks for progress before continuing. On interruption, completed ranges stay compressed. Let pending writes settle before previewing again; shared and partially compressed files are skipped.
+`--apply` rechecks the worktree registrations and Git's ignored-file lists. It stages one file at a time and checks for more than twice that file's size in available space before making a clone. If the kernel only compresses part of the clone, Bloodtrees checks for progress before continuing. On interruption, completed ranges stay compressed. Let pending writes settle before previewing again. Bloodtrees won't recompress files that are already shared or partly compressed.
 
 Even a single checkout can benefit. In [four individual runs](bench/README.md#compress-existing-builds), the median `target/` went from 80.08 to 28.63 MiB.
 
