@@ -100,6 +100,11 @@ priv struct Location {
     unique: bool
 }
 
+priv struct Locations {
+    indexed: bool = false
+    by_oid: Map<str, Location> = Map.new()
+}
+
 priv struct Seed {
     auto: bool
     native_crlf: bool
@@ -108,8 +113,7 @@ priv struct Seed {
     repair: bool = false
     attr_free: bool = false
     unsized: bool = false
-    indexed: bool = false
-    by_oid: Map<str, Location> = Map.new()
+    locations: Locations = Locations {}
     cones: Vec<str> = []
     primary: PrimaryFiles = PrimaryFiles {}
     mismatches: Vec<str> = []
@@ -207,7 +211,7 @@ priv fn transform_flags(attrs: str, batch: Vec<Entry>, mut seed: Seed) -> Vec<bo
 
 // Only read the source index for missing paths or revision changes.
 // An object ID is a hint, never proof of the current working bytes.
-priv fn other_path(source: str, oid: str, mut seed: Seed) -> Option<Location> needs { std.sys.Process } {
+priv fn other_path(source: str, oid: str, mut seed: Locations) -> Option<Location> needs { std.sys.Process } {
     if !seed.indexed {
         seed.indexed = true
         // No skipped directory can supply a working file.
@@ -603,7 +607,7 @@ priv fn plan_jobs(source: str, state: str, batch: Vec<Entry>, renames: bool, mut
         let size: Option<u64> = if !grouped { file_size(source, path) }
             else if sizes[i] < 0 { .None } else { .Some(sizes[i].to_u64()) }
         let alternate = renames && seed.revision && (seed.unsized || e.blob_size >= 4096)
-        let hint: Option<Location> = if alternate || (renames && size.is_none()) { other_path(source, e.oid, mut seed) } else { .None }
+        let hint: Option<Location> = if alternate || (renames && size.is_none()) { other_path(source, e.oid, mut seed.locations) } else { .None }
         // A rotation leaves every name present, but at a different
         // revision the right blob may be under a neighboring name.
         // If several names claim it, prefer an existing local path.

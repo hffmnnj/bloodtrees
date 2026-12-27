@@ -21,7 +21,7 @@ priv shareable extern service Extents {
     fn retire_output(state: std.ffi.CStr, name: std.ffi.CStr, guard: [u64], modified: i64, changed: i64, watch: i32) -> i64 = "bt_retire_output"
     fn descriptor_limit() -> i32 = "bt_descriptor_limit"
     fn source_lengths(dir: std.ffi.CStr, paths: [u8], mut sizes: [i64]) -> i32 = "bt_source_lengths"
-    fn ignored_stats(dir: std.ffi.CStr, paths: [u8], mut entries: [u64]) -> i32 = "bt_ignored_stats"
+    fn file_stats(dir: std.ffi.CStr, paths: [u8], mut entries: [u64]) -> i32 = "bt_ignored_stats"
     fn volume(dir: std.ffi.CStr) -> i32 = "bt_volume"
     fn exact_count(dir: std.ffi.CStr, expected: i32) -> i32 = "bt_exact_count"
     fn publish(src: std.ffi.CStr, root: std.ffi.CStr, name: std.ffi.CStr, count: i32) -> i32 = "bt_publish"
@@ -110,6 +110,16 @@ priv fn root() -> str needs { std.sys.Fs, std.sys.Process } fails { Problem, std
     std.sys.Fs.resolve(git_path(".", ["rev-parse", "--show-toplevel"])?)?
 }
 
+// Even git -C can inherit another working tree, index or object store.
+priv fn git_context() -> Option<str> needs { std.sys.Env } {
+    for key in ["GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE",
+                "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_NAMESPACE",
+                "GIT_SHALLOW_FILE", "GIT_QUARANTINE_PATH", "GIT_CONFIG_COUNT", "GIT_CONFIG_PARAMETERS"] {
+        if std.sys.Env.var(key).is_some() { return .Some(key.clone()) }
+    }
+    .None
+}
+
 priv fn dispatch(args: Vec<str>) -> u8 needs { Shell, Extents, std.sys.ProcSys, std.tasks.Tasks } fails { Problem, std.sys.IoError } {
     if (std.sys.Env.var("BLOODTREES_MODE") ?? "") == "worktree" { return compatible(args, 0, true)? }
     if !args.is_empty() {
@@ -125,15 +135,7 @@ priv fn dispatch(args: Vec<str>) -> u8 needs { Shell, Extents, std.sys.ProcSys, 
         std.sys.Stdio.write_out("bloodtrees 0.1.0\n")?
         return 0
     }
-    // An inherited Git context can redirect even a git -C command to the
-    // caller's index, working tree, object directory or namespace.
-    for key in ["GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE",
-                "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_NAMESPACE",
-                "GIT_SHALLOW_FILE", "GIT_QUARANTINE_PATH", "GIT_CONFIG_COUNT", "GIT_CONFIG_PARAMETERS"] {
-        if std.sys.Env.var(key).is_some() {
-            fail Problem { message: "unset $key before running bloodtrees" }
-        }
-    }
+    if git_context() is .Some(key) { fail Problem { message: "unset $key before running bloodtrees" } }
     if args[0] == "add" {
         add(parse_add(args)?)?
         return 0

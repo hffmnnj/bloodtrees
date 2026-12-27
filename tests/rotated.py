@@ -36,8 +36,9 @@ def stamp(path):
 
 
 def snapshot(src, paths):
+    index = Path(run(src, "git", "rev-parse", "--absolute-git-dir")) / "index"
     return (run(src, "git", "rev-parse", "HEAD"), run(src, "git", "status", "--porcelain", "-z"),
-            digest((src / ".git/index").read_bytes()), [stamp(p) for p in paths])
+            digest(index.read_bytes()), [stamp(p) for p in paths])
 
 
 def check(root, binary, algorithm):

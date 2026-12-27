@@ -284,7 +284,7 @@ priv fn collect_listing(path: str, names: str, scopes: Vec<str>, minimum: u64, m
         }
         provide { std.mem.Arena } {
             let root = std.ffi.CStr.from_str(path) catch { std.Malformed { .. } => fail Problem { message: "invalid worktree path" } }
-            if Extents.ignored_stats(root, names[offsets[0]..at], mut stats[0..4 * count]) != 1 {
+            if Extents.file_stats(root, names[offsets[0]..at], mut stats[0..4 * count]) != 1 {
                 fail Problem { message: "cannot inspect ignored entries in $path" }
             }
         }
