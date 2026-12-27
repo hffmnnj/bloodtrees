@@ -6,6 +6,8 @@ priv struct PackUsage {
     candidates: u64 = 0
     files: u64 = 0
     input_bytes: u64 = 0
+    reused_files: u64 = 0
+    reused_bytes: u64 = 0
     estimated_savings_bytes: u64 = 0
     unavailable: u64 = 0
     error: str = ""
@@ -19,51 +21,137 @@ priv struct PackReport {
     candidates: u64 = 0
     files: u64 = 0
     input_bytes: u64 = 0
+    reused_files: u64 = 0
+    reused_bytes: u64 = 0
     estimated_savings_bytes: u64 = 0
     unavailable: u64 = 0
     worktrees: Vec<PackUsage> = []
 }
 
-priv fn pack_file(root: str, file: InstalledFile, apply: bool) -> i64 needs { Extents } {
-    if file.size > 1073741824 { return 0 }
+@derive(Copy)
+priv struct PackPlan {
+    savings: i64
+    stamp: [u64; 5] = [0, 0, 0, 0, 0]
+}
+
+priv struct PackPeer {
+    path: str = ""
+    inode: u64 = 0
+    stamp: [u64; 5] = [0, 0, 0, 0, 0]
+}
+
+priv fn pack_size(size: u64) -> bool { size >= 131072 && size <= 1073741824 }
+
+priv fn pack_probe(root: str, file: InstalledFile, peer: PackPeer) -> PackPlan needs { Extents } {
+    provide { std.mem.Arena } {
+        let path = std.ffi.CStr.from_str(std.path.join(root, file.path)) catch {
+            std.Malformed { .. } => return PackPlan { savings: -1 }
+        }
+        let source = std.ffi.CStr.from_str(peer.path) catch { std.Malformed { .. } => return PackPlan { savings: -1 } }
+        let stamp: [u64; 5] = [0, 0, 0, 0, 0]
+        let savings = Extents.pack_probe(path, file.dev, file.inode, file.size, mut stamp[0..5],
+                                         source, peer.inode, peer.stamp[0..5])
+        PackPlan { savings, stamp }
+    }
+}
+
+priv fn pack_finish(root: str, file: InstalledFile, plan: PackPlan, peer: PackPeer, apply: bool) -> i32 needs { Extents } {
+    if plan.savings == -1 { return -1 }
+    if plan.savings == -2 {
+        if peer.inode == 0 { return -1 }
+        if !apply { return 2 }
+    }
+    if !apply && peer.inode == 0 { return 1 }
     provide { std.mem.Arena } {
         let dir = std.ffi.CStr.from_str(root) catch { std.Malformed { .. } => return -1 }
         let path = std.ffi.CStr.from_str(std.path.join(root, file.path)) catch { std.Malformed { .. } => return -1 }
-        Extents.pack(dir, path, file.dev, file.inode, file.size, if apply { 1 } else { 0 })
+        let source = std.ffi.CStr.from_str(peer.path) catch { std.Malformed { .. } => return -1 }
+        let mode = if plan.savings == -2 { 2 } else if apply { 1 } else { 0 }
+        Extents.pack_finish(dir, path, source, file.dev, file.inode, file.size, peer.inode,
+                            plan.stamp[0..5], peer.stamp[0..5], mode)
     }
 }
 
 // Reuse Git's ignored-file classification. Finish the listing and check
 // the registration before making even the first temporary allocation.
-priv fn pack_tree(path: str, common: str, apply: bool) -> PackUsage
+priv fn pack_tree(path: str, common: str, apply: bool, mut peers: Map<str, PackPeer>) -> PackUsage
     needs { Shell, Extents, std.tasks.Tasks } fails { Problem, std.sys.IoError } {
     let rows = pool_entries(path, ["target", "build"], 131072)?
     pool_member(path, common)?
+    pack_rows(path, rows, 0, apply, mut peers)
+}
+
+// A combined survey already collected the build paths, after node_modules.
+priv fn pack_rows(path: str, rows: Vec<Vec<InstalledFile>>, start: u64, apply: bool,
+                  mut peers: Map<str, PackPeer>) -> PackUsage needs { Extents, std.tasks.Tasks } {
     let usage = PackUsage { path: path.clone() }
-    for group in rows {
-        // Only preview in parallel. Apply stages a single anonymous file
-        // at a time and stops at the first error.
-        let estimates: Vec<i64> = if apply { [] } else {
-            std.tasks.for_n_bounded(group.len(), 4, |i: u64| -> i64 { pack_file(path, group[i], false) })
-        }
+    for scope in start..rows.len() {
+        let group = rows[scope]
+        let batch: Vec<u64> = []
         for i in 0..group.len() {
-            let file = group[i]
-            if file.size > 1073741824 { continue }
-            usage.candidates += 1
-            let savings = if apply { pack_file(path, file, true) } else { estimates[i] }
-            if savings < 0 {
-                usage.unavailable += 1
-                let action = if apply { "compress" } else { "inspect" }
-                if usage.error.is_empty() { usage.error = "could not $action ${file.path}" }
-                if apply { return usage }
-            } else if savings > 0 {
-                usage.files += 1
-                usage.input_bytes += file.size
-                usage.estimated_savings_bytes += savings.to_u64()
+            if !pack_size(group[i].size) { continue }
+            batch.push(i)
+            if batch.len() == 256 {
+                pack_batch(path, group, scope, batch, apply, mut peers, mut usage)
+                if apply && usage.unavailable > 0 { return usage }
+                batch.clear()
+            }
+        }
+        if !batch.is_empty() { pack_batch(path, group, scope, batch, apply, mut peers, mut usage) }
+        if apply && usage.unavailable > 0 { return usage }
+    }
+    usage
+}
+
+// Plan in parallel, publish in stable order. Check for an exact match
+// in an earlier batch before running zstd a second time.
+priv fn pack_batch(path: str, group: Vec<InstalledFile>, scope: u64, batch: Vec<u64>, apply: bool,
+                   mut peers: Map<str, PackPeer>, mut usage: PackUsage) needs { Extents, std.tasks.Tasks } {
+    let estimates = std.tasks.for_n_bounded(batch.len(), 4, |i: u64| -> PackPlan {
+        let file = group[batch[i]]
+        pack_probe(path, file, peers.get("$scope:${file.dev}:${file.size}") ?? PackPeer {})
+    })
+    for i in 0..batch.len() {
+        let file = group[batch[i]]
+        usage.candidates += 1
+        let plan = estimates[i]
+        if plan.savings == 0 { continue }
+        let size = "$scope:${file.dev}:${file.size}"
+        let first = peers.get(size) ?? PackPeer {}
+        let key = if first.inode == 0 || first.stamp[0] == plan.stamp[0] { size.clone() } else { "$size:${plan.stamp[0]}" }
+        let peer = peers.get(key) ?? PackPeer {}
+        let status = pack_finish(path, file, plan, peer, apply)
+        if status < 0 {
+            usage.unavailable += 1
+            let action = if apply { "compress" } else { "inspect" }
+            if usage.error.is_empty() { usage.error = "could not $action ${file.path}" }
+            if apply { return }
+        } else if status > 0 {
+            usage.files += 1
+            usage.input_bytes += file.size
+            if status == 2 {
+                usage.reused_files += 1
+                usage.reused_bytes += file.size
+                usage.estimated_savings_bytes += (file.size + 4095) / 4096 * 4096
+            } else {
+                usage.estimated_savings_bytes += plan.savings.to_u64()
+                let full = std.path.join(path, file.path)
+                let _ = peers.insert(key, PackPeer { path: full, inode: file.inode, stamp: plan.stamp })
             }
         }
     }
-    usage
+}
+
+priv fn record_pack(mut report: PackReport, usage: PackUsage) {
+    report.candidates += usage.candidates
+    report.files += usage.files
+    report.input_bytes += usage.input_bytes
+    report.reused_files += usage.reused_files
+    report.reused_bytes += usage.reused_bytes
+    report.estimated_savings_bytes += usage.estimated_savings_bytes
+    report.unavailable += usage.unavailable
+    if usage.unavailable > 0 { report.complete = false }
+    report.worktrees.push(usage.clone())
 }
 
 priv fn pack_artifacts(args: Vec<str>) needs { Shell, Extents, std.tasks.Tasks } fails { Problem, std.sys.IoError } {
@@ -93,20 +181,15 @@ priv fn pack_artifacts(args: Vec<str>) needs { Shell, Extents, std.tasks.Tasks }
     }
     if targets.is_empty() { fail Problem { message: "compact --zstd needs at least one linked checkout" } }
     let report = PackReport { apply }
+    let peers: Map<str, PackPeer> = Map.new()
     for path in targets {
-        let usage = pack_tree(path, entry.common, apply) catch {
+        let usage = pack_tree(path, entry.common, apply, mut peers) catch {
             Problem { message } => PackUsage { path: path.clone(), unavailable: 1, error: message },
             std.sys.IoError { path: item, kind } => PackUsage { path: path.clone(), unavailable: 1, error: "$item ($kind)" },
         }
-        report.candidates += usage.candidates
-        report.files += usage.files
-        report.input_bytes += usage.input_bytes
-        report.estimated_savings_bytes += usage.estimated_savings_bytes
-        report.unavailable += usage.unavailable
-        report.worktrees.push(move usage)
+        record_pack(mut report, usage)
         if apply && report.unavailable > 0 { break }
     }
-    report.complete = report.unavailable == 0
     if json {
         std.sys.Stdio.write_out("${std.json.encode(report)}\n")?
     } else {
@@ -116,6 +199,9 @@ priv fn pack_artifacts(args: Vec<str>) needs { Shell, Extents, std.tasks.Tasks }
         }
         let label = if apply { "Remapped:" } else { "Preview only:" }
         std.sys.Stdio.write_out("$label ${report.files} files (${space_size(report.input_bytes)}), estimated savings ${space_size(report.estimated_savings_bytes)}\n")?
+        if report.reused_files > 0 {
+            std.sys.Stdio.write_out("Includes ${report.reused_files} identical files (${space_size(report.reused_bytes)}) sharing compressed data\n")?
+        }
     }
     if !report.complete {
         if apply { fail Problem { message: "incomplete compression pass; earlier remaps may have succeeded" } }

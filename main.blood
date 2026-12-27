@@ -2,7 +2,10 @@ namespace bloodtrees
 
 priv shareable extern service Extents {
     fn pack_available() -> i32 = "bt_pack_available"
-    fn pack(root: std.ffi.CStr, path: std.ffi.CStr, dev: u64, inode: u64, size: u64, apply: i32) -> i64 = "bt_pack"
+    fn pack_probe(path: std.ffi.CStr, dev: u64, inode: u64, size: u64, mut stamp: [u64],
+                  peer: std.ffi.CStr, other: u64, prior: [u64]) -> i64 = "bt_pack_probe"
+    fn pack_finish(root: std.ffi.CStr, path: std.ffi.CStr, peer: std.ffi.CStr, dev: u64, inode: u64, size: u64,
+                   other: u64, stamp: [u64], prior: [u64], apply: i32) -> i32 = "bt_pack_finish"
     fn clean_open() -> i32 = "bt_clean_open"
     fn clean_close(watch: i32) -> i32 = "bt_clean_close"
     fn retire_output(state: std.ffi.CStr, name: std.ffi.CStr, guard: [u64], modified: i64, changed: i64, watch: i32) -> i64 = "bt_retire_output"
@@ -48,7 +51,7 @@ bloodtrees (btree)   independent, space-efficient Git checkouts
   bloodtrees compact [--against PATH] [--build] [--apply]
   bloodtrees compact --pool PATH [PATH...] [--dependencies|--artifacts[=build]] [--from-primary] [--apply]
   bloodtrees compact --zstd PATH [PATH...] [--json] [--apply]
-  bloodtrees space [--repo PATH]... [--under PATH]... [--include-ignored [--from-primary]] [--json]
+  bloodtrees space [--repo PATH]... [--under PATH]... [--include-ignored [--from-primary] [--zstd]] [--json]
   bloodtrees convert --to standalone NEW_PATH [--apply]
   bloodtrees convert --to worktree NEW_PATH --repo PRIMARY [--apply]
       [--branch NAME|--detach] [--include-ignored]

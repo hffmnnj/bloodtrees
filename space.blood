@@ -5,6 +5,7 @@ priv struct Survey {
     under: Vec<str> = []
     ignored: bool = false
     from_primary: bool = false
+    zstd: bool = false
     json: bool = false
 }
 
@@ -15,6 +16,7 @@ priv fn survey_args(args: Vec<str>) -> Survey needs { std.sys.Fs } fails { Probl
         let arg = args[i]
         if arg == "--include-ignored" && !opt.ignored { opt.ignored = true }
         else if arg == "--from-primary" && !opt.from_primary { opt.from_primary = true }
+        else if arg == "--zstd" && !opt.zstd { opt.zstd = true }
         else if arg == "--json" && !opt.json { opt.json = true }
         else if arg == "--repo" || arg == "--under" {
             i += 1
@@ -25,11 +27,12 @@ priv fn survey_args(args: Vec<str>) -> Survey needs { std.sys.Fs } fails { Probl
             directory(dir)?
             if arg == "--repo" { opt.repos.push(dir) } else { opt.under.push(dir) }
         } else {
-            fail Problem { message: "space is read-only: expected --repo PATH, --under PATH, --include-ignored, --from-primary or --json" }
+            fail Problem { message: "space is read-only: expected --repo PATH, --under PATH, --include-ignored, --from-primary, --zstd or --json" }
         }
         i += 1
     }
     if opt.from_primary && !opt.ignored { fail Problem { message: "--from-primary needs --include-ignored" } }
+    if opt.zstd && !opt.ignored { fail Problem { message: "--zstd needs --include-ignored" } }
     if opt.repos.is_empty() { opt.repos.push(".") }
     opt
 }
@@ -68,6 +71,21 @@ priv struct SpaceReport {
     repositories: Vec<RepoUsage> = []
 }
 
+priv struct PackSurvey {
+    enabled: bool
+    peers: Map<str, PackPeer> = Map.new()
+    report: PackReport = PackReport { apply: false }
+}
+
+@derive(std.Json)
+priv struct SpacePlans {
+    version: u64 = 1
+    complete: bool
+    estimated_savings_bytes: u64
+    pool: SpaceReport
+    compression: PackReport
+}
+
 priv fn selected_tree(path: str, under: Vec<str>) -> bool {
     if under.is_empty() { return true }
     for dir in under {
@@ -92,7 +110,7 @@ priv fn record_scope(mut tree: TreeUsage, name: str, counts: Sharing) {
 // Check the registration at use. One traversal of the ignored directories
 // feeds all three disjoint comparisons, with a separate donor map for each.
 priv fn survey_tree(primary: str, common: str, mut tree: TreeUsage, mut tracked: Pool,
-                    scopes: Vec<str>, mut versions: Vec<Versions>)
+                    scopes: Vec<str>, mut versions: Vec<Versions>, mut pack: PackSurvey)
     needs { Shell, Extents, std.tasks.Tasks } fails { Problem, std.sys.IoError } {
     let path = tree.path.clone()
     directory(path) catch {
@@ -109,9 +127,13 @@ priv fn survey_tree(primary: str, common: str, mut tree: TreeUsage, mut tracked:
         let counts = pool_ignored(path, rows[i], scopes[i], mut versions[i], false)
         record_scope(mut tree, scopes[i], counts)
     }
+    if pack.enabled {
+        let usage = pack_rows(path, rows, 1, false, mut pack.peers)
+        record_pack(mut pack.report, usage)
+    }
 }
 
-priv fn survey_repo(common: str, scopes: Vec<str>, from_primary: bool, mut repo: RepoUsage)
+priv fn survey_repo(common: str, scopes: Vec<str>, from_primary: bool, mut repo: RepoUsage, mut pack: PackSurvey)
     needs { Shell, Extents, std.tasks.Tasks } fails { Problem, std.sys.IoError } {
     if std.path.join(repo.primary, ".git") != common {
         fail Problem { message: "expected a non-bare primary checkout with its own .git directory" }
@@ -119,6 +141,7 @@ priv fn survey_repo(common: str, scopes: Vec<str>, from_primary: bool, mut repo:
     directory(common)?
     if !survey_volume(repo.primary) { fail Problem { message: "requires Btrfs with 4 KiB blocks and openat2" } }
     if repo.worktrees.is_empty() { return }
+    pack.peers = Map.new()
     let tracked = start_pool(repo.primary, "")?
     let versions: Vec<Versions> = []
     for _ in scopes { versions.push(Versions {}) }
@@ -127,9 +150,12 @@ priv fn survey_repo(common: str, scopes: Vec<str>, from_primary: bool, mut repo:
         for i in 0..scopes.len() { ignored_sources(repo.primary, rows[i], scopes[i], mut versions[i]) }
     }
     for tree in mut repo.worktrees {
-        survey_tree(repo.primary, common, mut tree, mut tracked, scopes, mut versions) catch {
+        survey_tree(repo.primary, common, mut tree, mut tracked, scopes, mut versions, mut pack) catch {
             Problem { message } => tree.error = message,
             std.sys.IoError { path, kind } => tree.error = "$path ($kind)",
+        }
+        if pack.enabled && !tree.error.is_empty() {
+            record_pack(mut pack.report, PackUsage { path: tree.path.clone(), unavailable: 1, error: tree.error.clone() })
         }
         repo.matched_bytes += tree.matched_bytes
     }
@@ -149,7 +175,7 @@ priv fn registry(dir: str) -> Registry needs { std.sys.Fs, std.sys.Process }
     Registry { common: std.sys.Fs.resolve(root)?, paths }
 }
 
-priv fn survey(options: Survey) -> SpaceReport
+priv fn survey(options: Survey, mut pack: PackSurvey) -> SpaceReport
     needs { Shell, Extents, std.tasks.Tasks } fails { Problem } {
     let report = SpaceReport {}
     let scopes: Vec<str> = if options.ignored { ["node_modules", "target", "build"] } else { [] }
@@ -183,7 +209,7 @@ priv fn survey(options: Survey) -> SpaceReport
                 previous = path.clone()
             }
         }
-        survey_repo(common, scopes, options.from_primary, mut repo) catch {
+        survey_repo(common, scopes, options.from_primary, mut repo, mut pack) catch {
             Problem { message } => repo.error = message,
             std.sys.IoError { path, kind } => repo.error = "$path ($kind)",
         }
@@ -245,13 +271,48 @@ priv fn print_space(report: SpaceReport) needs { std.sys.Stdio } fails { std.sys
     std.sys.Stdio.write_out("Read-only. Snapshots and shared extents can limit actual space reclaimed.\n")?
 }
 
+priv fn print_plans(plans: SpacePlans) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out("Sharing only\n")?
+    print_space(plans.pool)?
+    let pack = plans.compression
+    std.sys.Stdio.write_out("\nSharing tracked files and dependencies + compressing builds\n")?
+    for row in pack.worktrees {
+        if row.files > 0 {
+            std.sys.Stdio.write_out("  ${space_size(row.estimated_savings_bytes)} from ${row.files} build files  ${display_field(row.path)}\n")?
+        }
+        if !row.error.is_empty() {
+            std.sys.Stdio.write_out("  ! ${display_field(row.path)}: ${display_field(row.error)}\n")?
+        }
+    }
+    let kind = if plans.complete { "Combined estimate" } else { "Partial combined estimate" }
+    std.sys.Stdio.write_out("Build outputs: ${space_size(pack.estimated_savings_bytes)} · ${pack.files} files · ${pack.reused_files} duplicates · ${pack.unavailable} unavailable\n")?
+    std.sys.Stdio.write_out("$kind: ${space_size(plans.estimated_savings_bytes)} (${plans.estimated_savings_bytes} bytes). Compare these plans, don't add them.\n")?
+}
+
 priv fn space(args: Vec<str>) -> u8 needs { Shell, Extents, std.tasks.Tasks } fails { Problem, std.sys.IoError } {
     if std.os.target() != .Linux { fail Problem { message: "space needs Linux Btrfs" } }
     let options = survey_args(args)?
-    let report = survey(options)?
-    if options.json { std.sys.Stdio.write_out("${std.json.encode(report)}\n")? }
+    if options.zstd && Extents.pack_available() != 1 {
+        fail Problem { message: "space --zstd requires libzstd.so.1" }
+    }
+    let pack = PackSurvey { enabled: options.zstd }
+    let report = survey(options, mut pack)?
+    let complete = report.complete && pack.report.complete
+    if options.zstd {
+        // Both plans cover the same builds. Replace, never sum, those scopes.
+        let bytes = pack.report.estimated_savings_bytes
+        for scope in report.scopes {
+            if scope.name == "tracked" || scope.name == "node_modules" { bytes += scope.matched_bytes }
+        }
+        for repo in report.repositories {
+            if !repo.error.is_empty() { pack.report.complete = false }
+        }
+        let plans = SpacePlans { complete, estimated_savings_bytes: bytes, pool: move report, compression: move pack.report }
+        if options.json { std.sys.Stdio.write_out("${std.json.encode(plans)}\n")? }
+        else { print_plans(plans)? }
+    } else if options.json { std.sys.Stdio.write_out("${std.json.encode(report)}\n")? }
     else { print_space(report)? }
-    if !report.complete {
+    if !complete {
         std.sys.Stdio.eprintln("bloodtrees: some files or worktrees were unavailable; estimate is partial")
         return 1
     }

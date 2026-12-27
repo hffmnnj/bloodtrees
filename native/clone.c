@@ -683,6 +683,18 @@ static int wholly_shared(int fd, uint64_t size, uint64_t *physical) {
     *physical = map->fm_mapped_extents == 1 ? map->fm_extents[0].fe_physical : 0;
     return 1;
 }
+
+static uint64_t mix_bytes(uint64_t hash, const unsigned char *buf, size_t n) {
+    size_t i = 0;
+    for (; i + 8 <= n; i += 8) {
+        uint64_t word;
+        memcpy(&word, buf + i, sizeof word);
+        hash ^= word;
+        hash = ((hash << 27) | (hash >> 37)) * UINT64_C(11400714819323198485);
+    }
+    for (; i < n; i++) hash = (hash ^ buf[i]) * UINT64_C(1099511628211);
+    return hash;
+}
 #endif
 
 // A word-at-a-time fingerprint partitions dependency versions even when
@@ -706,14 +718,7 @@ int64_t bt_pool_hint(const char *path, uint64_t dev, uint64_t inode, uint64_t *m
             off_t left = st.st_size - off;
             size_t n = left < (off_t)sizeof buf ? (size_t)left : sizeof buf;
             if (pread(fd, buf, n, off) != (ssize_t)n) break;
-            size_t i = 0;
-            for (; i + 8 <= n; i += 8) {
-                uint64_t word;
-                memcpy(&word, buf + i, sizeof word);
-                hash ^= word;
-                hash = ((hash << 27) | (hash >> 37)) * UINT64_C(11400714819323198485);
-            }
-            for (; i < n; i++) hash = (hash ^ buf[i]) * UINT64_C(1099511628211);
+            hash = mix_bytes(hash, buf, n);
             off += n;
         }
         if (off == st.st_size) result = (int64_t)((hash ^ (hash >> 32)) & INT64_MAX);
@@ -779,7 +784,8 @@ typedef size_t (*compress_fn)(void *, size_t, const void *, size_t, int);
 // Count encoded logical bytes. An existing artifact must be backed
 // entirely by plain private extents. Never split a sparse, compressed,
 // shared, unwritten or pending mapping just to compress part of it.
-static int64_t pack_map(int fd, uint64_t start, uint64_t size, int anonymous) {
+enum pack_mapping { pack_private, pack_anonymous, pack_shared };
+static int64_t pack_map(int fd, uint64_t start, uint64_t size, enum pack_mapping kind) {
     enum { page = 64 };
     _Alignas(struct fiemap) unsigned char buf[sizeof(struct fiemap) + page * sizeof(struct fiemap_extent)];
     struct fiemap *map = (void *)buf;
@@ -789,15 +795,16 @@ static int64_t pack_map(int fd, uint64_t start, uint64_t size, int anonymous) {
         memset(buf, 0, sizeof buf);
         map->fm_start = start;
         map->fm_length = size - start;
-        if (!start && anonymous) map->fm_flags = FIEMAP_FLAG_SYNC;
+        if (!start && kind == pack_anonymous) map->fm_flags = FIEMAP_FLAG_SYNC;
         map->fm_extent_count = page;
         if (ioctl(fd, FS_IOC_FIEMAP, map)) return -1;
         if (!map->fm_mapped_extents) return -2;
         for (unsigned i = 0; i < map->fm_mapped_extents; i++) {
             const struct fiemap_extent *e = &map->fm_extents[i];
+            unsigned allowed = FIEMAP_EXTENT_LAST | FIEMAP_EXTENT_ENCODED;
+            if (kind == pack_shared) allowed |= FIEMAP_EXTENT_SHARED;
             if (e->fe_logical != start || !e->fe_length || e->fe_length % pool_block ||
-                e->fe_length > aligned - start ||
-                (e->fe_flags & ~(FIEMAP_EXTENT_LAST | FIEMAP_EXTENT_ENCODED))) return -2;
+                e->fe_length > aligned - start || (e->fe_flags & ~allowed)) return -2;
             if (e->fe_flags & FIEMAP_EXTENT_ENCODED) encoded += e->fe_length;
             start += e->fe_length;
         }
@@ -815,16 +822,18 @@ static int pack_unchanged(int fd, const struct stat *before) {
 
 // Estimate with the kernel's maximum compression unit, rounded to sectors.
 // Require a benefit across at least half the file, not just its header.
-static int64_t pack_estimate(int fd, size_t size, unsigned char *buf) {
+static int64_t pack_estimate(int fd, size_t size, unsigned char *buf, uint64_t *hint) {
     void *lib = dlopen("libzstd.so.1", RTLD_NOW | RTLD_LOCAL);
     if (!lib) return -1;
     compress_fn compress = (compress_fn)dlsym(lib, "ZSTD_compress");
     int64_t saved = 0;
+    uint64_t hash = size;
     size_t eligible = 0;
     if (!compress) saved = -1;
     for (size_t off = 0; compress && off < size; off += pack_unit) {
         size_t len = size - off < pack_unit ? size - off : pack_unit;
         if (pread(fd, buf, len, off) != (ssize_t)len) { saved = -1; break; }
+        hash = mix_bytes(hash, buf, len);
         size_t z = compress(buf + pack_unit, pack_unit * 2, buf, len, 1);
         if (!z || z > pack_unit * 2) { saved = -1; break; }
         size_t blocks = (len + pool_block - 1) / pool_block;
@@ -835,7 +844,28 @@ static int64_t pack_estimate(int fd, size_t size, unsigned char *buf) {
         }
     }
     if (dlclose(lib) || saved < 0) return -1;
+    *hint = hash;
     return eligible >= size / 2 && (uint64_t)saved >= size / 8 ? saved : 0;
+}
+
+// Anonymous donors cannot acquire names. A previously packed sibling,
+// by contrast, must still be the same file after every kernel request.
+static int pack_remap(const char *path, const struct stat *before, int src, const struct stat *peer) {
+    int dst = open_source(AT_FDCWD, path, O_RDWR | O_CLOEXEC | O_NONBLOCK | O_NOATIME);
+    if (dst < 0) return -1;
+    uint64_t size = before->st_size;
+    int result = -1;
+    for (uint64_t pos = 0; pos < size;) {
+        uint64_t limit = 16 * 1024 * 1024;
+        uint64_t n = size - pos < limit ? size - pos : limit;
+        if (!pack_unchanged(dst, before) || pack_map(dst, pos, size, pack_private) != 0 ||
+            (peer && !pack_unchanged(src, peer)) ||
+            compare_range(src, dst, pos, n) != (int64_t)n) goto done;
+        pos += n;
+    }
+    if (pack_unchanged(dst, before) && (!peer || pack_unchanged(src, peer))) result = 1;
+done:
+    return close(dst) ? -1 : result;
 }
 
 // Never write, truncate or set properties on a user's file. Only the
@@ -843,7 +873,7 @@ static int64_t pack_estimate(int fd, size_t size, unsigned char *buf) {
 // again under lock before installing the compressed extents.
 static int pack_apply(const char *root, const char *path, int input, const struct stat *before,
                       uint64_t size) {
-    int tmp = -1, dst = -1, result = -1;
+    int tmp = -1, result = -1;
     int dir = open_source(AT_FDCWD, root, O_DIRECTORY | O_RDONLY | O_CLOEXEC);
     if (dir < 0) return -1;
     struct stat s;
@@ -873,21 +903,11 @@ static int pack_apply(const char *root, const char *path, int input, const struc
 #else
     if (ioctl(tmp, BTRFS_IOC_DEFRAG_RANGE, &range)) goto done;
 #endif
-    int64_t encoded = pack_map(tmp, 0, size, 1);
+    int64_t encoded = pack_map(tmp, 0, size, pack_anonymous);
     if (encoded < 0) goto done;
     if ((uint64_t)encoded < size / 2) { result = 0; goto done; }
-    dst = open_source(AT_FDCWD, path, O_RDWR | O_CLOEXEC | O_NONBLOCK | O_NOATIME);
-    if (dst < 0) goto done;
-    for (uint64_t pos = 0; pos < size;) {
-        uint64_t limit = 16 * 1024 * 1024;
-        uint64_t n = size - pos < limit ? size - pos : limit;
-        if (!pack_unchanged(dst, before) || pack_map(dst, pos, size, 0) != 0 ||
-            compare_range(tmp, dst, pos, n) != (int64_t)n) goto done;
-        pos += n;
-    }
-    if (pack_unchanged(dst, before)) result = 1;
+    result = pack_remap(path, before, tmp, NULL);
 done:
-    if (dst >= 0 && close(dst)) result = -1;
     if (tmp >= 0 && close(tmp)) result = -1;
     return close(dir) ? -1 : result;
 }
@@ -904,35 +924,118 @@ int bt_pack_available(void) {
 #endif
 }
 
-int64_t bt_pack(const char *root, const char *path, uint64_t dev, uint64_t inode, uint64_t size, int apply) {
 #if defined(__linux__)
+// A nonnegative result owns an open descriptor. -2 is a routine skip
+// during discovery, but a changed candidate when revisiting a plan.
+static int pack_open(const char *path, uint64_t dev, uint64_t inode, uint64_t size, struct stat *st) {
     if (!inode || size < pack_unit || size > pack_max) return -1;
-    struct stat st;
     struct statfs fs;
-    int fd = pool_open(path, 0, &st);
+    int fd = pool_open(path, 0, st);
     if (fd < 0) return -1;
-    int64_t result = -1;
-    if (st.st_dev != dev || st.st_ino != inode || (uint64_t)st.st_size != size || fstatfs(fd, &fs) ||
+    int result = -1;
+    if (st->st_dev != dev || st->st_ino != inode || (uint64_t)st->st_size != size || fstatfs(fd, &fs) ||
         fs.f_type != BTRFS_SUPER_MAGIC || fs.f_bsize != pool_block) goto done;
-    if (st.st_uid != geteuid() || !(st.st_mode & S_IWUSR)) { result = 0; goto done; }
+    if (st->st_uid != geteuid() || !(st->st_mode & S_IWUSR)) { result = -2; goto done; }
     unsigned flags = 0;
     if (ioctl(fd, FS_IOC_GETFLAGS, &flags)) goto done;
-    if (flags & (FS_NOCOW_FL | FS_IMMUTABLE_FL | FS_APPEND_FL | FS_NOCOMP_FL)) { result = 0; goto done; }
-    int64_t mapped = pack_map(fd, 0, size, 0);
-    if (mapped != 0) { result = mapped == -1 ? -1 : 0; goto done; }
+    if (flags & (FS_NOCOW_FL | FS_IMMUTABLE_FL | FS_APPEND_FL | FS_NOCOMP_FL)) { result = -2; goto done; }
+    int64_t mapped = pack_map(fd, 0, size, pack_private);
+    if (!mapped) return fd;
+    if (mapped != -1) result = -2;
+done:
+    return close(fd) ? -1 : result;
+}
+
+static void pack_times(const struct stat *st, uint64_t out[4]) {
+    out[0] = st->st_mtim.tv_sec; out[1] = st->st_mtim.tv_nsec;
+    out[2] = st->st_ctim.tv_sec; out[3] = st->st_ctim.tv_nsec;
+}
+
+// A size or hash match is just a hint. Stop at the first differing
+// byte, but confirm the entire file before crediting or sharing it.
+static int pack_peer(int fd, const struct stat *st, const char *path, uint64_t inode,
+                     const uint64_t *prior, const char *apply_to) {
+    struct stat s;
+    int source = pool_open(path, 0, &s);
+    if (source < 0) return -1;
+    int result = -1;
+    uint64_t times[4];
+    pack_times(&s, times);
+    if (s.st_dev != st->st_dev || s.st_ino != inode || s.st_ino == st->st_ino ||
+        s.st_size != st->st_size || s.st_uid != st->st_uid || memcmp(times, prior + 1, sizeof times)) goto done;
+    unsigned char src[32768], dst[sizeof src];
+    for (off_t pos = 0; pos < s.st_size;) {
+        size_t n = s.st_size - pos < (off_t)sizeof src ? (size_t)(s.st_size - pos) : sizeof src;
+        if (pread(source, src, n, pos) != (ssize_t)n || pread(fd, dst, n, pos) != (ssize_t)n) goto done;
+        if (memcmp(src, dst, n)) { result = 0; goto done; }
+        pos += n;
+    }
+    if (apply_to && (pack_map(source, 0, s.st_size, pack_shared) < s.st_size / 2 ||
+                     pack_remap(apply_to, st, source, &s) != 1)) goto done;
+    result = 1;
+done:
+    if (!pack_unchanged(source, &s) || !pack_unchanged(fd, st)) result = -1;
+    return close(source) ? -1 : result;
+}
+#endif
+
+// -2: exact match to a previously estimated product. No zstd work needed.
+int64_t bt_pack_probe(const char *path, uint64_t dev, uint64_t inode, uint64_t size,
+                      uint64_t *stamp, size_t count, const char *peer, uint64_t other,
+                      const uint64_t *prior, size_t nprior) {
+#if defined(__linux__)
+    if (count != 5 || !stamp || nprior != 5 || !prior || !peer || !!*peer != !!other) return -1;
+    struct stat st;
+    int fd = pack_open(path, dev, inode, size, &st);
+    if (fd < 0) return fd == -2 ? 0 : -1;
+    int64_t result = -1;
+    pack_times(&st, stamp + 1);
+    if (other) {
+        int same = pack_peer(fd, &st, peer, other, prior, NULL);
+        if (same < 0) goto done;
+        if (same) { stamp[0] = prior[0]; result = -2; goto done; }
+    }
     unsigned char *buf = malloc(3 * pack_unit);
     if (!buf) goto done;
-    result = pack_estimate(fd, size, buf);
+    result = pack_estimate(fd, size, buf, stamp);
     free(buf);
     if (!pack_unchanged(fd, &st)) result = -1;
-    if (apply && result > 0) {
-        int status = pack_apply(root, path, fd, &st, size);
-        if (status <= 0) result = status;
-    }
 done:
     return close(fd) ? -1 : result;
 #else
-    (void)root; (void)path; (void)dev; (void)inode; (void)size; (void)apply;
+    (void)path; (void)dev; (void)inode; (void)size; (void)stamp; (void)count;
+    (void)peer; (void)other; (void)prior; (void)nprior;
+    return -1;
+#endif
+}
+
+// Mode: 0 previews, 1 permits independent compression, 2 requires reuse
+// (a direct match has no independent estimate). Result: 2 reused, 1
+// individual, 0 insufficient compression, -1 error or changed candidate.
+int bt_pack_finish(const char *root, const char *path, const char *peer, uint64_t dev,
+                   uint64_t inode, uint64_t size, uint64_t other, const uint64_t *stamp, size_t count,
+                   const uint64_t *prior, size_t nprior, int apply) {
+#if defined(__linux__)
+    if (count != 5 || !stamp || nprior != 5 || !prior || !peer || !!*peer != !!other || inode == other) return -1;
+    if (apply < 0 || apply > 2 || (apply == 2 && !other)) return -1;
+    struct stat st;
+    int fd = pack_open(path, dev, inode, size, &st);
+    if (fd < 0) return -1;
+    int result = -1;
+    uint64_t times[4];
+    pack_times(&st, times);
+    if (memcmp(times, stamp + 1, sizeof times)) goto done;
+    if (other) {
+        int same = pack_peer(fd, &st, peer, other, prior, apply ? path : NULL);
+        if (same > 0) result = 2;
+        if (same != 0 || apply == 2) goto done;
+    }
+    result = apply ? pack_apply(root, path, fd, &st, size) : 1;
+done:
+    return close(fd) ? -1 : result;
+#else
+    (void)root; (void)path; (void)peer; (void)dev; (void)inode; (void)size; (void)other;
+    (void)stamp; (void)count; (void)prior; (void)nprior; (void)apply;
     return -1;
 #endif
 }
