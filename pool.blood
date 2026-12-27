@@ -12,24 +12,32 @@ priv fn registry_link(dir: str, file: str, prefix: str) -> str needs { std.sys.F
         fail Problem { message: "invalid registration link: $path" }
     }
     let value = line[prefix.len()..line.len() - 1].clone()
-    let target = if value.starts_with("/") { value.clone() } else { std.path.join(dir, value) }
-    std.sys.Fs.resolve(target)?
+    std.sys.Fs.resolve(std.path.join_in(std.path.host_flavor(), dir, value))?
+}
+
+// Git for Windows prints forward slashes even for a native drive path.
+priv fn registered_path(left: str, right: str) -> bool {
+    left == right || (std.os.target() == .Windows &&
+        std.path.normalize_in(.Windows, left) == std.path.normalize_in(.Windows, right))
 }
 
 // Only named, registered worktrees can be destinations. Check both ends
 // of each registration before any file in the group is eligible to change.
-priv fn pool_member(path: str, common: str) needs { Shell } fails { Problem, std.sys.IoError } {
+priv fn pool_member(path: str, common: str) needs { std.sys.Fs, std.sys.Process } fails { Problem, std.sys.IoError } {
     directory(path)?
-    let marker = std.path.join(path, ".git")
+    let flavor = std.path.host_flavor()
+    let marker = std.path.join_in(flavor, path, ".git")
     let admin = registry_link(path, ".git", "gitdir: ")?
-    if (std.path.parent(admin) ?? "") != std.path.join(common, "worktrees") ||
-       registry_link(admin, "commondir", "")? != common || registry_link(admin, "gitdir", "")? != marker {
+    if !registered_path(std.path.parent_in(flavor, admin) ?? "", std.path.join_in(flavor, common, "worktrees")) ||
+       !registered_path(registry_link(admin, "commondir", "")?, common) ||
+       !registered_path(registry_link(admin, "gitdir", "")?, marker) {
         fail Problem { message: "unregistered or foreign checkout: $path" }
     }
     let info = git(path, ["--no-optional-locks", "-c", "core.fsmonitor=false",
                           "rev-parse", "--path-format=absolute", "--git-common-dir",
                           "--absolute-git-dir", "--show-toplevel"])?.split("\n")
-    if info.len() != 4 || info[0] != common || info[1] != admin || info[2] != path {
+    if info.len() != 4 || !registered_path(info[0], common) ||
+       !registered_path(info[1], admin) || !registered_path(info[2], path) {
         fail Problem { message: "worktree registration mismatch: $path" }
     }
 }

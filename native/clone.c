@@ -113,6 +113,33 @@ static int open_source(int dir, const char *from, unsigned flags) {
     if (dir != AT_FDCWD) how.resolve |= RESOLVE_BENEATH;
     return syscall(SYS_openat2, dir, from, &how, sizeof(how));
 }
+
+// Older kernels can clone and compare files too. Keep the same no-link
+// rule on every component, not just the leaf. Both callers supply
+// absolute paths and O_NOFOLLOW.
+static int open_checked(const char *path, int flags) {
+    int fd = open_source(AT_FDCWD, path, flags);
+    if (fd >= 0 || errno != ENOSYS || *path != '/') return fd;
+    const int dirs = O_PATH | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC;
+    int parent = open("/", dirs);
+    if (parent < 0) return -1;
+    const char *name = path + 1, *slash;
+    while ((slash = strchr(name, '/'))) {
+        char part[256];
+        size_t n = slash - name;
+        if (!n || n >= sizeof part) { close(parent); return -1; }
+        memcpy(part, name, n);
+        part[n] = 0;
+        int child = openat(parent, part, dirs);
+        close(parent);
+        if (child < 0) return -1;
+        parent = child;
+        name = slash + 1;
+    }
+    fd = openat(parent, name, flags);
+    close(parent);
+    return fd;
+}
 #endif
 
 // Borrow the two Blood slices, terminating them only for the system
@@ -125,9 +152,11 @@ int bt_clone(const char *src, size_t n, const char *dst, size_t m, int mode, int
     from[n] = to[m] = 0;
     int flags = O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC;
 #ifdef __linux__
-    int in = verify ? open_source(AT_FDCWD, from, flags) : open(from, flags);
-    if (verify && in < 0 && errno == ENOSYS) in = open(from, flags);
+    int in = verify ? open_checked(from, flags) : open(from, flags);
 #else
+#ifdef O_NOFOLLOW_ANY
+    if (verify) flags = (flags & ~O_NOFOLLOW) | O_NOFOLLOW_ANY;
+#endif
     int in = open(from, flags);
 #endif
     if (in < 0) return 0;
@@ -1474,9 +1503,10 @@ static int64_t share_window(int src, int dst, uint64_t off, uint64_t len) {
 
 int64_t bt_dedupe(const char *from, const char *to, uint64_t dev, uint64_t inode, uint64_t links) {
     int flags = O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC;
-    int src = open(from, O_RDONLY | flags);
+    // A directory may have changed since the clone or inventory pass.
+    int src = open_checked(from, O_RDONLY | flags);
     if (src < 0) return -1;
-    int dst = open(to, O_RDWR | flags);
+    int dst = open_checked(to, O_RDWR | flags);
     int64_t total = -1;
     struct stat a, b;
     if (dst >= 0 && !fstat(src, &a) && !fstat(dst, &b) &&
