@@ -120,6 +120,8 @@ priv struct Seed {
     mismatches: Vec<str> = []
     git_paths: Vec<str> = []
     wrote_paths: bool = false
+    fresh: Map<str, str> = Map.new()
+    fresh_bytes: u64 = 0
     sparse_index: Option<std.sys.Stat> = .None
     sparse_checked: bool = false
     totals: Counts = Counts {}
@@ -658,13 +660,63 @@ priv fn plan_jobs(source: str, state: str, batch: Vec<Entry>, renames: bool, mut
     jobs
 }
 
-// Stage candidates privately. Compare the clone, not its potentially
-// changing source, with the requested blob. Nothing from a dirty source
-// reaches the new working tree until Git confirms its exact object ID.
+// Ask Git to write the first missing path for each blob. Its siblings
+// are still separate, privately staged, hash-verified files, each with
+// its own target mode. Keep the first path across batch boundaries.
+// The complete attribute preflight bounds the map and argument bytes.
+priv fn write_fresh(dest: str, state: str, batch: Vec<Entry>, jobs: Vec<CloneJob>, mut seed: Seed) -> Vec<CloneJob>
+    needs { std.sys.Process, Extents, std.tasks.Tasks } fails { Problem, std.sys.IoError } {
+    let clones: Vec<CloneJob> = []
+    let names: Vec<str> = []
+    let j: u64 = 0
+    for i in 0..batch.len() {
+        if j < jobs.len() && jobs[j].index == i { j += 1; continue }
+        let e = batch[i]
+        // Btrfs normally stores up to 2 KiB inline. Larger files can
+        // share their final sector even if they have no full sectors.
+        if e.blob_size <= 2048 { continue }
+        let known: Option<str> = try seed.fresh.get(e.oid)
+        let .Some(path) = known else {
+            let _ = seed.fresh.insert(e.oid.clone(), e.path.clone())
+            seed.fresh_bytes += e.blob_size
+            names.push(e.path.clone())
+            continue
+        }
+        let name = "candidate-$i"
+        let mode: u16 = if e.executable { 0o777 } else { 0o666 }
+        clones.push(CloneJob { index: i, from: std.path.join(dest, path),
+                               temp: std.path.join(state, name), name, bytes: e.blob_size, mode, moved: true })
+    }
+    if !names.is_empty() {
+        let _ = checkout_paths(dest, names, false, true)?
+        seed.totals.written += names.len()
+    }
+    clones
+}
+
 priv fn clone_batch(source: str, dest: str, state: str, batch: Vec<Entry>, last: bool, mut seed: Seed)
     needs { std.sys.Process, std.sys.Fs, Extents, std.tasks.Tasks } fails { Problem, std.sys.IoError } {
     if batch.is_empty() { return }
     let jobs = plan_jobs(source, state, batch, true, mut seed)
+    let missing = jobs.len() < batch.len() && seed.prechecked && seed.raw && !seed.auto && !seed.native_crlf
+    // Never create the first missing file in a directory before its
+    // existing siblings finish private verification and publication.
+    if !missing || !jobs.is_empty() {
+        stage_batch(dest, state, batch, mut jobs, last, mut seed)?
+    }
+    if missing && seed.raw {
+        let clones = write_fresh(dest, state, batch, jobs, mut seed)?
+        if !clones.is_empty() || jobs.is_empty() {
+            stage_batch(dest, state, batch, mut clones, last && jobs.is_empty(), mut seed)?
+        }
+    }
+}
+
+// Stage candidates privately. Compare the clone, not its potentially
+// changing source, with the requested blob. Nothing from a dirty source
+// reaches the new working tree until Git confirms its exact object ID.
+priv fn stage_batch(dest: str, state: str, batch: Vec<Entry>, mut jobs: Vec<CloneJob>, last: bool, mut seed: Seed)
+    needs { std.sys.Process, std.sys.Fs, Extents, std.tasks.Tasks } fails { Problem, std.sys.IoError } {
     let folders = group_jobs(state, dest, batch, mut jobs)?
     // Git writes only disjoint inline paths while we stage and hash
     // private clones. Join both before touching their common parents.
@@ -1139,10 +1191,10 @@ priv fn populate(source: str, dest: str, state: str, volume: i32, plan: Prepared
     if seed.prechecked && tree_rules(dest, "", plan.tree) != plan.rules {
         fail Problem { message: "checkout attributes changed during creation" }
     }
-    // Every path was either hash-verified or written by Git from the
-    // index. Only untransformed trees can skip the working-file scan.
+    // Recheck paths written as fresh sources as well as LF checkouts.
+    // An editor can change the first file before the last clone starts.
     let check_lf = seed.prechecked && plan.rules != .Some("")
-    if seed.raw && !check_lf && covered == totals.selected && totals.skipped == 0 {
+    if seed.raw && !check_lf && seed.fresh.is_empty() && covered == totals.selected && totals.skipped == 0 {
         if !checking { verify_tree_index(dest)? }
         return totals
     }
@@ -1164,7 +1216,7 @@ priv fn populate(source: str, dest: str, state: str, volume: i32, plan: Prepared
                 fail Problem { message: "sparse index changed during creation" }
             }
         }
-    } else if check_lf {
+    } else if check_lf || !seed.fresh.is_empty() {
         verify_working_files(dest, batch, seed)?
         if !checking { verify_tree_index(dest)? }
         if tree_rules(dest, "", plan.tree) != plan.rules { fail Problem { message: "checkout attributes changed during verification" } }
@@ -1184,8 +1236,9 @@ priv fn verify_working_files(dest: str, batch: Vec<Entry>, seed: Seed)
     let width: u64 = 1
     let complete = seed.prechecked && seed.totals.skipped == 0 && seed.totals.selected == batch.len()
     let sparse = seed.sparse_checked && seed.sparse_index is .Some(index) && index.len < 524288
-    if (complete || sparse) && std.os.target() == .Linux && seed.totals.bytes >= 2097152 {
-        width = std.num.min(checkout_width(), std.num.min(batch.len(), seed.totals.bytes / 1048576))
+    let bytes = seed.totals.bytes + seed.fresh_bytes
+    if (complete || sparse) && std.os.target() == .Linux && bytes >= 2097152 {
+        width = std.num.min(checkout_width(), std.num.min(batch.len(), bytes / 1048576))
     }
     let jobs: Vec<std.sys.Command> = []
     for i in 0..width {
