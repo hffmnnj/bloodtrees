@@ -422,53 +422,108 @@ static int64_t pool_private(struct donor donors[2], int dst, const struct stat *
 }
 #endif
 
-// Write only to an unnamed inode. No name, even a raced hard link, can
-// redirect a patch into a live file. Git will verify the linked result.
-int64_t bt_delta(const char *from, const char *dir, const char *name, int mode,
-                 const unsigned char *blob, size_t len) {
+int bt_delta_close(int in, int fd, int parent) {
+#if defined(__linux__)
+    int status = close(in);
+    if (close(fd)) status = -1;
+    return close(parent) ? -1 : status;
+#else
+    (void)in; (void)fd; (void)parent;
+    return -1;
+#endif
+}
+
+// Pin the private stage through publication. On a miss (0) its original
+// candidate is still named. On success the caller takes all three fds.
+int bt_delta_open(const char *dir, const char *name, uint64_t dev, uint64_t inode,
+                  int mode, uint64_t size, int32_t *fds, size_t count) {
+#if defined(__linux__)
+    if (count != 3 || !*name || strchr(name, '/') || !inode || size > INT64_MAX) return -1;
+    int flags = O_RDONLY | O_CLOEXEC;
+    int parent = open_source(AT_FDCWD, dir, flags | O_DIRECTORY);
+    // A restricted or older kernel can refuse openat2. A redirected
+    // or missing staging directory is not an ordinary unsupported call.
+    if (parent < 0) {
+        switch (errno) {
+            case ENOSYS: case EPERM: case EACCES: case EINVAL: case EOPNOTSUPP: return 0;
+            default: return -1;
+        }
+    }
+    int in = open_source(parent, name, flags | O_NONBLOCK);
+    struct stat st;
+    if (in < 0 || fstat(in, &st) || st.st_dev != dev || st.st_ino != inode ||
+        st.st_nlink != 1 || !S_ISREG(st.st_mode)) {
+        if (in >= 0) close(in);
+        close(parent);
+        return -1;
+    }
+    int out = openat(parent, ".", O_TMPFILE | O_RDWR | O_CLOEXEC, mode & 0777);
+    if (out < 0) {
+        int error = close(in);
+        return close(parent) || error ? -1 : 0;
+    }
+    // Trim to a whole block when shrinking. The last partial block
+    // must be private if the old and new EOFs differ.
+    if (ioctl(out, FICLONE, in) || fstat(out, &st) ||
+        ((uint64_t)st.st_size > size && ftruncate(out, size - size % pool_block)))
+        return bt_delta_close(in, out, parent);
+    if (fstatat(parent, name, &st, AT_SYMLINK_NOFOLLOW) || st.st_dev != dev ||
+        st.st_ino != inode || st.st_nlink != 1 || unlinkat(parent, name, 0)) {
+        bt_delta_close(in, out, parent);
+        return -1;
+    }
+    fds[0] = in;
+    fds[1] = out;
+    fds[2] = parent;
+    return 1;
+#else
+    (void)dir; (void)name; (void)dev; (void)inode; (void)mode; (void)size; (void)fds; (void)count;
+    return 0;
+#endif
+}
+
+// Read the private candidate, not the anonymous output.
+// Sequential readahead on the output can turn tiny writes into large
+// dirty folios. Every window starts at a whole block.
+int64_t bt_delta_write(int in, int fd, uint64_t offset, const unsigned char *blob, size_t len) {
+#if defined(__linux__)
+    unsigned char buf[8 * pool_block];
+    struct stat st;
+    if (offset % pool_block || len > sizeof buf || !len || offset > INT64_MAX - sizeof buf ||
+        fstat(fd, &st) || st.st_nlink || !S_ISREG(st.st_mode)) return -1;
+    ssize_t n = pread(in, buf, len, offset);
+    if (n < 0) return -1;
+    if (len % pool_block && (uint64_t)st.st_size != offset + len) n -= n % pool_block;
+    size_t start = 0, matched = 0;
+    for (size_t i = 0; i < len; i += pool_block) {
+        size_t size = len - i < pool_block ? len - i : pool_block;
+        if (i + size > (size_t)n || memcmp(buf + i, blob + i, size)) continue;
+        if (start < i && pwrite(fd, blob + start, i - start, offset + start) != (ssize_t)(i - start))
+            return -1;
+        matched += size;
+        start = i + size;
+    }
+    if (start < len && pwrite(fd, blob + start, len - start, offset + start) != (ssize_t)(len - start))
+        return -1;
+    return (int64_t)matched;
+#else
+    (void)in; (void)fd; (void)offset; (void)blob; (void)len;
+    return -1;
+#endif
+}
+
+int bt_delta_finish(int in, int fd, int parent, const char *name, uint64_t size) {
 #if defined(__linux__)
     struct stat st;
-    int in = pool_open(from, 0, &st);
-    if (in < 0) return 0;
-    int64_t matched = 0;
-    struct open_how how = {
-        .flags = O_DIRECTORY | O_CLOEXEC | O_RDONLY, .resolve = RESOLVE_NO_SYMLINKS
-    };
-    int parent = syscall(SYS_openat2, AT_FDCWD, dir, &how, sizeof(how));
-    int out = parent < 0 ? -1 : openat(parent, ".", O_TMPFILE | O_RDWR | O_CLOEXEC, mode & 0777);
-    if (out >= 0 && st.st_size == (off_t)len && !ioctl(out, FICLONE, in)) {
-        unsigned char buf[8 * pool_block];
-        size_t start = 0;
-        for (size_t pos = 0; pos < len; pos += sizeof buf) {
-            size_t n = len - pos < sizeof buf ? len - pos : sizeof buf;
-            if (pread(in, buf, n, pos) != (ssize_t)n) { matched = 0; break; }
-            for (size_t i = 0; i < n; i += pool_block) {
-                size_t size = n - i < pool_block ? n - i : pool_block;
-                if (memcmp(buf + i, blob + pos + i, size)) continue;
-                // Flush a contiguous span of differences at the next
-                // match. Unrelated files fall back without a single write.
-                size_t diff = pos + i - start;
-                if (diff && pwrite(out, blob + start, diff, start) != (ssize_t)diff) {
-                    matched = -1;
-                    goto done;
-                }
-                matched += size;
-                start = pos + i + size;
-            }
-        }
-        if (matched && start < len && pwrite(out, blob + start, len - start, start) != (ssize_t)(len - start))
-            matched = -1;
-        if (matched > 0 && linkat(out, "", parent, name, AT_EMPTY_PATH))
-            matched = errno == EEXIST ? -1 : 0;
+    int status = -1;
+    if (!fstat(fd, &st) && !st.st_nlink && (uint64_t)st.st_size == size &&
+        *name && !strchr(name, '/')) {
+        status = !linkat(fd, "", parent, name, AT_EMPTY_PATH) ? 1 : errno == EEXIST ? -1 : 0;
     }
-done:
-    if (out >= 0 && close(out)) matched = -1;
-    if (parent >= 0) close(parent);
-    close(in);
-    return matched;
+    return bt_delta_close(in, fd, parent) ? -1 : status;
 #else
-    (void)from; (void)dir; (void)name; (void)mode; (void)blob; (void)len;
-    return 0;
+    (void)in; (void)fd; (void)parent; (void)name; (void)size;
+    return -1;
 #endif
 }
 

@@ -68,6 +68,14 @@ test "skip-worktree, symlinks and gitlinks are never clone candidates" {
     }
 }
 
+test "a growing blob can cross the patch threshold" {
+    assert patchable(262143, 262144)
+    assert patchable(131072, 134217728)
+    assert !patchable(131071, 262144)
+    assert !patchable(262144, 262143)
+    assert !patchable(262144, 134217729)
+}
+
 test "tree sizes use the target blob and preserve embedded tabs" {
     let short = "abcdef0123456789abcdef0123456789abcdef01"
     for oid in [short, "${short}abcdef0123456789abcdef01"] {

@@ -133,6 +133,161 @@ exec "$REAL_GIT" "$@"
             "source state changed")
 
 
+def streamed_delta(binary, scratch):
+    # An older revision against newer/dirty donors: grow and shrink the
+    # donor relative to the blob, keep one same-length file, and cross a
+    # non-block EOF in every case. Same-length-only patching would fall
+    # back to a full private checkout for the length changes.
+    src = scratch / "stream-src"
+    run(scratch, "git", "init", "-q", "-b", "main", src)
+    identical = payload("stream-identical", 280_003)
+    grow = payload("stream-grow", 320_001)
+    grow_src = bytearray(grow)
+    grow_src[64 * BLOCK:65 * BLOCK] = payload("stream-grow-edit", BLOCK)
+    grow_src += payload("stream-grow-tail", 65_538)
+    shrink = payload("stream-shrink", 340_007)
+    shrink_src = bytearray(shrink[:300_005])
+    shrink_src[10 * BLOCK:11 * BLOCK] = payload("stream-shrink-edit", BLOCK)
+    same = payload("stream-same", 1_048_579)
+    same_src = bytearray(same)
+    same_src[200 * BLOCK:201 * BLOCK] = payload("stream-same-head", BLOCK)
+    same_head = bytes(same_src)
+    same_src[240 * BLOCK:241 * BLOCK] = payload("stream-same-dirty", BLOCK)
+    tail = payload("stream-tail", 300_007)
+    tail_src = bytearray(tail[:-123])
+    tail_src[20 * BLOCK:21 * BLOCK] = payload("stream-tail-edit", BLOCK)
+    target = {"stream/00": identical, "stream/01": grow, "stream/02": shrink,
+              "stream/03": same, "stream/04": tail}
+    working = {"stream/00": identical, "stream/01": bytes(grow_src),
+               "stream/02": bytes(shrink_src), "stream/03": bytes(same_src),
+               "stream/04": bytes(tail_src)}
+    for name, data in target.items():
+        path = src / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+    (src / "stream/01").chmod(0o755)
+    run(src, "git", "add", "stream")
+    commit(src, "older revision")
+    older = run(src, "git", "rev-parse", "HEAD")
+    head = dict(working)
+    head["stream/03"] = same_head
+    for name, data in head.items():
+        (src / name).write_bytes(data)
+    run(src, "git", "add", "stream")
+    commit(src, "newer revision")
+    (src / "stream/03").write_bytes(working["stream/03"])
+    fixture_status = status(src)
+    require(fixture_status == "M stream/03", f"fixture status: {fixture_status!r}")
+
+    def source_state():
+        paths = [src / p for p in working]
+        return (status(src), index_digest(src),
+                [digest(p.read_bytes()) for p in paths],
+                [(p.stat().st_dev, p.stat().st_ino) for p in paths])
+
+    before = source_state()
+    def check(dest, report):
+        require("5/5 paths cloned" in report, report)
+        require(run(dest, "git", "rev-parse", "HEAD") == older and not status(dest),
+                "destination revision or status")
+        for name, data in target.items():
+            got = dest / name
+            require(got.read_bytes() == data and got.stat().st_nlink == 1, name)
+            require(not got.samefile(src / name), f"shared inode: {name}")
+            require(exclusive([got]) <= 128 * 1024, f"streamed file mostly private: {name}")
+        require(os.access(dest / "stream/01", os.X_OK) and
+                not os.access(dest / "stream/00", os.X_OK), "executable bit changed")
+        private = exclusive([dest / p for p in target])
+        require(private <= 192 * 1024, f"streamed group mostly private: {private}")
+        require(before == source_state(), "source state changed")
+
+    for mode, args in (("linked", ["--linked"]), ("independent", [])):
+        dest = scratch / mode
+        check(dest, run(src, binary, "add", dest, older, *args))
+        require((dest / ".git").is_dir() == (mode == "independent"), "wrong Git ownership")
+
+    # Packet-mode writes force unaligned reads without relying on timing.
+    wrapper = scratch / "stream-bin/git"
+    wrapper.parent.mkdir()
+    wrapper.write_text("""#!/usr/bin/env python3
+import fcntl, os, subprocess, sys
+from pathlib import Path
+
+real = os.environ["REAL_GIT"]
+args = [real, *sys.argv[1:]]
+if args[1:3] != ["cat-file", "blob"]:
+    os.execv(real, args)
+data = subprocess.check_output(args)
+Path(os.environ["PROBE"]).touch()
+fault = os.environ["FAULT"]
+if fault == "fragment":
+    fcntl.fcntl(1, fcntl.F_SETFL, fcntl.fcntl(1, fcntl.F_GETFL) | os.O_DIRECT)
+    for pos in range(0, len(data), 3001):
+        packet = data[pos:pos + 3001]
+        if os.write(1, packet) != len(packet):
+            sys.exit(8)
+elif fault == "corrupt":
+    sys.stdout.buffer.write(data[:-1] + bytes([data[-1] ^ 1]))
+else:
+    sys.stdout.buffer.write(data)
+    if fault == "oversize":
+        sys.stdout.buffer.write(b"x")
+    if fault == "nonzero":
+        sys.exit(7)
+""")
+    wrapper.chmod(0o755)
+    for fault, message in (("oversize", "oversized Git blob"), ("nonzero", "unexpected Git blob"),
+                           ("corrupt", "failed to verify patched candidate"), ("fragment", "")):
+        probe = scratch / f"stream-probe-{fault}"
+        dest = scratch / f"stream-{fault}"
+        env = dict(ENV, FAULT=fault, PROBE=str(probe), REAL_GIT=shutil.which("git"),
+                   PATH=f"{wrapper.parent}:{ENV['PATH']}")
+        result = subprocess.run([binary, "add", dest, older, "--linked"], cwd=src,
+                                env=env, capture_output=True, text=True, timeout=60)
+        require(probe.exists(), f"no cat-file for {fault}: {result}")
+        if message:
+            require(result.returncode > 0 and message in result.stderr and
+                    not (dest / "stream").exists(), f"{fault}: {result}")
+        else:
+            require(result.returncode == 0, str(result))
+            check(dest, result.stdout)
+    require(before == source_state(), "source state changed")
+
+
+def mixed_batch(binary, scratch):
+    # Exercise the streaming hash workers with both real hashes and deferred
+    # checks. Some edited donors cross below the target-size threshold.
+    src = scratch / "batch"
+    run(scratch, "git", "init", "-q", "-b", "main", "--object-format=sha256", src)
+    (src / "data").mkdir()
+    names = [f"data/{i:03}.bin" for i in range(72)]
+    for i, name in enumerate(names):
+        (src / name).write_bytes(payload(i, 262144 + 73 if i % 4 == 0 else 8192))
+    run(src, "git", "add", "--", "data")
+    commit(src, "older")
+    revision = run(src, "git", "rev-parse", "HEAD")
+    target = {p: digest((src / p).read_bytes()) for p in names}
+    for i in range(0, len(names), 4):
+        with (src / names[i]).open("r+b") as stream:
+            stream.seek(2 * BLOCK)
+            stream.write(payload(f"new-{i}", BLOCK))
+            if i % 8 == 0:
+                stream.truncate(262144 - 1)
+    run(src, "git", "add", "--", "data")
+    commit(src, "newer")
+    current = {p: digest((src / p).read_bytes()) for p in names}
+    dest = scratch / "batch-tree"
+    report = run(src, binary, "add", dest, revision, "--linked")
+    require("72/72 paths cloned" in report, report)
+    require(run(dest, "git", "rev-parse", "HEAD") == revision, "wrong batch revision")
+    require(not status(dest) and not status(src), "dirty batch checkout")
+    for name in names:
+        require(digest((dest / name).read_bytes()) == target[name], name)
+        require((dest / name).stat().st_nlink == 1 and digest((src / name).read_bytes()) == current[name],
+                f"source mutation or link: {name}")
+    require(exclusive([dest / p for p in names]) == (18 + 9 * 2) * BLOCK, "unexpected batch extents")
+
+
 def main(argv):
     if len(argv) != 2 or not Path(argv[1]).is_file() or not os.access(argv[1], os.X_OK):
         print("usage: python3 tests/scattered.py ./bloodtrees", file=sys.stderr)
@@ -147,7 +302,10 @@ def main(argv):
     require(run(scratch, "stat", "-f", "-c", "%T", ".") == "btrfs", "scratch is not Btrfs")
     checks(binary, scratch)
     patched_checkout(binary, scratch)
-    print("ok: scattered dirty ranges shared in place; bytes, inodes, status and index preserved")
+    streamed_delta(binary, scratch)
+    mixed_batch(binary, scratch)
+    print("ok: scattered dirty ranges shared in place; streamed grow/shrink "
+          "deltas shared; bytes, inodes, status and index preserved")
     return 0
 
 

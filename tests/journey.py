@@ -775,6 +775,18 @@ exec "$REAL_GIT" "$@"
                 self.assertEqual(self._git(dest, "status", "--porcelain"), "")
                 self.assertEqual((repo / "nested/f 23").read_bytes(), b"line\n")
 
+                # The independent clone must handle the same legacy Git
+                # response, without inheriting the primary's local rules.
+                solo = self.scratch / ("independent-" + legacy)
+                solo_probes = self.scratch / ("solo-probes-" + legacy)
+                self._bt(repo, "add", solo, revision, "--copy", env=dict(env, PROBES=str(solo_probes)))
+                calls = solo_probes.read_text().splitlines()
+                self.assertIn("--source=" + revision, calls)
+                self.assertIn("--cached", calls)
+                self.assertEqual((solo / "nested/f 23").read_bytes(), b"line\r\n")
+                self.assertEqual((solo / "notice").read_bytes(), b"notice\n")
+                self.assertEqual(self._git(solo, "status", "--porcelain"), "")
+
     @unittest.skipUnless(sys.platform.startswith("linux"), "Linux checkout runs")
     def test_long_names_use_bounded_cached_attribute_batches(self):
         repo = self.scratch / "long paths"
