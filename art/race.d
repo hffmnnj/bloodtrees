@@ -29,6 +29,11 @@ struct Row {
 
 Row[] load(string path, out long edits, out long mib) {
     auto data = parseJSON(readText(path));
+    if (auto matrix = "races" in data) {
+        auto large = (*matrix)["race"];
+        enforce(large["binary_sha256"].str == data["binary_sha256"].str, "Wrong build in race");
+        data = large;
+    }
     edits = data["edits"].integer;
     mib = data["mib"].integer;
     enforce(edits > 0 && mib > 0 && data["filesystem"].str == "btrfs");

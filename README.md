@@ -36,22 +36,22 @@ btree wt list
 
 <picture>
   <source media="(max-width: 600px)" srcset="art/press/race-tall.svg">
-  <img src="art/press/race-wide.svg" alt="Plate I. Create, edit, restore and remove, six cycles per tool on one time axis, replayed at real speed. A small maple appears as each checkout becomes ready. btree finishes in 2.40 seconds, Git in 3.30 and git twig in 5.85.">
+  <img src="art/press/race-wide.svg" alt="Plate I. Create, edit, restore and remove, six cycles per tool on one time axis, replayed at real speed. A small maple appears as each checkout becomes ready. btree finishes in 1.76 seconds, Git in 3.07 and git twig in 3.67.">
 </picture>
 
-**Six worktrees created, 96 files edited and restored, six clean worktrees removed in 2.40 seconds.** On a 64 MiB Linux Btrfs fixture, the full cycle with `btree add --linked` took **27.3% less time than stock Git**.
+**Six worktrees created, 96 files edited and restored, six clean worktrees removed in 1.76 seconds.** On a 64 MiB Linux Btrfs fixture, the full cycle with `btree add --linked` took **42.6% less time than stock Git** and **52.0% less than git twig**.
 
 | Tool | 6 cycles | Create<br>ms | Ready<br>ms | Remove<br>ms |
 | --- | ---: | ---: | ---: | ---: |
-| **btree** | **2.40 s** | **69** | **283** | 79 |
-| Git | 3.30 s | 260 | 472 | **66** |
-| git twig | 5.85 s | 543 | 758 | 76 |
+| **btree** | **1.76 s** | **46** | **259** | **24** |
+| Git | 3.07 s | 260 | 470 | 41 |
+| git twig | 3.67 s | 326 | 537 | 52 |
 
 Ready includes creation **and the first `git status`**. Stage columns are medians. The plate replays the measured phases back to back, restores included, without the validation gaps. Git handled every removal. We ran all six orders and kept every sample. With reduced motion turned on, you see the finished chart.
 
-**Where Git won.** The [measured build](https://github.com/hffmnnj/bloodtrees/tree/283b548d0194a5acc7f67ba0d35f9718a34f3618) won all six races against stock Git and git twig. Four more races added Git tuned to four checkout workers, and tuned Git won on large, small and medium files. On the large fixture it took 2.14 s while `btree` took 3.55 s, behind stock Git too. `btree` won on mixed files. That makes **7 of 10 comparisons** and **41 of 60 rounds**.
+**Where Git won.** The [measured build](https://github.com/hffmnnj/bloodtrees/tree/e89582aa25a1362ac3f7101744870b47443e497a) beat stock Git in all ten comparisons and git twig in all six they ran together. Git with four checkout workers won two of four, by 700 ms on large files and 3.3 ms on small files. Overall, `btree` won **8 of 10 comparisons** and **46 of 60 rounds**.
 
-[GIF with live counts](art/race.gif) · [Raw timings](bench/race.json) · [All ten races and outliers](bench/README.md#two-complete-runs) · [Where the time went](bench/README.md#finding-the-bottleneck) · [Reproduce](bench/README.md)
+[GIF with live counts](art/lifecycle.gif) · [Raw timings](bench/lifecycle.json) · [All ten races and outliers](bench/README.md#ten-lifecycle-comparisons) · [Where the time went](bench/README.md#finding-the-bottleneck) · [Reproduce](bench/README.md)
 
 <details>
 <summary>Switching revisions: speed, memory and disk use</summary>

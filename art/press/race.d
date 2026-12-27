@@ -15,7 +15,7 @@ import std.math : abs;
 private:
 
 enum names = ["btree", "Git", "git twig"];
-enum window = 6000.0; // ms across the time axis
+enum window = 4000.0; // ms across the time axis
 enum hold = 3000.0; // ms the finished chart rests before replaying
 enum loop = window + hold;
 
@@ -31,15 +31,22 @@ struct Lane {
     double total;
 }
 
-Lane[3] lanes(string file) {
-    auto data = load(file);
+auto measured(string key) {
+    auto matrix = load("bench/lifecycle.json");
+    auto data = matrix["races"][key];
+    enforce(data["binary_sha256"].str == matrix["binary_sha256"].str, "Wrong build in " ~ key);
     enforce(data["filesystem"].str == "btrfs" && data["edits"].integer == 16 && data["mib"].integer == 64);
+    return data;
+}
+
+Lane[3] lanes(string key) {
+    auto data = measured(key);
     Lane[3] out_;
     bool[3] seen;
     foreach (tool; data["results"].array) {
         size_t index = names.length;
         foreach (i, name; names) if (tool["name"].str == name) index = i;
-        enforce(index < names.length && !seen[index], "Unexpected tool in " ~ file);
+        enforce(index < names.length && !seen[index], "Unexpected tool in " ~ key);
         seen[index] = true;
         auto lane = &out_[index];
         lane.name = names[index];
@@ -59,10 +66,10 @@ Lane[3] lanes(string file) {
     return out_;
 }
 
-double elapsed(string file, string tool) {
-    foreach (row; load(file)["results"].array)
+double elapsed(string key, string tool) {
+    foreach (row; measured(key)["results"].array)
         if (row["name"].str == tool) return number(row["elapsed_ms"]);
-    throw new Exception("No " ~ tool ~ " in " ~ file);
+    throw new Exception("No " ~ tool ~ " in " ~ key);
 }
 
 double median(double[] values) {
@@ -85,7 +92,7 @@ string percent(double ms) {
 }
 
 public void race(ref Faces faces, bool narrow) {
-    const all = lanes("bench/race.json");
+    const all = lanes("race");
     const width = narrow ? 600.0 : 1200.0;
     const height = narrow ? 1024.0 : 772.0;
     const x0 = narrow ? 40.0 : 232.0;
@@ -193,7 +200,7 @@ public void race(ref Faces faces, bool narrow) {
 
     // Shared clock.
     d.path(format("M%s %sH%s", num(x0), num(axis + 8), num(x1)), "line", 1.5);
-    foreach (second; 0 .. 7) {
+    foreach (second; 0 .. 1 + cast(int)(window / 1000)) {
         d.path(format("M%s %sv9", num(at(second * 1000)), num(axis + 8)), "line", 1.5);
         d.text(format("%d s", second), at(second * 1000), axis + (narrow ? 38 : 36), narrow ? 19 : 16,
                 faces.sans, "soft", Anchor.middle);
@@ -203,8 +210,8 @@ public void race(ref Faces faces, bool narrow) {
 
     const create = medians(all, (const Cycle c) => c.create);
     const remove = medians(all, (const Cycle c) => c.remove);
-    const tunedGit = elapsed("bench/parallel.json", "Git (4 workers)");
-    const tunedBtree = elapsed("bench/parallel.json", "btree");
+    const tunedGit = elapsed("parallel", "Git (4 workers)");
+    const tunedBtree = elapsed("parallel", "btree");
     enforce(tunedGit < tunedBtree, "Revise the tuned-run footnote");
     string[] notes = narrow
         ? ["Medians, btree / Git / git twig:",

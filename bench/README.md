@@ -66,9 +66,9 @@ The [native workflow](../.github/workflows/native.yml) runs the four profiles wi
 
 ### Why test tuned Git on every profile?
 
-![Latest build against stock Git and git twig. Each row compares six full checkout cycles on Btrfs.](../art/field.svg)
+![Earlier build against stock Git and git twig. Each row compares six full checkout cycles on Btrfs.](../art/field.svg)
 
-![Latest build against four checkout workers. Each row compares six full cycles of btree, stock Git and tuned Git.](../art/parallel.svg)
+![Earlier build against four checkout workers. Each row compares six full cycles of btree, stock Git and tuned Git.](../art/parallel.svg)
 
 The [first matrix](https://github.com/hffmnnj/bloodtrees/tree/3f4c45a722f31f2fb0c22cbb5df21fd75f4254fd/bench) tested four-worker Git only on the large fixture. Its other comparisons used stock Git and git twig. Extending the test on that same executable exposed three losses. Below are all six-cycle totals in milliseconds from those additional runs, before further optimization.
 
@@ -1223,9 +1223,9 @@ We count Linux `wait4` output blocks and maximum single-process RSS, not physica
 
 ## Create → inspect → edit → restore → remove
 
-[Raw data](race.json) · [Harness](race.py) · [Animation source](../art/race.d)
+[Latest measurements](lifecycle.json) · [Harness](race.py) · [GIF](../art/lifecycle.gif) · [Animation source](../art/race.d)
 
-The latest ten comparisons, four-way storage matrix, paired storage test and scattered edits test all used the same [Linux build](https://github.com/hffmnnj/bloodtrees/tree/283b548d0194a5acc7f67ba0d35f9718a34f3618). Its SHA-256 starts with `b65d51974eb0`. The separate [pool fixture](pool.json) retains its original build hash.
+The README now replays [e89582a](https://github.com/hffmnnj/bloodtrees/tree/e89582aa25a1362ac3f7101744870b47443e497a), Linux binary `a1c690a157f4…`. The [earlier GIF](../art/race.gif), [standalone race file](race.json), four-way storage matrix in [space.json](space.json), paired storage test and scattered edits test used [283b548](https://github.com/hffmnnj/bloodtrees/tree/283b548d0194a5acc7f67ba0d35f9718a34f3618). The separate [pool fixture](pool.json) retains its original build hash.
 
 The [streaming build](https://github.com/hffmnnj/bloodtrees/tree/1334019d95056da3e046658ad8d701b2d9c51dc6/bench) won six comparisons and 39 of 60 rounds. [Two earlier passes](https://github.com/hffmnnj/bloodtrees/tree/f05736f43569100060c4667da182828755393c2e/bench) recorded seven wins apiece. These runs share a host, not identical background load. Do not interpret a change in leaderboard totals as a controlled speedup between releases.
 
@@ -1240,6 +1240,31 @@ All three tools create a full, detached, registered worktree at the same HEAD. T
 A diagnostic with `TWIG_TRACE=1` in the isolated fixture confirmed native Linux reflink mode, 97 verified clones and zero Git-written paths. Avoid `-q` on `git twig new`: that option selects its stock Git fallback.
 
 The reported total sums creation, first `git status --porcelain`, the same 16 in-place edits, restoring those bytes and removing the clean checkout. The first status includes filling Git's stat cache when needed. Edit and restore are buffered writes, not durability measurements. Validation is outside the timers: it checks hashes, source isolation, registry ownership and cleanliness before removal and verifies the directory and registration are gone. Git always performs removal; no force flags. Times in the replay concatenate the measured phases in order, omitting the validation gaps. Compare the totals, not sums of column medians.
+
+## Ten lifecycle comparisons
+
+[All 180 cycles and 16 storage checks](lifecycle.json) · [Animated replay](../art/lifecycle.gif) · [Reproduction commands](#reproduce-the-measurements)
+
+Each row totals six complete cycles per tool in milliseconds. The last column counts rounds in which btree finished ahead of both other tools. Stock Git ran in every row. We tested git twig and four-worker Git in separate races, each with its own fresh source.
+
+| Profile | Stock Git | git twig | Git, 4 workers | btree | Rounds won |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Large | 3,069 | 3,675 | | **1,762** | 6/6 |
+| Small | 714 | 1,228 | | **590** | 6/6 |
+| Medium | 445 | 866 | | **372** | 6/6 |
+| Mixed | 1,094 | 1,746 | | **855** | 6/6 |
+| Large, tuned | 2,997 | | **2,056** | 2,757 | 3/6 |
+| Small, tuned | 720 | | **588** | 591 | 1/6 |
+| Medium, tuned | 469 | | 381 | **359** | 4/6 |
+| Mixed, tuned | 1,066 | | 953 | **904** | 3/6 |
+| Medium, btree forced to copy | 446 | 879 | | **404** | 5/6 |
+| Medium, tmpfs | 393 | 571 | | **370** | 6/6 |
+
+**8 of 10 totals, 46 of 60 rounds.** Each tool in the 64 MiB race created and retired six real checkouts and edited and restored 96 files. The 180 timed checkouts across all ten races account for **2,880 edits and restores**. Removal ran only after checking every file and the Git registration. The harness confirmed that each path and registration disappeared.
+
+**Why publish both large-file times?** The first btree creation took 50 ms in the race with git twig and 817 ms in the tuned race. The latter retained all six starts, including that outlier. A [separate trace](#where-did-the-554-ms-creation-spike-come-from) showed that reflinking freshly written data can block on writeback, but these timings alone don't establish the cause of this spike. On small files, tuned Git finished 3.284 ms ahead over all six cycles.
+
+We reran [the four-way storage test](#why-test-tuned-git-on-every-profile) outside the clock. All 16 observations matched the earlier measurements: after the 16 edits on the large fixture, btree and git twig each used **64 KiB** of exclusive non-inline working data versus **64 MiB** for both Git configurations. For the small fixture this counter reports zero because the data fits in Btrfs metadata. The timing wins there are not storage wins.
 
 ## Two complete runs
 
@@ -1262,7 +1287,7 @@ The [previous run](confirmation.json) used [bc3932a](https://github.com/hffmnnj/
 
 btree won **8 of 10 totals with grouped lookups and 7 of 10 with pipelining**, taking 44 and 41 of 60 individual rounds respectively. The pipelined build won 31 of 36 rounds against stock Git and git twig, and 10 of 24 in the tuned tests. All 16 storage observations matched, before and after edits.
 
-In the latest tuned tests the first btree add took **1,287 ms on large files, 155 ms on medium and 122 ms on mixed**. On small files it won four rounds but lost the total by 1.36 ms. All samples count. Only the two Btrfs medium races without forced copies qualified for early cloning. The large fixture used the ordinary streaming path.
+In the tuned tests of `283b548`, the first btree add took **1,287 ms on large files, 155 ms on medium and 122 ms on mixed**. On small files it won four rounds but lost the total by 1.36 ms. All samples count. Only the two Btrfs medium races without forced copies qualified for early cloning. The large fixture used the ordinary streaming path.
 
 ## Finding the bottleneck
 
@@ -1540,7 +1565,7 @@ The [animated plate](../art/press/race-wide.svg) reads [race.json](race.json). O
 
 - `ldc2 -run art/draw.d` draws the cover lettering, block diagram and storage plates. The tree sections use one outline scaled by the square root of each byte count in [pool.json](pool.json). The grid checks the four Git and four linked measurements in [linux-btrfs.json](linux-btrfs.json).
 - `bash art/cover.sh` uses fontconfig, librsvg and ImageMagick to lay the lettering over the [original maple illustration](../art/grove.webp).
-- `bash art/replay.sh` renders [race.json](race.json) with LDC, librsvg and FFmpeg. Each frame advances 100 ms until the last measured removal, then holds the final result. Each segment fills over the measured time for one cycle. The edited count advances when the whole batch finishes. The script writes `art/race.gif` and prints the location of the individual SVG frames.
+- `bash art/replay.sh --current` renders the large race from [lifecycle.json](lifecycle.json) to `art/lifecycle.gif` with LDC, librsvg and FFmpeg. Omit `--current` for the earlier [race.json](race.json) and `art/race.gif`. Each frame advances 100 ms until the last measured removal, then holds the final result. Each segment fills over the measured time for one cycle. The edited count advances when the whole batch finishes. The script prints the location of the individual SVG frames.
 - `ldc2 -run art/pages.d` checks the five-way storage results and draws the [scattered edits chart](../art/pages.svg).
 - `ldc2 -run art/stream.d` checks the six runs for each btree and Git bar and draws the [large-file comparison](../art/stream.svg).
 - `ldc2 -run art/layout.d` checks all 18 insertion samples and draws the [shifted suffix](../art/layout.svg). The upper diagram exaggerates the insertion for clarity; the bars are to scale.
