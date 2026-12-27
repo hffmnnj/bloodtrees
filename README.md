@@ -66,6 +66,8 @@ btree space --repo ~/src/api --repo ~/src/web --under /var/tmp --json
 
 The estimate counts matching private allocations, not guaranteed free space. If a registration is stale or a comparison fails, the report flags the partial result and exits nonzero. [How the report works](bench/README.md#estimate-savings)
 
+**Already shared?** On a [repeat scan of 6,144 build outputs](bench/README.md#repeat-scans), `btree space --include-ignored` took **116 ms instead of 233 ms**. When 192 files in the last checkout got a private block again, Bloodtrees read those 192 files there instead of all 1,536.
+
 <details>
 <summary>Make a chart without sharing your paths</summary>
 

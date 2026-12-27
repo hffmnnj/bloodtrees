@@ -9,6 +9,9 @@ python3 bench/run.py ./bloodtrees --parent /path/on/btrfs > storage.json
 # Verify incremental savings on top of primary-only compaction
 python3 bench/pool.py ./bloodtrees --parent /path/on/btrfs > pool.json
 
+# Compare first and repeated surveys with a previous btree binary
+python3 bench/rescan.py ./bloodtrees --baseline /path/to/previous --parent /path/on/btrfs > rescan.json
+
 # Compile a local Rust library and executable with Cargo, without downloading crates
 python3 bench/cargo.py ./bloodtrees --parent /path/on/btrfs > cargo.json
 
@@ -176,6 +179,31 @@ Run `TMPDIR=/path/on/btrfs python3 tests/space.py ./bloodtrees`. This [test](../
 The [example](estimate.json) contains only the summary fields of this fixture’s pre-compaction JSON. Regenerate the [chart](../art/space.svg) with `ldc2 -run art/space.d < bench/estimate.json > art/space.svg`. For your own repos, keep the full report private: it contains absolute paths. The chart also accepts partial reports and labels them as such.
 
 The matcher reads 32 KiB at a time but picks the donor independently for each 4 KiB block. [Boundary test](../tests/pool_ranges.py): `python3 tests/pool_ranges.py ./bloodtrees` checks switches within and across read windows, an unaligned shorter file, a matching partial EOF and a run longer than the 16 MiB remap limit. Both the original and batched readers predicted and shared 25,595,904 bytes. The test measures each file's private blocks by subtracting the other files' extent union from the combined union. Looking at the donor’s `btrfs du` exclusive count alone can miss private blocks in partially shared extents.
+
+### Repeat scans
+
+[72 timed surveys](rescan.json) · [Harness](rescan.py) · [Deferred donors](../tests/deferred.py) · [Git listing faults](../tests/listing.py)
+
+Four linked worktrees contain the same build outputs under different names. The first scan sees independent allocations. After we apply sharing to the fixture, we scan again. Finally we rewrite one 4 KiB block with identical bytes in every eighth file in the last worktree. Those writes create private allocations eligible for sharing again.
+
+| Files per checkout | State | Previous | btree | Files read in last checkout |
+| --- | --- | ---: | ---: | ---: |
+| 16 × 4 MiB | Private | 67.2 ms | 66.4 ms | 16 → 16 |
+| | Shared | 55.7 ms | 30.8 ms | 16 → 0 |
+| | Rewritten | 55.8 ms | 38.1 ms | 16 → 2 |
+| 1,536 × 8 KiB | Private | 234.7 ms | 231.8 ms | 1,536 → 1,536 |
+| | Shared | 232.9 ms | 116.3 ms | 1,536 → 0 |
+| | Rewritten | 239.8 ms | 139.2 ms | 1,536 → 192 |
+
+Each time is the median of six `space --include-ignored --json` commands. We alternate the order against [27f0b89](https://github.com/hffmnnj/bloodtrees/tree/27f0b89f898becc32e2012cb317dcd4795d0306f). Both tools must give the same per-tree predictions, agree with the extent union and write zero output blocks. Checks run outside the timer. File reads count distinct names with a Linux `IN_ACCESS` event under the fourth checkout's build directory in separate runs. This excludes Git metadata, directory scans and reads in other worktrees. A file access is not necessarily a device read.
+
+The scanner asks Btrfs whether a file is already entirely shared. If so, it keeps the path as a potential donor without reading its contents. A private file of the same size can trigger the deferred read. Fragmented files can't be grouped by their first physical address alone. After a batch without sharing, Bloodtrees samples the next batch of small files for shared mappings; the rest get ordinary content comparisons. The diagnostic `candidates` count can fall when the scanner skips a redundant comparison. Physical addresses never authorize a remap.
+
+Keeping deferred donors can cost memory. On the small-file rewrite test, median peak single-process RSS rose from 5,762 to 7,170 KiB. Both versions stayed below 5 MiB on the other five median measurements.
+
+Git paths arrive as NUL-terminated records. The scanner drops small files, hard links and non-files as it goes. The 128 MiB listing limit applies to retained path bytes, not discarded names. In-memory metadata and donor tables take additional space. The scanner waits for a complete listing **and** a successful Git exit before using those records. A failed listing stops that checkout's pass, even if Git already printed valid candidates. Prior worktrees in an applied pool may already have changed.
+
+The survey isn't an integrity check. It doesn't need to read every shared file. A deferred donor that becomes unavailable during a later comparison counts against the worktree being processed then. The report is partial and the command exits nonzero. Git writes diagnostics to stderr.
 
 ## Pool existing worktrees
 

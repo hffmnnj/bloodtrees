@@ -1,0 +1,243 @@
+{
+  "host": "Linux-7.2.6-arch2-1-x86_64-with-glibc2.44",
+  "git": "git version 2.55.0",
+  "binaries": {
+    "previous": "d17525a545400b66a056f735632fc388927073fff35fba287a824b16a4509db8",
+    "btree": "7aae71f3b45d8fc230db627b9dfec9cf4676065a3f173797cb47c3e1cfa66870"
+  },
+  "columns": [
+    "tool",
+    "wall_ms",
+    "peak_process_kib"
+  ],
+  "fixtures": {
+    "large": {
+      "files_per_tree": 16,
+      "file_bytes": 4194304,
+      "phases": [
+        {
+          "phase": "private",
+          "matched_bytes": 201326592,
+          "per_tree": [
+            0,
+            67108864,
+            67108864,
+            67108864
+          ],
+          "tools": {
+            "previous": {
+              "median_ms": 67.221,
+              "peak_kib_median": 4760,
+              "files_read": 16
+            },
+            "btree": {
+              "median_ms": 66.401,
+              "peak_kib_median": 4816,
+              "files_read": 16
+            }
+          },
+          "samples": [
+            ["previous", 67.914, 4856],
+            ["btree", 66.722, 4816],
+            ["btree", 66.867, 4788],
+            ["previous", 66.833, 4800],
+            ["previous", 67.608, 4680],
+            ["btree", 66.234, 4812],
+            ["btree", 65.216, 4864],
+            ["previous", 65.486, 4796],
+            ["previous", 68.153, 4704],
+            ["btree", 66.568, 4816],
+            ["btree", 66.154, 4872],
+            ["previous", 66.098, 4724]
+          ]
+        },
+        {
+          "phase": "shared",
+          "matched_bytes": 0,
+          "per_tree": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "tools": {
+            "previous": {
+              "median_ms": 55.744,
+              "peak_kib_median": 4768,
+              "files_read": 16
+            },
+            "btree": {
+              "median_ms": 30.763,
+              "peak_kib_median": 4740,
+              "files_read": 0
+            }
+          },
+          "samples": [
+            ["previous", 57.727, 4724],
+            ["btree", 31.446, 4740],
+            ["btree", 30.676, 4732],
+            ["previous", 54.851, 4860],
+            ["previous", 55.726, 4736],
+            ["btree", 30.85, 4740],
+            ["btree", 31.306, 4876],
+            ["previous", 55.762, 4736],
+            ["previous", 54.498, 4800],
+            ["btree", 29.936, 4740],
+            ["btree", 29.608, 4740],
+            ["previous", 55.784, 4812]
+          ]
+        },
+        {
+          "phase": "edited",
+          "matched_bytes": 8192,
+          "per_tree": [
+            0,
+            0,
+            0,
+            8192
+          ],
+          "tools": {
+            "previous": {
+              "median_ms": 55.812,
+              "peak_kib_median": 4742,
+              "files_read": 16
+            },
+            "btree": {
+              "median_ms": 38.053,
+              "peak_kib_median": 4792,
+              "files_read": 2
+            }
+          },
+          "samples": [
+            ["previous", 56.175, 4716],
+            ["btree", 37.919, 4880],
+            ["btree", 38.371, 4764],
+            ["previous", 57.763, 4880],
+            ["previous", 54.531, 4744],
+            ["btree", 38.232, 4872],
+            ["btree", 36.69, 4820],
+            ["previous", 55.67, 4684],
+            ["previous", 55.401, 4752],
+            ["btree", 38.187, 4728],
+            ["btree", 37.447, 4752],
+            ["previous", 55.955, 4740]
+          ]
+        }
+      ]
+    },
+    "small": {
+      "files_per_tree": 1536,
+      "file_bytes": 8192,
+      "phases": [
+        {
+          "phase": "private",
+          "matched_bytes": 37748736,
+          "per_tree": [
+            0,
+            12582912,
+            12582912,
+            12582912
+          ],
+          "tools": {
+            "previous": {
+              "median_ms": 234.651,
+              "peak_kib_median": 4950,
+              "files_read": 1536
+            },
+            "btree": {
+              "median_ms": 231.789,
+              "peak_kib_median": 5076,
+              "files_read": 1536
+            }
+          },
+          "samples": [
+            ["previous", 233.326, 5008],
+            ["btree", 236.859, 4868],
+            ["btree", 233.347, 5108],
+            ["previous", 236.011, 4932],
+            ["previous", 233.961, 4988],
+            ["btree", 230.33, 4916],
+            ["btree", 232.381, 5044],
+            ["previous", 248.784, 4968],
+            ["previous", 230.07, 4888],
+            ["btree", 228.444, 5160],
+            ["btree", 231.197, 5108],
+            ["previous", 235.341, 4920]
+          ]
+        },
+        {
+          "phase": "shared",
+          "matched_bytes": 0,
+          "per_tree": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "tools": {
+            "previous": {
+              "median_ms": 232.948,
+              "peak_kib_median": 4884,
+              "files_read": 1536
+            },
+            "btree": {
+              "median_ms": 116.315,
+              "peak_kib_median": 4964,
+              "files_read": 0
+            }
+          },
+          "samples": [
+            ["previous", 234.04, 4880],
+            ["btree", 114.711, 4976],
+            ["btree", 114.973, 5028],
+            ["previous", 237.763, 4948],
+            ["previous", 231.466, 4848],
+            ["btree", 119.706, 5036],
+            ["btree", 124.515, 4952],
+            ["previous", 230.969, 4856],
+            ["previous", 231.856, 4888],
+            ["btree", 116.579, 4904],
+            ["btree", 116.051, 4852],
+            ["previous", 234.883, 4924]
+          ]
+        },
+        {
+          "phase": "edited",
+          "matched_bytes": 786432,
+          "per_tree": [
+            0,
+            0,
+            0,
+            786432
+          ],
+          "tools": {
+            "previous": {
+              "median_ms": 239.773,
+              "peak_kib_median": 5762,
+              "files_read": 1536
+            },
+            "btree": {
+              "median_ms": 139.208,
+              "peak_kib_median": 7170,
+              "files_read": 192
+            }
+          },
+          "samples": [
+            ["previous", 241.005, 5012],
+            ["btree", 140.885, 7048],
+            ["btree", 140.988, 7104],
+            ["previous", 230.459, 6908],
+            ["previous", 248.681, 4904],
+            ["btree", 133.549, 7364],
+            ["btree", 138.498, 7008],
+            ["previous", 238.541, 6820],
+            ["previous", 247.504, 6512],
+            ["btree", 139.918, 7368],
+            ["btree", 136.384, 7236],
+            ["previous", 235.596, 4796]
+          ]
+        }
+      ]
+    }
+  }
+}
