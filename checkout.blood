@@ -103,6 +103,9 @@ priv struct Location {
 priv struct Locations {
     indexed: bool = false
     by_oid: Map<str, Location> = Map.new()
+    requested: str = ""
+    inventory: str = ""
+    moved: Map<str, str> = Map.new()
 }
 
 priv struct Seed {
@@ -234,8 +237,39 @@ priv fn other_path(source: str, oid: str, mut seed: Locations) -> Option<Locatio
             let unique = !seed.by_oid.contains(e.oid)
             let _ = seed.by_oid.insert(e.oid.clone(), Location { path: e.path.clone(), unique })
         }
+        if !seed.requested.is_empty() && rows.len() <= 524288 && rows.ends_with("\0") {
+            seed.inventory = move rows
+        }
     }
     try seed.by_oid.get(oid)
+}
+
+// A directory move plus an edit loses both the full path and the blob
+// ID. Look for a leaf unique in both listings, and never split copies
+// of one new blob that could share a single materialization instead.
+priv fn moved_path(e: Entry, mut locations: Locations) -> str {
+    if !locations.inventory.is_empty() {
+        let targets: Map<str, str> = Map.new()
+        let seen: Set<str> = Set.new()
+        let repeated: Set<str> = Set.new()
+        for row in locations.requested.split("\0") {
+            let .Some(item) = tree_entry(row, e.oid.len()) else { continue }
+            if !seen.insert(item.oid.clone()) { let _ = repeated.insert(item.oid.clone()) }
+            let leaf = std.path.file_name(item.path) ?? ""
+            let id = if targets.contains(leaf) { "" } else { item.oid.clone() }
+            let _ = targets.insert(leaf, id)
+        }
+        for row in locations.inventory.split("\0") {
+            let .Some(item) = parse_entry(row, false) else { continue }
+            let id = targets.get(std.path.file_name(item.path) ?? "") ?? ""
+            if id.is_empty() || repeated.contains(id) { continue }
+            let path = if locations.moved.contains(id) { "" } else { item.path.clone() }
+            let _ = locations.moved.insert(id, path)
+        }
+        locations.requested = ""
+        locations.inventory = ""
+    }
+    locations.moved.get(e.oid) ?? ""
 }
 
 // A sparse caller often lacks every path in a newly requested cone.
@@ -635,6 +669,16 @@ priv fn plan_jobs(source: str, state: str, batch: Vec<Entry>, renames: bool, mut
             if !renames { return [] }
             path = if hint is .Some(found) { found.path.clone() } else { "" }
             if !path.is_empty() && path != e.path { size = file_size(source, path) }
+            if hint.is_none() && e.blob_size >= 4096 && e.blob_size <= 134217728 {
+                let relocated = moved_path(e, mut seed.locations)
+                if !relocated.is_empty() && relocated != e.path {
+                    let bytes = regular_size(source, relocated)
+                    if patchable(bytes, e.blob_size) && bytes <= e.blob_size * 2 && e.blob_size <= bytes * 2 {
+                        path = relocated
+                        size = .Some(bytes)
+                    }
+                }
+            }
             if size.is_none() {
                 if !seed.cones.is_empty() {
                     seed.primary = primary_files(source, state, seed.cones) ?? PrimaryFiles {}
@@ -650,8 +694,8 @@ priv fn plan_jobs(source: str, state: str, batch: Vec<Entry>, renames: bool, mut
         let name = "candidate-$i"
         let temp = std.path.join(state, name)
         let mode: u16 = if e.executable { 0o777 } else { 0o666 }
-        let direct = !primary && seed.prechecked && !seed.auto && !seed.native_crlf && path == e.path &&
-            patchable(size ?? 0, e.blob_size) && (size != .Some(e.blob_size) ||
+        let direct = !primary && seed.prechecked && !seed.auto && !seed.native_crlf &&
+            patchable(size ?? 0, e.blob_size) && ((path == e.path && size != .Some(e.blob_size)) ||
             (seed.revision && hint.is_none()))
         let from = if primary { std.path.join(seed.primary.root, path) } else { std.path.join(source, path) }
         jobs.push(CloneJob { index: i, from, temp, name, bytes: size ?? 0,
@@ -1141,6 +1185,9 @@ priv fn populate(source: str, dest: str, state: str, volume: i32, plan: Prepared
     seed.unsized = !use_tree && !cfg.sparse && opt.cones.is_empty()
     if volume == 2 && (cfg.sparse || !opt.cones.is_empty()) { seed.sparse_tip = oid.clone() }
     seed.prechecked = use_tree && plan.rules.is_some()
+    if seed.revision && seed.prechecked && seed.raw && !cfg.auto && !cfg.native_crlf && plan.rules == .Some("") {
+        seed.locations.requested = plan.tree.clone() ?? ""
+    }
     let listing: Vec<str> = ["ls-files", "-stz"]
     if with_eol { listing.push("--eol") }
     let compact_cones = if opt.cones.is_empty() { opt.linked && cfg.sparse } else { opt.compact_index }
