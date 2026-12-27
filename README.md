@@ -121,6 +121,7 @@ Separate [four-round storage run](bench/linux-btrfs.json), timed to command exit
 
 - `wt add` runs a full Git checkout, then shares matching blocks. `add --linked` shares from the start.
 - **Renames:** 16 MiB moved to new paths, **0 B** of exclusive file data in both clone-first modes.
+- **No source files to clone?** A branch added the same 1 MiB file in 16 places. Bloodtrees stored [one copy across 16 independently editable files](bench/README.md#repeated-files-on-a-new-branch). Git used 16 MiB and finished sooner.
 - **Different revisions:** two files differed by 260 KiB. Git allocated 2 MiB; both clone-first modes used **260 KiB**. In a [separate test with 64 scattered edits](bench/README.md#scattered-edits), the older version of a 16 MiB file used **256 KiB** with btree versus 16 MiB with Git and git twig. Git was faster.
 - **Files that grew or shrank:** streaming avoided writing a full 16 MiB file before sharing it. Linux counted **98% fewer output blocks** than the previous build. On a clean 32 MiB file, peak memory for the largest process fell from 36.1 to 5.8 MiB. [All 144 runs](bench/README.md#streaming-large-files)
 - **Small files with new headers:** 128 files gained a 4 KiB header each. Checking out the old revision went from **4 MiB private to 0 B** and from **124 ms to 56 ms** through first status. Four-worker Git took 35 ms and wrote the full 4 MiB. [All 108 checkouts](bench/README.md#small-files-with-changed-blocks)

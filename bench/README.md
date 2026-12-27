@@ -411,6 +411,33 @@ python3 -B bench/stream.py ./bloodtrees --parent /path/on/btrfs \
   --baseline "$prior/bloodtrees" --moves --retire > local-moves.json
 ```
 
+### Repeated files on a new branch
+
+[90 checkouts](twins.json) · [Harness](stream.py) · [Failure and isolation tests](../tests/twins.py) · [Previous build](https://github.com/hffmnnj/bloodtrees/tree/6d18d5785f37703b15364cca30e9fe08ec1f2960)
+
+The starting commit has **no working files**. The requested revision adds one or more files under several names, as when each package ships a copy of the same asset. There’s nothing in the original checkout to clone. Git writes the first instance of each missing blob and Bloodtrees clones it for the other paths. Each gets its own inode and executable bit.
+
+| New files | Previous and Git | New btree | Previous ready | New ready | Git ready |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 2 copies of one 4 MiB file | 8 MiB | **4 MiB** | 141.47 ms | 192.46 ms | 67.61 ms |
+| 16 copies of one 1 MiB file | 16 MiB | **1 MiB** | 202.57 ms | 125.40 ms | 81.30 ms |
+| 8 bundles of 8 × 256 KiB | 16 MiB | **2 MiB** | 210.15 ms | 129.01 ms | 83.98 ms |
+| 64 pairs of 64 KiB | 8 MiB | **4 MiB** | 127.33 ms | 108.47 ms | 51.56 ms |
+| 64 different 128 KiB files | 8 MiB | 8 MiB | 123.54 ms | 66.12 ms | 49.31 ms |
+
+**Why count the union?** Per-file exclusive data added up to zero for the 16 copies. The files still needed one 1 MiB allocation. We counted that allocation once using FIEMAP on Linux Btrfs, excluding Git state and filesystem metadata. All six rounds agreed on the union for every tool and input. Changing one copy didn’t change its siblings in the isolation test.
+
+Ready includes the first status. These are medians of fresh processes in all six orders, with four Git checkout workers and a threshold of 16 files. The new build took **15–46% less time on four inputs** than the previous build. Even the all-different control benefited from checking working files in one Git refresh instead of a second scan. Four-worker Git won all five timings.
+
+**The 4 MiB pair took 36% longer than before.** Creation alone ranged from 114 to 329 ms. A clone of a freshly written file can [wait on writeback](#where-did-the-554-ms-creation-spike-come-from). We kept all six samples. Median peak single-process RSS fell from 13,754 to 9,424 KiB on this pair, but increased from 5,874 to 6,072 KiB on the 64 smaller pairs.
+
+This path requires a full clone-first checkout, files over 2 KiB, and a bounded attribute check without checkout conversion. It works across staging batches. Every clone is hashed before publication. Git checks the finished working files, including the first copy. A denied clone falls back to Git; a collision or a changed first copy prevents a successful handoff. `--copy` still writes independent data.
+
+```sh
+python3 -B bench/stream.py ./bloodtrees --parent /path/on/btrfs \
+  --baseline "$prior/bloodtrees" --twins --retire > local-twins.json
+```
+
 ## Estimate savings
 
 `btree space` uses the same comparisons as `compact --pool` with changes disabled. The primary supplies tracked files. Linked checkouts are processed in sorted path order and can supply blocks to later checkouts. `--include-ignored` adds three separate comparisons, one per output category. No match crosses a repository or category boundary.

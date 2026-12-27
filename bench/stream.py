@@ -144,12 +144,25 @@ def moves():
         yield name, [("image.bin", body, donor)]
 
 
+def twins():
+    # Every path is new to the checkout. Include a control with no
+    # repeated objects and groups interleaved in Git tree order.
+    for tag, groups, copies, size in (("pair", 1, 2, 4 << 20), ("fanout", 1, 16, 1 << 20),
+                                      ("bundles", 8, 8, 256 << 10), ("pairs", 64, 2, 64 << 10),
+                                      ("unique", 64, 1, 128 << 10)):
+        contents = [payload((tag, i), size) for i in range(groups)]
+        yield tag, [(f"copy-{j:03}/data-{i:03}", data, None)
+                    for j in range(copies) for i, data in enumerate(contents)]
+
+
 def fixture(root, tag, files):
     src = root / f"{tag}-source"
     run(root, "git", "init", "-q", "-b", "bench", src)
     targets, donors = {}, {}
     for name, target, donor in files:
-        targets[name], donors[name] = target, donor
+        targets[name] = target
+        if donor is not None:
+            donors[name] = donor
 
     def commit(message, data):
         for name, content in data.items():
@@ -157,17 +170,28 @@ def fixture(root, tag, files):
             path.parent.mkdir(exist_ok=True)
             path.write_bytes(content)
         run(src, "git", "add", "--", ".")
+        flags = [] if data else ["--allow-empty"]
         run(src, "git", "-c", "user.name=Benchmark", "-c", "user.email=bench@example.invalid",
-            "commit", "-qm", message)
+            "commit", *flags, "-qm", message)
         return run(src, "git", "rev-parse", "HEAD")
 
-    revision = commit("target", targets)
-    head = revision if targets == donors else commit("donor", donors)
+    if donors:
+        require(donors.keys() == targets.keys(), "mixed donor fixture")
+        revision = commit("target", targets)
+        head = revision if targets == donors else commit("donor", donors)
+    else:
+        head = commit("empty", {})
+        revision = commit("target", targets)
+        require(not run(src, "git", "status", "--porcelain"), "dirty target")
+        run(src, "git", "switch", "-q", "--detach", head)
     info = dict(files=len(targets), target_revision=revision, donor_revision=head,
                 target_bytes=sum(map(len, targets.values())), donor_bytes=sum(map(len, donors.values())))
     current = {name: digest(data) for name, data in donors.items()}
     verify(src, head, current)
-    exclusive([src / name for name in targets])  # Flush each source before its first run.
+    if donors:
+        exclusive([src / name for name in donors])  # Flush each source before its first run.
+    else:
+        info["distinct_bytes"] = sum(map(len, set(targets.values())))
     return src, info, {name: digest(data) for name, data in targets.items()}, current
 
 
@@ -253,16 +277,17 @@ def benchmark(binary, parent, baseline, case, retire):
     if baseline:
         commands["previous"] = [baseline, "add", "--linked"]
     samples, fixtures, medians = [], {}, {}
+    columns = COLUMNS + (["unique_file_bytes"] if case == "twins" else [])
     if case == "native":
         commands["btree"] = [binary, "wt", "add", "--detach"]
         if baseline:
             commands["previous"] = [baseline, "wt", "add", "--detach"]
         cases = dict(rotations())
-    elif case in ("rotations", "pages", "moves", "project"):
+    elif case in ("rotations", "pages", "moves", "twins", "project"):
         commands.pop("git")
         commands["git-4"] = ["git", "-c", "checkout.workers=4", "-c", "checkout.thresholdForParallelism=16",
                              "worktree", "add", "--detach"]
-        source = {"pages": pages, "rotations": rotations, "moves": moves}
+        source = {"pages": pages, "rotations": rotations, "moves": moves, "twins": twins}
         cases = {} if case == "project" else dict(source[case]())
     elif case == "readers":
         cases = dict(many=batch(80, 256 << 10, 80), uneven=uneven(), large=batch(128, 256 << 10, 128))
@@ -282,6 +307,15 @@ def benchmark(binary, parent, baseline, case, retire):
             for tool in order:
                 dest = root / f"{tag}-{i}-{tool}"
                 values = measure(meter, commands[tool], src, dest, info, expected, current, seen)
+                if case == "twins":
+                    from pool import unique
+                    # Per-inode exclusivity can report zero even though a
+                    # complete copy exists. Count the actual union as well.
+                    cost = unique([dest / name for name in expected])
+                    if tool != "previous":
+                        want = info["distinct_bytes"] if tool == "btree" else info["target_bytes"]
+                        require(cost == want, f"{tag} {tool}: expected {want} bytes in union, got {cost}")
+                    values.append(cost)
                 if case in ("rotations", "native") and tool != "previous":
                     private = info["target_bytes"] if tool in ("git", "git-4") else (1 << 20 if tag == "advance" else 0)
                     require(values[-1] == private, f"{tag} {tool}: expected {private} private bytes, got {values[-1]}")
@@ -310,13 +344,13 @@ def benchmark(binary, parent, baseline, case, retire):
         medians[tag] = {}
         for tool in commands:
             rows = [r for r in samples if r[0] == tag and r[2] == tool]
-            medians[tag][tool] = {COLUMNS[k]: round(statistics.median(r[k] for r in rows), 4)
-                                  for k in range(3, len(COLUMNS))}
+            medians[tag][tool] = {columns[k]: round(statistics.median(r[k] for r in rows), 4)
+                                  for k in range(3, len(columns))}
     return dict(host=platform.platform(), filesystem="btrfs", git=run(root, "git", "--version"),
                 arguments={key: [*cmd[1:], "PATH", "REV"] for key, cmd in commands.items()},
                 binary_sha256=digest(binary.read_bytes()).hex(),
                 baseline_sha256=digest(baseline.read_bytes()).hex() if baseline else None,
-                fixtures=fixtures, columns=COLUMNS, medians=medians, samples=samples)
+                fixtures=fixtures, columns=columns, medians=medians, samples=samples)
 
 
 if __name__ == "__main__":
@@ -332,6 +366,7 @@ if __name__ == "__main__":
     cases.add_argument("--pages", dest="case", action="store_const", const="pages", help="8–64 KiB assets with shifted, changed or unrelated pages")
     cases.add_argument("--project", dest="case", action="store_const", const="project", help="three pinned Bloodtrees revisions, requires full history")
     cases.add_argument("--moves", dest="case", action="store_const", const="moves", help="equal-length files with moved sections and controls")
+    cases.add_argument("--twins", dest="case", action="store_const", const="twins", help="repeated blobs with no source files")
     cli.add_argument("--retire", action="store_true", help="retire verified disposable worktrees after measuring")
     args = cli.parse_args()
     baseline = args.baseline.resolve(strict=True) if args.baseline else None
