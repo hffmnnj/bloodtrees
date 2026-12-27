@@ -534,6 +534,37 @@ sudo compsize -xb "${targets[@]}" > "$root/combined-links.txt"
 python3 -B bench/pack_links.py --report "$root" > local-links.json
 ```
 
+### Share compressed segments
+
+[Raw measurements](segments.json) · [Reproduction script](pack_links.py) · [Scope and identity tests](../tests/segments.py) · [Merged extents and staging](../tests/segment_edges.py)
+
+Two builds can differ by a version stamp but still contain megabytes of identical code. `compact --segments` finds matches inside already compressed `target/` and `build/` files. It works on existing outputs and doesn't require a special build command.
+
+We made four new worktrees, built and edited the same Rust project, and kept all four builds in place for the following measurements. A single `compsize -xb` invocation covered all four `target/` directories at each step. These are stored file bytes, not logical file sizes, filesystem metadata or free space.
+
+| Step | Stored bytes | MiB |
+| --- | ---: | ---: |
+| After the rebuild | 335,879,187 | 320.32 |
+| Compress and share whole files | 78,650,387 | 75.01 |
+| Also include complete hard-link pairs | 54,795,283 | 52.26 |
+| Share matching compressed segments | **38,079,507** | **36.32** |
+
+The last step saved **16,715,776 bytes**, another **30.5%**. The total reduction was **88.7%**. All 1,132 output paths retained their contents, inode IDs, link counts, permissions, modification and change times. The harness also checked the index and source edits and ran each executable after each step.
+
+With hard links excluded, the preview found 396 segments in 25 destination files. `--link-pairs` raised that to **443 segments in 29 files**. Preview and apply agreed. The repeat preview found zero more matches. The three previews wrote zero output blocks. In this run the opt-in preview took 84 ms and the apply took 155 ms with a peak single-process RSS of 4,984 KiB.
+
+**What the counters mean.** `segments` counts aligned 128 KiB units. `matched_bytes` is their logical length. Here that was 58,064,896 bytes, not the 16,715,776 bytes saved on disk. `files` counts destinations with at least one match. The CLI never adds this figure to a `space` estimate. Compression, snapshots, existing sharing and other references can all affect actual savings.
+
+**What qualifies.** Each comparison stays on one device, in one repository and within one scope. Only whole compressed units at equal offsets in distinct files qualify. Already shared units have priority as sources, even in a later argument. The scanner fingerprints the contents, compares candidate ranges in full and asks the kernel to compare again under lock. It checks file identity, names, mount IDs, Git classification and index changes. Stop all writers before applying: these checks aren't locks. Completed requests can remain shared after interruption. A repeated pass skips shared units.
+
+To reproduce, run the [pair benchmark](#cargo-hard-link-pairs) through the `combined-links.txt` measurement. Keep `root`, `targets` and the measurements. The reference run used [c89e355](https://github.com/hffmnnj/bloodtrees/tree/c89e35522306781a739f2785ed79d96a4e6ec788) for the two earlier passes. A current build can run all three.
+
+```bash
+python3 -B bench/pack_links.py ./bloodtrees --segments --apply "$root" || exit 1
+sudo compsize -xb "${targets[@]}" > "$root/combined-segments.txt"
+python3 -B bench/pack_links.py --segments --report "$root" > local-segments.json
+```
+
 ### Compression preview cost
 
 [48 samples](pack-scan.json) · [Harness](pack_scan.py)

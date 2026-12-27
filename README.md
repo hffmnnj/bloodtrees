@@ -75,6 +75,8 @@ In an earlier run with 12 of 32 files changed, `btree` was ready in **166 ms wit
 
 That’s **71.2% less file data**, counting the original files too. The measurement counts the union of file extents, not the size of the repository or the change in free disk space. [Reproduce the test](bench/README.md#pool-existing-worktrees)
 
+**Builds can outweigh the source.** Four Cargo debug builds went from **320.32 to 36.32 MiB** on disk, with debug information and incremental caches intact. [How to compress and share builds](#compress-existing-builds)
+
 ### What an edit costs
 
 <picture>
@@ -313,7 +315,7 @@ Pause builds and installs before adding `--apply`. Ignored-file pooling starts a
 
 <picture>
   <source media="(max-width: 600px)" srcset="art/press/builds-tall.svg">
-  <img src="art/press/builds-wide.svg" alt="Plate IV. Four existing Cargo builds: 320.32 MiB, then 114.51 MiB compressed, then 75.01 MiB compressed and shared. On its own scale, one Rust project with serde: 80.08 MiB plain, 24.45 MiB with --zstd, 12.67 MiB with --zstd --lean-cargo.">
+  <img src="art/press/builds-wide.svg" alt="Plate IV. Four Cargo builds: 320.32 MiB after rebuilding, 75.01 MiB after compressing and sharing whole files, 52.26 MiB including hard-link pairs, 36.32 MiB after sharing compressed segments. Total reduction: 88.7%. On a separate scale, one Rust project with serde: 80.08 MiB plain, 24.45 MiB with --zstd, 12.67 MiB with --zstd --lean-cargo.">
 </picture>
 
 ### Compress new builds
@@ -334,7 +336,7 @@ btree status                          # see the policy and logical bytes
 
 ### Compress existing builds
 
-Four worktrees built the same Rust project. They used **320.32 MiB** after an edit and rebuild. Compression alone took that to **114.51 MiB**. Sharing the compressed copies of 54 duplicates took it to **75.01 MiB**. All 1,132 files kept their contents, inodes, permissions and timestamps. [Measurements and replay](bench/README.md#share-compressed-builds)
+**88.7% less file data across four Cargo builds.** We built the same Rust project in four worktrees, edited the source and rebuilt. The four `target/` directories used **320.32 MiB**. Sharing compressed copies of identical files got them to **75.01 MiB**. Including Cargo's hard-link pairs brought that to **52.26 MiB**. Matching parts of different files got it down to **36.32 MiB**. All 1,132 paths kept their contents, inodes, permissions and timestamps. [Measurements and replay](bench/README.md#share-compressed-segments)
 
 ```sh
 # From the primary checkout, with builds stopped
@@ -346,7 +348,7 @@ btree compact --zstd ../review ../feature --apply   # compress outputs
 
 With three older builds, the [new preview](bench/README.md#previewing-the-next-build) took **58 ms instead of 132 ms**. It read 66% fewer bytes and found the same matches. Those timings are for the scan, not the build or the write.
 
-**Cargo left two names for the same file?** An executable and its entry in a build subdirectory can be hard links. The default skips both. In a [four-checkout test](bench/README.md#cargo-hard-link-pairs), compressing eight such files took the builds from **75.00 to 52.25 MiB**, another 30.3% after standard compression. To opt in:
+**Cargo left two names for the same file?** An executable and its entry in a build subdirectory can be hard links. The default skips both. To include [complete pairs](bench/README.md#cargo-hard-link-pairs):
 
 ```sh
 btree space --include-ignored --zstd --link-pairs
@@ -356,14 +358,27 @@ btree compact --zstd ../review --link-pairs --apply
 
 Only pairs with **both names ignored in the same checkout and build scope** qualify. Bloodtrees counts the file once and keeps both names. An edit through either name still changes both, just as before. A tracked name, a link outside the checkout or a third name disqualifies the pair. Ordinary block pooling never includes hard links.
 
+**Different binaries can still have identical sections.** Once the builds are compressed, `--segments` looks for complete 128 KiB regions at the same offset. Btrfs checks the bytes before sharing. No recompilation, new copy or decompression step is needed to run the result.
+
+```sh
+btree compact --segments ../review ../feature --link-pairs
+btree compact --segments ../review ../feature --link-pairs --apply
+```
+
+Omit `--link-pairs` to skip hard links. The preview reports **logical matches**, not space freed. In the four builds above, 55.38 MiB of matches saved 15.94 MiB on disk because the data was already compressed. Keep writers stopped through both passes.
+
 <details>
 <summary>What changes on disk?</summary>
 
 Bloodtrees compresses an unnamed copy-on-write clone, not the original. If an identical compressed output is available, Bloodtrees checks the entire file and Btrfs compares each range again before sharing. Directory settings stay unchanged. Use `add --zstd` or `run --zstd` for future writes.
 
-Requires Linux Btrfs with 4 KiB blocks, `openat2`, unnamed temporary files and `libzstd.so.1`. Files must be fully allocated, writable by their owner and between 128 KiB and 1 GiB. Only private, uncompressed files can change. Existing files with at least half their data compressed can supply blocks, even when already shared. Symlinks, `node_modules`, `.lock` and `.part.bin` files are excluded. Hard links are excluded unless you request `--link-pairs`, which also requires `statx` mount IDs.
+Both passes require Linux Btrfs with 4 KiB blocks and `openat2`. Files must be owned and writable by the caller and between 128 KiB and 1 GiB. Symlinks, `node_modules`, `.lock` and `.part.bin` files are excluded. `--link-pairs` and `--segments` require `statx` mount IDs.
 
-`--apply` rechecks the worktree registrations and Git's ignored-file lists. It stages one file at a time and checks for more than twice that file's size in available space before making a clone. If the kernel only compresses part of the clone, Bloodtrees checks for progress before continuing. On interruption, completed ranges stay compressed. Let pending writes settle before previewing again. Bloodtrees won't recompress files that are already shared or partly compressed.
+`--zstd` also needs unnamed temporary files and `libzstd.so.1`. Only fully allocated, private, uncompressed files can change in this pass. Existing files with at least half their data compressed can supply blocks, even when already shared.
+
+`--segments` shares only private, already-compressed regions. It skips holes, incomplete units and uncompressed data. Regions already shared can supply blocks but are never targets. It can read a large amount of build data. Use it selectively, after compression. Its matches aren't included in `btree space`.
+
+`--apply` rechecks the worktree registrations and Git's ignored-file lists. Compression stages one file at a time and checks for more than twice that file's size in available space before making a clone. If the kernel only compresses part of the clone, Bloodtrees checks for progress before continuing. On interruption, completed ranges stay compressed or shared. Let pending writes settle before previewing again. Bloodtrees won't recompress files that are already shared or partly compressed.
 
 Even a single checkout can benefit. In [four individual runs](bench/README.md#compress-existing-builds), the median `target/` went from 80.08 to 28.63 MiB. On [1,024 distinct outputs](bench/README.md#compression-preview-cost), the read-only preview took 49 ms instead of 92 ms.
 
