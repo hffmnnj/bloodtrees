@@ -242,7 +242,7 @@ priv fn segment_ranges(trees: Vec<PackTree>, files: Vec<SegmentWork>, target: u6
     retry
 }
 
-priv fn segment_recheck(tree: PackTree, common: str) needs { Shell, Extents } fails { Problem, std.sys.IoError } {
+priv fn segment_recheck(tree: PackTree, common: str) needs { Shell, Extents, std.tasks.Tasks } fails { Problem, std.sys.IoError } {
     if tree.items.is_empty() { return }
     if segment_mount(tree.usage.path)? != tree.items[0].plan.stamp[0] {
         fail Problem { message: "checkout mount changed: ${tree.usage.path}" }

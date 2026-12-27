@@ -119,7 +119,7 @@ priv fn collect_tracked(path: str, packet: str, mut listing: Listing)
     }
 }
 
-priv fn pool_index(path: str) -> Vec<Tracked> needs { std.sys.Process, Extents } fails { Problem, std.sys.IoError } {
+priv fn pool_index(path: str) -> Vec<Tracked> needs { std.sys.Process, Extents, std.tasks.Tasks } fails { Problem, std.sys.IoError } {
     let args: Vec<str> = ["--no-optional-locks", "-c", "core.fsmonitor=false", "ls-files", "-stz", "--sparse"]
     let listing = Listing {}
     let pairs = PackPairs {}
@@ -315,7 +315,7 @@ priv fn web_folders() -> Vec<str> {
 // Git can print millions of paths. Drop ineligible files as the listing
 // arrives, but don't use any donor or modify a file until Git succeeds.
 priv fn pool_paths(path: str, scopes: Vec<str>) -> Vec<Vec<InstalledFile>>
-    needs { std.sys.Process, Extents } fails { Problem, std.sys.IoError } {
+    needs { std.sys.Process, Extents, std.tasks.Tasks } fails { Problem, std.sys.IoError } {
     let pairs = PackPairs {}
     pool_entries(path, scopes, 2048, mut pairs)?
 }
@@ -326,12 +326,27 @@ priv struct Listing {
     retained: u64 = 0
 }
 
+priv fn metadata_chunk(path: str, names: str, offsets: [u64; 513], first: u64, end: u64)
+    -> Option<[u64; 512]> needs { Extents } {
+    let stats: [u64; 512] = [0; 512]
+    for i in first..end {
+        let name = names[offsets[i]..offsets[i + 1] - 1]
+        if path.len() + name.len() + 1 < 4096 && relative_name(name) { stats[4 * (i - first)] = 1 }
+    }
+    provide { std.mem.Arena } {
+        let root = std.ffi.CStr.from_str(path) catch { std.Malformed { .. } => return .None }
+        if Extents.file_stats(root, names[offsets[first]..offsets[end]], mut stats[0..4 * (end - first)]) != 1 {
+            return .None
+        }
+    }
+    .Some(stats)
+}
+
 // Borrow a packet of complete records. Validate all paths, even when
 // most are too small to retain. Only selected files need owned strings.
 priv fn collect_listing(path: str, names: str, scopes: Vec<str>, minimum: u64, mut pairs: PackPairs, mut listing: Listing)
-    needs { Extents } fails { Problem } {
+    needs { Extents, std.tasks.Tasks } fails { Problem } {
     let offsets: [u64; 513] = [0; 513]
-    let stats: [u64; 2048] = [0; 2048]
     let at: u64 = 0
     while at < names.len() {
         let count: u64 = 0
@@ -341,22 +356,21 @@ priv fn collect_listing(path: str, names: str, scopes: Vec<str>, minimum: u64, m
             if end == at || end - at > 65536 || end == names.len() {
                 fail Problem { message: "invalid git ls-files record" }
             }
-            let valid = path.len() + end - at + 1 < 4096 && relative_name(names[at..end])
-            stats[4 * count] = if valid { 1 } else { 0 }
             count += 1
             at = end + 1
             offsets[count] = at
         }
-        provide { std.mem.Arena } {
-            let root = std.ffi.CStr.from_str(path) catch { std.Malformed { .. } => fail Problem { message: "invalid worktree path" } }
-            if Extents.file_stats(root, names[offsets[0]..at], mut stats[0..4 * count]) != 1 {
-                fail Problem { message: "cannot inspect ignored entries in $path" }
-            }
-        }
+        // Keep adjacent paths together for parent descriptor reuse, but
+        // allow several independent directory walks on a cold checkout.
+        let chunks = std.tasks.for_n_bounded((count + 127) / 128, 4, |j: u64| -> Option<[u64; 512]> {
+            metadata_chunk(path, names, offsets, j * 128, std.num.min((j + 1) * 128, count))
+        })
         for i in 0..count {
-            let size = stats[4 * i]
-            let inode = stats[4 * i + 2]
-            let links = stats[4 * i + 3]
+            let .Some(stats) = chunks[i / 128] else { fail Problem { message: "cannot inspect ignored entries in $path" } }
+            let slot = 4 * (i % 128)
+            let size = stats[slot]
+            let inode = stats[slot + 2]
+            let links = stats[slot + 3]
             if size < minimum || inode == 0 { continue }
             let pair = pairs.enabled && links == 2 && pack_size(size, pairs.minimum)
             if !pair && links != 1 { continue }
@@ -366,7 +380,7 @@ priv fn collect_listing(path: str, names: str, scopes: Vec<str>, minimum: u64, m
                 if pair && (scopes[scope] == "node_modules" || scopes[scope] == "web") { break }
                 listing.retained += name.len() + 1
                 if listing.retained > 134217728 { fail Problem { message: "eligible ignored paths exceeded 128 MiB" } }
-                let file = InstalledFile { path: name.clone(), dev: stats[4 * i + 1], inode, size }
+                let file = InstalledFile { path: name.clone(), dev: stats[slot + 1], inode, size }
                 if pair { collect_pair(path, scope, file, mut pairs)? }
                 else { listing.groups[scope].push(move file) }
                 break
@@ -376,7 +390,7 @@ priv fn collect_listing(path: str, names: str, scopes: Vec<str>, minimum: u64, m
 }
 
 priv fn pool_entries(path: str, scopes: Vec<str>, minimum: u64, mut pairs: PackPairs) -> Vec<Vec<InstalledFile>>
-    needs { std.sys.Process, Extents } fails { Problem, std.sys.IoError } {
+    needs { std.sys.Process, Extents, std.tasks.Tasks } fails { Problem, std.sys.IoError } {
     let args: Vec<str> = ["--no-optional-locks", "-c", "core.fsmonitor=false", "ls-files",
                           "-z", "--others", "--ignored", "--exclude-standard", "--"]
     let listing = Listing {}
@@ -393,12 +407,14 @@ priv fn pool_entries(path: str, scopes: Vec<str>, minimum: u64, mut pairs: PackP
 // An empty scope list selects tracked records, never an ignored group.
 // Do not expose any candidate to the pool until Git exits successfully.
 priv fn read_listing(path: str, args: Vec<str>, scopes: Vec<str>, minimum: u64, mut pairs: PackPairs, mut listing: Listing)
-    needs { std.sys.Process, Extents } fails { Problem, std.sys.IoError } {
+    needs { std.sys.Process, Extents, std.tasks.Tasks } fails { Problem, std.sys.IoError } {
     let child = git_reader(path, args)?
     {
         errdefer child.abort()
         let buf = std.bytes.Bytes.with_capacity(65536)
-        while child.read_some(mut buf)? > 0 {
+        loop {
+            let done = child.read_some(mut buf)? == 0
+            if !done && !scopes.is_empty() && buf.len() < 65536 { continue }
             if std.bytes.rfind_byte(buf.view_of(), 0) is .Some(last) {
                 let packet = std.text.from_utf8_slice(buf.view_range(0, last + 1)) catch {
                     std.Malformed { .. } => fail Problem { message: "expected UTF-8 paths from git ls-files" }
@@ -408,6 +424,7 @@ priv fn read_listing(path: str, args: Vec<str>, scopes: Vec<str>, minimum: u64, 
                 buf.consume(last + 1)
             }
             if buf.len() > 65536 { fail Problem { message: "oversized git ls-files record" } }
+            if done { break }
         }
         if !buf.is_empty() { fail Problem { message: "incomplete git ls-files record" } }
     }
@@ -435,6 +452,12 @@ priv fn cache_key(st: InstalledFile, root: str) -> str {
     "${st.dev}:cache:$root/$crate/$leaf"
 }
 
+priv fn defer_size(scope: str, size: u64) -> bool {
+    // Preserve the sampled mapping order in dense installs, where most
+    // small dependencies repeat and deferring them buys little.
+    scope != "node_modules" || size >= 262144
+}
+
 // Read metadata up front, but only read primary contents when a selected
 // checkout has a candidate. There are no working targets in this pass.
 priv fn ignored_sources(base: str, rows: Vec<InstalledFile>, scope: str, mut sources: Versions) {
@@ -454,7 +477,7 @@ priv fn ignored_sources(base: str, rows: Vec<InstalledFile>, scope: str, mut sou
         let size = FileSize { dev: st.dev, size: st.size }
         let name = Leaf { group: size, name: std.path.file_name(st.path) ?? "" }
         if !sources.primary_names.contains(name) { let _ = sources.primary_names.insert(name, file.path.clone()) }
-        if st.size >= 262144 { let _ = sources.repeated.insert(size) }
+        if defer_size(scope, st.size) { let _ = sources.repeated.insert(size) }
         defer_donor(size, file, mut sources)
     }
 }
@@ -477,24 +500,22 @@ priv fn pool_ignored(path: str, rows: Vec<InstalledFile>, scope: str, mut source
             }
         }
         // Both ordinary matching keys require the same device and size.
-        // Defer large reads until a second candidate exists. The first
+        // Defer reads until a second candidate exists. The first
         // file is still the donor, even if it came from an earlier tree.
-        if st.size >= 262144 {
-            let size = FileSize { dev: st.dev, size: st.size }
-            if !sources.repeated.contains(size) {
-                let .Some(first) = sources.pending.remove(size) else {
-                    // Only the first of a size has no equal-length donor.
-                    // A narrow bucket avoids reading unrelated large builds.
-                    if scope == "target" {
-                        let key = library_key(st)
-                        if !key.is_empty() { variant(file, key, mut sources, apply, mut result) }
-                    }
-                    let _ = sources.pending.insert(size, move file)
-                    continue
+        let size = FileSize { dev: st.dev, size: st.size }
+        if defer_size(scope, st.size) && !sources.repeated.contains(size) {
+            let .Some(first) = sources.pending.remove(size) else {
+                // Only the first of a size has no equal-length donor.
+                // A narrow bucket avoids reading unrelated large builds.
+                if scope == "target" {
+                    let key = library_key(st)
+                    if !key.is_empty() { variant(file, key, mut sources, apply, mut result) }
                 }
-                let _ = sources.repeated.insert(size)
-                files.push(first)
+                let _ = sources.pending.insert(size, move file)
+                continue
             }
+            let _ = sources.repeated.insert(size)
+            files.push(first)
         }
         files.push(move file)
         if files.len() >= 128 {
@@ -555,7 +576,7 @@ priv struct Pool {
 }
 
 priv fn start_pool(base: str, scope: str) -> Pool
-    needs { std.sys.Process, Extents } fails { Problem, std.sys.IoError } {
+    needs { std.sys.Process, Extents, std.tasks.Tasks } fails { Problem, std.sys.IoError } {
     let pool = Pool { scope: scope.clone() }
     if !scope.is_empty() { return pool }
     for e in pool_index(base)? {

@@ -171,6 +171,20 @@ priv struct PackItem {
     twin: PackTwin = PackTwin {}
     scope: u64
     plan: PackPlan
+    last_hint: bool = false
+}
+
+// Zero selects a size-only entry. Content hints are nonnegative i64s,
+// so even a hint of zero has a distinct, lossless key.
+@derive(Copy, Eq, Hash)
+priv struct PackKey { scope: u64, dev: u64, size: u64, hint: u64 = 0 }
+
+priv fn pack_key(item: PackItem) -> PackKey {
+    PackKey { scope: item.scope, dev: item.file.dev, size: item.file.size }
+}
+
+priv fn pack_content(size: PackKey, hint: u64) -> PackKey {
+    PackKey { scope: size.scope, dev: size.dev, size: size.size, hint: hint + 1 }
 }
 
 @derive(Copy, Eq)
@@ -191,9 +205,6 @@ priv struct PackRun {
     kind: PackKind = .Builds
     pairs: bool = false
     minimum: u64 = PACK_MIN
-    // One possible destination per size; inode zero marks multiple
-    // destinations that need the full content-hint lookup.
-    first: Map<str, PackPeer> = Map.new()
     failed: bool = false
 }
 
@@ -205,19 +216,19 @@ priv fn pack_groups(kind: PackKind) -> Vec<str> {
     }
 }
 
-priv fn pack_tree(path: str, common: str, mut run: PackRun) -> PackTree
+priv fn pack_tree(path: str, common: str, run: PackRun) -> PackTree
     needs { Shell, Extents, std.tasks.Tasks } fails { Problem, std.sys.IoError } {
     let pairs = PackPairs { enabled: run.pairs, minimum: run.minimum }
     let rows = pool_entries(path, pack_groups(run.kind), run.minimum, mut pairs)?
     pool_member(path, common)?
     include_pairs(path, mut rows, mut pairs)?
-    pack_rows(path, rows, 0, pairs.twins, mut run)
+    pack_rows(path, rows, 0, pairs.twins, run)
 }
 
 // A combined survey already collected the groups in one Git walk.
 // Keep each pass's donors and scope numbers local to that pass.
 priv fn pack_rows(path: str, rows: Vec<Vec<InstalledFile>>, start: u64, twins: Map<str, PackTwin>,
-                  mut run: PackRun) -> PackTree needs { Extents, std.tasks.Tasks } {
+                  run: PackRun) -> PackTree needs { Extents, std.tasks.Tasks } {
     let tree = PackTree { usage: PackUsage { path: path.clone() }, pairs: !twins.is_empty(),
                           minimum: run.minimum, kind: run.kind, owner: run.trees.len() }
     let end = start + pack_groups(run.kind).len()
@@ -229,11 +240,11 @@ priv fn pack_rows(path: str, rows: Vec<Vec<InstalledFile>>, start: u64, twins: M
             if run.kind == .Dependencies && (group[i].path.ends_with(".lock") || group[i].path.ends_with(".part.bin")) { continue }
             batch.push(i)
             if batch.len() == 256 {
-                pack_batch(path, group, scope - start, batch, twins, mut run, mut tree)
+                pack_batch(path, group, scope - start, batch, twins, mut tree)
                 batch.clear()
             }
         }
-        if !batch.is_empty() { pack_batch(path, group, scope - start, batch, twins, mut run, mut tree) }
+        if !batch.is_empty() { pack_batch(path, group, scope - start, batch, twins, mut tree) }
     }
     tree
 }
@@ -244,7 +255,7 @@ priv fn twin_of(twins: Map<str, PackTwin>, path: str) -> PackTwin {
 }
 
 priv fn pack_batch(path: str, group: Vec<InstalledFile>, scope: u64, batch: Vec<u64>, twins: Map<str, PackTwin>,
-                   mut run: PackRun, mut tree: PackTree) needs { Extents, std.tasks.Tasks } {
+                   mut tree: PackTree) needs { Extents, std.tasks.Tasks } {
     let estimates = std.tasks.for_n_bounded(batch.len(), 4, |i: u64| -> PackPlan {
         let file = group[batch[i]]
         // For dense folders of small files avoid a second open per file.
@@ -267,27 +278,48 @@ priv fn pack_batch(path: str, group: Vec<InstalledFile>, scope: u64, batch: Vec<
             tree.previous.push(PackItem { file: file.clone(), scope, plan, twin })
             continue
         }
-        let key = "$scope:${file.dev}:${file.size}"
-        if run.first.lookup(key) is .Some(prior) {
-            if prior.inode != 0 { let _ = run.first.insert(key, PackPeer {}) }
-        } else {
-            let _ = run.first.insert(key, PackPeer { path: std.path.join(path, file.path), twin: twin.clone(), inode: file.inode, stamp: plan.stamp })
-        }
         tree.items.push(PackItem { file: file.clone(), scope, plan, twin })
     }
+}
+
+// Fresh builds have no compressed donors. Only index targets whose
+// size occurs in the donor list. Inode zero marks multiple targets.
+priv fn pack_targets(trees: Vec<PackTree>) -> Map<PackKey, PackPeer> {
+    let wanted: Set<PackKey> = Set.new()
+    for tree in trees {
+        for item in tree.previous {
+            let _ = wanted.insert(pack_key(item))
+        }
+    }
+    let first: Map<PackKey, PackPeer> = Map.new()
+    if wanted.is_empty() { return first }
+    for tree in trees {
+        for item in tree.items {
+            let file = item.file
+            let key = pack_key(item)
+            if !wanted.contains(key) { continue }
+            if first.lookup(key) is .Some(prior) {
+                if prior.inode != 0 { let _ = first.insert(key, PackPeer {}) }
+            } else {
+                let _ = first.insert(key, PackPeer { path: std.path.join(tree.usage.path, file.path),
+                    twin: item.twin.clone(), inode: file.inode, stamp: item.plan.stamp })
+            }
+        }
+    }
+    first
 }
 
 // With a single destination of a given size, try previous outputs until
 // one matches. Keep different sizes parallel. For multiple destinations
 // use content hints instead of comparing every pair.
-priv fn pack_previous(mut tree: PackTree, first: Map<str, PackPeer>, mut peers: Map<str, PackPeer>)
+priv fn pack_previous(mut tree: PackTree, first: Map<PackKey, PackPeer>, mut peers: Map<PackKey, PackPeer>)
     needs { Extents, std.tasks.Tasks } fails { Problem } {
     let path = tree.usage.path
     let pending: Vec<PackItem> = []
     let jobs: Vec<Vec<u64>> = []
-    let index: Map<str, u64> = Map.new()
+    let index: Map<PackKey, u64> = Map.new()
     for item in tree.previous {
-        let size = "${item.scope}:${item.file.dev}:${item.file.size}"
+        let size = pack_key(item)
         if !first.contains(size) || peers.contains(size) { continue }
         let number = index.get(size) ?? jobs.len()
         if number == jobs.len() {
@@ -305,7 +337,7 @@ priv fn pack_previous(mut tree: PackTree, first: Map<str, PackPeer>, mut peers: 
         let group = jobs[i]
         let item = pending[group[0]]
         let file = item.file
-        let target = first.get("${item.scope}:${file.dev}:${file.size}") ?? PackPeer {}
+        let target = first.get(pack_key(item)) ?? PackPeer {}
         if target.inode == 0 {
             return (pack_hint(path, item), group[0])
         }
@@ -326,8 +358,8 @@ priv fn pack_previous(mut tree: PackTree, first: Map<str, PackPeer>, mut peers: 
         let item = pending[j]
         let file = item.file
         if hint == -1 { fail Problem { message: "could not inspect ${file.path}" } }
-        let size = "${item.scope}:${file.dev}:${file.size}"
-        let key = if hint == PACK_EQUAL { size.clone() } else { "$size:$hint" }
+        let size = pack_key(item)
+        let key = if hint == PACK_EQUAL { size } else { pack_content(size, hint.to_u64()) }
         if !peers.contains(key) {
             let _ = peers.insert(key, PackPeer { path: std.path.join(path, file.path), twin: item.twin.clone(),
                                                  inode: file.inode, stamp: item.plan.stamp, owner: tree.owner })
@@ -353,7 +385,7 @@ priv fn check_products(rows: Vec<Vec<InstalledFile>>, items: Vec<PackItem>, twin
     }
 }
 
-priv fn pack_recheck(tree: PackTree, common: str) needs { Shell, Extents } fails { Problem, std.sys.IoError } {
+priv fn pack_recheck(tree: PackTree, common: str) needs { Shell, Extents, std.tasks.Tasks } fails { Problem, std.sys.IoError } {
     let path = tree.usage.path
     let pairs = PackPairs { enabled: tree.pairs, minimum: tree.minimum }
     let rows = pool_entries(path, pack_groups(tree.kind), tree.minimum, mut pairs)?
@@ -383,7 +415,7 @@ priv fn check_build_index(guard: Option<IndexGuard>) needs { std.sys.Fs } fails 
 }
 
 priv fn pack_preflight(tree: PackTree, common: str, later: bool) -> Option<IndexGuard>
-    needs { Shell, Extents } fails { Problem, std.sys.IoError } {
+    needs { Shell, Extents, std.tasks.Tasks } fails { Problem, std.sys.IoError } {
     if tree.items.is_empty() && tree.previous.is_empty() { return .None }
     let guard = build_index(tree.usage.path)?
     // The first destination is rechecked immediately before use.
@@ -391,29 +423,48 @@ priv fn pack_preflight(tree: PackTree, common: str, later: bool) -> Option<Index
     .Some(guard)
 }
 
+// A unique output never needs a full path in the donor table. Walk
+// backwards only after deferred estimates have their final hints.
+// A collision across sizes or scopes can keep a donor alive longer,
+// never suppress one: all lookups still use the complete PackKey.
+priv fn pack_lifetimes(mut trees: Vec<PackTree>) {
+    let seen: Set<u64> = Set.new()
+    let t = trees.len()
+    while t > 0 {
+        t -= 1
+        let i = trees[t].items.len()
+        while i > 0 {
+            i -= 1
+            let plan = trees[t].items[i].plan
+            if plan.savings != 0 { trees[t].items[i].last_hint = seen.insert(plan.stamp[0]) }
+        }
+    }
+}
+
 priv fn pack_publish(common: str, mut run: PackRun, mut report: PackReport)
     needs { Shell, Extents, std.tasks.Tasks } {
-    let peers: Map<str, PackPeer> = Map.new()
+    let peers: Map<PackKey, PackPeer> = Map.new()
     let guards: Vec<Option<IndexGuard>> = []
     let apply = report.apply
-    if !run.first.is_empty() {
+    let targets = for tree in run.trees { if !tree.items.is_empty() { break true } } else { false }
+    if targets {
+        let first = pack_targets(run.trees)
         for tree in mut run.trees {
             if apply && run.failed { break }
-            pack_previous(mut tree, run.first, mut peers) catch {
+            pack_previous(mut tree, first, mut peers) catch {
                 Problem { message } => { tree.usage.unavailable += 1; tree.usage.error = message },
             }
             if tree.usage.unavailable > 0 { run.failed = true }
             if !apply { tree.previous.clear() }
         }
-        run.first = Map.new()
+        first = Map.new()
         // Resolve every deferred estimate before rechecking Git membership
         // and before the first write, including failures in later trees.
         for tree in mut run.trees {
             if apply && run.failed { break }
-            pack_resolve(mut tree, peers, mut run.first)
+            pack_resolve(mut tree, peers, mut first)
             if tree.usage.unavailable > 0 { run.failed = true }
         }
-        run.first = Map.new()
     }
     if apply && !run.failed {
         // Preflight later destinations as well as older donors. If a later
@@ -435,6 +486,7 @@ priv fn pack_publish(common: str, mut run: PackRun, mut report: PackReport)
         for tree in run.trees { record_pack(mut report, tree.usage) }
         return
     }
+    pack_lifetimes(mut run.trees)
     for tree in run.trees {
         let usage = tree.usage.clone()
         pack_items(tree, common, apply, guards, mut peers, mut usage) catch {
@@ -446,13 +498,12 @@ priv fn pack_publish(common: str, mut run: PackRun, mut report: PackReport)
     }
 }
 
-priv fn pack_resolve(mut tree: PackTree, peers: Map<str, PackPeer>, mut first: Map<str, PackPeer>)
+priv fn pack_resolve(mut tree: PackTree, peers: Map<PackKey, PackPeer>, mut first: Map<PackKey, PackPeer>)
     needs { Extents, std.tasks.Tasks } {
     let batch: Vec<u64> = []
     for i in 0..tree.items.len() {
         let item = tree.items[i]
-        let size = "${item.scope}:${item.file.dev}:${item.file.size}"
-        if peers.lookup(size) is .Some(peer) {
+        if !peers.is_empty() && peers.lookup(pack_key(item)) is .Some(peer) {
             tree.items[i].plan = PackPlan { savings: PACK_EQUAL, stamp: item.plan.stamp, compared: peer.inode }
             continue
         }
@@ -466,7 +517,7 @@ priv fn pack_resolve(mut tree: PackTree, peers: Map<str, PackPeer>, mut first: M
     if !batch.is_empty() { pack_estimates(mut tree, mut batch, mut first) }
 }
 
-priv fn pack_estimates(mut tree: PackTree, mut batch: Vec<u64>, mut first: Map<str, PackPeer>)
+priv fn pack_estimates(mut tree: PackTree, mut batch: Vec<u64>, mut first: Map<PackKey, PackPeer>)
     needs { Extents, std.tasks.Tasks } {
     let path = tree.usage.path.clone()
     // Start expensive files first without changing publication order.
@@ -474,7 +525,7 @@ priv fn pack_estimates(mut tree: PackTree, mut batch: Vec<u64>, mut first: Map<s
     let plans = std.tasks.for_n_bounded(batch.len(), 4, |i: u64| -> PackPlan {
         let item = tree.items[batch[i]]
         let file = item.file
-        let probe = pack_probe(path, file, item.twin, first.get("${item.scope}:${file.dev}:${file.size}") ?? PackPeer {})
+        let probe = pack_probe(path, file, item.twin, first.get(pack_key(item)) ?? PackPeer {})
         if probe.savings == PACK_DONOR { return PackPlan { savings: -1 } }
         for j in 1..5 {
             if probe.stamp[j] != item.plan.stamp[j] { return PackPlan { savings: -1 } }
@@ -492,7 +543,7 @@ priv fn pack_estimates(mut tree: PackTree, mut batch: Vec<u64>, mut first: Map<s
             continue
         }
         tree.items[j].plan = plan
-        let size = "${tree.items[j].scope}:${file.dev}:${file.size}"
+        let size = pack_key(tree.items[j])
         if plan.savings > 0 && !first.contains(size) {
             let _ = first.insert(size, PackPeer { path: std.path.join(path, file.path), twin: tree.items[j].twin.clone(),
                                                   inode: file.inode, stamp: plan.stamp })
@@ -500,22 +551,42 @@ priv fn pack_estimates(mut tree: PackTree, mut batch: Vec<u64>, mut first: Map<s
     }
 }
 
+// Preview only: compare against the donors known at the start of a
+// batch. Consume results in order, retrying if a different donor won
+// the same hint in the meantime. Apply always reopens both files.
+priv fn pack_checks(tree: PackTree, start: u64, peers: Map<PackKey, PackPeer>) -> Vec<(u64, i32)>
+    needs { Extents, std.tasks.Tasks } {
+    let count = std.num.min(256u64, tree.items.len() - start)
+    if peers.is_empty() || count < 4 { return [] }
+    std.tasks.for_n_bounded(count, 4, |i: u64| -> (u64, i32) {
+        let item = tree.items[start + i]
+        if item.plan.savings <= 0 { return (0, 0) }
+        let key = pack_content(pack_key(item), item.plan.stamp[0])
+        let .Some(peer) = peers.lookup(key) else { return (0, 0) }
+        (peer.inode, pack_finish(tree.usage.path, item.file, item.twin, item.plan, peer, false))
+    })
+}
+
 priv fn pack_items(tree: PackTree, common: str, apply: bool, guards: Vec<Option<IndexGuard>>,
-                   mut peers: Map<str, PackPeer>, mut usage: PackUsage)
-    needs { Shell, Extents } fails { Problem, std.sys.IoError } {
+                   mut peers: Map<PackKey, PackPeer>, mut usage: PackUsage)
+    needs { Shell, Extents, std.tasks.Tasks } fails { Problem, std.sys.IoError } {
     if tree.items.is_empty() { return }
     let path = usage.path.clone()
     if apply {
         pack_recheck(tree, common)?
         for guard in guards { if guard.is_some() { check_build_index(guard)? } }
     }
-    for item in tree.items {
+    let checks: Vec<(u64, i32)> = []
+    for i in 0..tree.items.len() {
+        if !apply && i % 256 == 0 { checks = pack_checks(tree, i, peers) }
+        let item = tree.items[i]
         let file = item.file
         let plan = item.plan
         if plan.savings == 0 { continue }
-        let size = "${item.scope}:${file.dev}:${file.size}"
-        let key = "$size:${plan.stamp[0]}"
+        let size = pack_key(item)
+        let key = pack_content(size, plan.stamp[0])
         let peer = peers.get(size) ?? peers.get(key) ?? PackPeer {}
+        if item.last_hint && peer.inode != 0 { let _ = peers.remove(key) }
         // The kernel may have declined an earlier plan. Re-estimate this
         // copy only if its identity and timestamps still agree.
         if apply && plan.savings == PACK_EQUAL && peer.inode == 0 {
@@ -527,7 +598,9 @@ priv fn pack_items(tree: PackTree, common: str, apply: bool, guards: Vec<Option<
             check_build_index(guards[tree.owner])?
             if peer.inode != 0 && peer.owner != tree.owner { check_build_index(guards[peer.owner])? }
         }
-        let status = pack_finish(path, file, item.twin, plan, peer, apply)
+        let status = if !checks.is_empty() && peer.inode != 0 && checks[i % 256].0 == peer.inode {
+            checks[i % 256].1
+        } else { pack_finish(path, file, item.twin, plan, peer, apply) }
         if status < 0 {
             usage.unavailable += 1
             let action = if apply { "compress" } else { "inspect" }
@@ -542,9 +615,11 @@ priv fn pack_items(tree: PackTree, common: str, apply: bool, guards: Vec<Option<
                 usage.estimated_savings_bytes += (file.size + 4095) / 4096 * 4096
             } else {
                 usage.estimated_savings_bytes += plan.savings.to_u64()
-                let full = std.path.join(path, file.path)
-                let _ = peers.insert(key, PackPeer { path: full, twin: item.twin.clone(), inode: file.inode,
-                                                    stamp: plan.stamp, owner: tree.owner })
+                if !item.last_hint {
+                    let full = std.path.join(path, file.path)
+                    let _ = peers.insert(key, PackPeer { path: full, twin: item.twin.clone(), inode: file.inode,
+                                                        stamp: plan.stamp, owner: tree.owner })
+                }
             }
         }
     }
@@ -612,7 +687,7 @@ priv fn pack_artifacts(args: Vec<str>) needs { Shell, Extents, std.tasks.Tasks }
     let report = PackReport { apply }
     let run = PackRun { pairs, minimum, kind }
     for path in targets {
-        let tree = pack_tree(path, entry.common, mut run) catch {
+        let tree = pack_tree(path, entry.common, run) catch {
             Problem { message } => PackTree { usage: PackUsage { path: path.clone(), unavailable: 1, error: message } },
             std.sys.IoError { path: item, kind } => PackTree { usage: PackUsage { path: path.clone(), unavailable: 1, error: "$item ($kind)" } },
         }

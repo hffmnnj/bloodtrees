@@ -173,14 +173,14 @@ priv fn survey_tree(primary: str, common: str, mut tree: TreeUsage, mut tracked:
     }
     if pack.enabled {
         include_pairs(path, mut rows, mut pairs)?
-        let batch = pack_rows(path, rows, 1, pairs.twins, mut pack.run)
+        let batch = pack_rows(path, rows, 1, pairs.twins, pack.run)
         pack.run.trees.push(move batch)
         if pack.dependencies {
-            let packages = pack_rows(path, rows, 0, Map.new(), mut pack.packages)
+            let packages = pack_rows(path, rows, 0, Map.new(), pack.packages)
             pack.packages.trees.push(move packages)
         }
         if pack.web {
-            let assets = pack_rows(path, rows, 3, Map.new(), mut pack.assets)
+            let assets = pack_rows(path, rows, 3, Map.new(), pack.assets)
             pack.assets.trees.push(move assets)
         }
     }
@@ -197,6 +197,16 @@ priv fn survey_repo(common: str, scopes: Vec<str>, from_primary: bool, mut repo:
     pack.run = PackRun { minimum: pack.minimum }
     if pack.dependencies { pack.packages = PackRun { minimum: pack.minimum, kind: .Dependencies } }
     if pack.web { pack.assets = PackRun { minimum: pack.minimum, kind: .Web } }
+    survey_files(common, scopes, from_primary, mut repo, mut pack)?
+    if pack.enabled { pack_publish(common, mut pack.run, mut pack.report) }
+    if pack.dependencies { pack_publish(common, mut pack.packages, mut pack.package_report) }
+    if pack.web { pack_publish(common, mut pack.assets, mut pack.asset_report) }
+}
+
+// Drop tracked and ignored donor tables before resolving compressed
+// peers. Neither the lookup keys nor the stored paths are needed then.
+priv fn survey_files(common: str, scopes: Vec<str>, from_primary: bool, mut repo: RepoUsage, mut pack: PackSurvey)
+    needs { Shell, Extents, std.tasks.Tasks } fails { Problem, std.sys.IoError } {
     let tracked = start_pool(repo.primary, "")?
     let versions: Vec<Versions> = []
     for _ in scopes { versions.push(Versions {}) }
@@ -217,9 +227,6 @@ priv fn survey_repo(common: str, scopes: Vec<str>, from_primary: bool, mut repo:
         }
         repo.matched_bytes += tree.matched_bytes
     }
-    if pack.enabled { pack_publish(common, mut pack.run, mut pack.report) }
-    if pack.dependencies { pack_publish(common, mut pack.packages, mut pack.package_report) }
-    if pack.web { pack_publish(common, mut pack.assets, mut pack.asset_report) }
 }
 
 priv struct Registry {

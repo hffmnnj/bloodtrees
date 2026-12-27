@@ -13,7 +13,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from pack import (  # noqa: E402
     ENCODED, ENV, MIN, MTIME, PROP, digest, extent_check, fiemap, packed,
-    proc, prop, put, repo, require, run, snapshot,
+    payload, proc, prop, put, repo, require, run, snapshot,
 )
 from pack_peers import require_shared, shared_bytes  # noqa: E402
 from space_zstd import assembled, compact_preview, must_json  # noqa: E402
@@ -71,6 +71,48 @@ def rolling_batch(binary, root, primary):
     extent_check(absent, 6 * MIN, True)
     require(not any(shared_bytes(absent, path) for path in miss), "shared a decoy")
     require(counts(apply(binary, primary, trees)) == (17, 0, 0, 0, 0), "second pass was not empty")
+
+
+def batch_edges(binary, root, primary):
+    """Across 128-name stat chunks, 256-result comparisons and multiple trees."""
+    a, b, old = trees = [root / f"batch-{i}" for i in range(3)]
+    for tree in trees:
+        run(primary, "git", "worktree", "add", "-q", "--detach", tree)
+    first = {}
+    saved = {}
+
+    def output(tree, i, key):
+        data = payload(key, 1024) * 12
+        path = put(tree, f"build/pkg-{i // 32:02}/{i:04}.ignored", data)
+        extent_check(path, len(data))
+        saved[path] = first.setdefault(key, path), path.stat().st_ino, digest(data)
+
+    output(old, 0, "prior")
+    require(apply(binary, primary, [old], "--small-files")["files"] == 1, "prior output")
+    keys = list(range(521))
+    for i in (0, 127, 255, 256, 511, 520):
+        keys[i] = "prior"
+    keys[257] = keys[256] = "new"
+    keys[513] = keys[128]
+    for i, key in enumerate(keys):
+        output(a, i, key)
+    for i, key in enumerate(("prior", "new", keys[128], keys[512], keys[519], "only-here")):
+        output(b, i, key)
+    before = snapshot(root, trees, [primary])
+    plan = compact_preview(binary, primary, trees, "--small-files")
+    projected = must_json(binary, primary, "space", "--include-ignored", "--zstd", "--small-files",
+                          "--under", a, "--under", b, "--under", old, "--json")
+    require(projected["complete"] and projected["compression"] == plan, projected)
+    require(plan["files"] == len(saved) - 1 and plan["reused_files"] == len(saved) - len(first), plan)
+    require([r["reused_files"] for r in plan["worktrees"]] == [7, 5, 0], plan)
+    require(before == snapshot(root, trees, [primary]), "batch preview mutated fixture")
+    require(apply(binary, primary, trees, "--small-files") == dict(plan, apply=True), "batch divergence")
+    require(before[1:] == snapshot(root, trees, [primary])[1:], "batch Git state changed")
+    for path, (source, inode, content) in saved.items():
+        require(path.stat().st_ino == inode and digest(path.read_bytes()) == content, path)
+        if path != source:
+            require_shared(path, source, path.stat().st_size)
+    require(not compact_preview(binary, primary, trees, "--small-files")["files"], "repeat batch")
 
 
 def late_add(binary, root, primary, recipient, donor, last, *, dependencies=False, web=False):
@@ -259,6 +301,7 @@ def main(argv):
     require((comp["files"], comp["input_bytes"], comp["reused_files"], comp["reused_bytes"]) == (0, 0, 0, 0), comp)
     require(stray.read_bytes() == priv_d, "unnamed stray changed")
     rolling_batch(binary, root, p1)
+    batch_edges(binary, root, p1)
     late_add(binary, scratch, p1, a, z, u)
     print("ok: new outputs reuse compressed donors from earlier runs, same repo and scope only")
     return 0
