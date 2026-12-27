@@ -438,6 +438,31 @@ python3 -B bench/stream.py ./bloodtrees --parent /path/on/btrfs \
   --baseline "$prior/bloodtrees" --twins --retire > local-twins.json
 ```
 
+### Sharing new files after Git checks them out
+
+[90 native checkouts](native-twins.json) · [Harness](stream.py) · [Editor and hook tests](../tests/tracked_scan.py)
+
+`btree wt add` runs Git first, including hooks. After Git succeeds, an unpaired tracked file can supply matching blocks to other paths with the same Git object ID in that checkout. `compact` does this too when comparing different commits by default. An explicit `--against PATH` still compares corresponding paths only.
+
+| New files | Git and previous `wt` | New `wt` | Previous ready | New ready | Git ready |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 2 copies of one 4 MiB file | 8 MiB | **4 MiB** | 76.69 ms | 96.54 ms | 66.68 ms |
+| 16 copies of one 1 MiB file | 16 MiB | **1 MiB** | 135.57 ms | 198.72 ms | 124.92 ms |
+| 8 bundles of 8 × 256 KiB | 16 MiB | **2 MiB** | 140.75 ms | 272.00 ms | 132.29 ms |
+| 64 pairs of 64 KiB | 8 MiB | **4 MiB** | 88.20 ms | 130.55 ms | 76.48 ms |
+| 64 different 128 KiB files | 8 MiB | 8 MiB | 84.81 ms | 83.77 ms | 72.03 ms |
+
+These are the same inputs and union measurements as [clone-first checkout](#repeated-files-on-a-new-branch), but the comparison is with stock Git, not four-worker Git. Each tool ran six times in all orders. Ready includes the first status. The previous build was [717cbff](https://github.com/hffmnnj/bloodtrees/tree/717cbff92fde286b0442a99f1dbdaea1622079a2).
+
+**This saves space, not initial writes.** On the 16-copy fixture, Git and both wrappers reported 32,864 median output blocks. Git won all five timings. Use `add --linked` when you want to avoid creating extra copies in the first place. Use `wt add` when Git’s own checkout semantics matter.
+
+**Already checked out with Git?** `btree compact --pool PATH` can now find these matches in a single named worktree. On five [existing Git checkouts](tracked.json), the previous scanner found no matches. The new one predicted 4, 15, 14, 4 and 0 MiB in table order. Applying each preview reduced the union by exactly that amount. Repeating each survey found nothing left to share. An unpaired file becomes a read-only source, never a target in the same pass. Dirty files can still share the blocks they have in common.
+
+```sh
+python3 -B bench/stream.py ./bloodtrees --parent /path/on/btrfs \
+  --baseline "$prior/bloodtrees" --native-twins --retire > local-native-twins.json
+```
+
 ## Estimate savings
 
 `btree space` uses the same comparisons as `compact --pool` with changes disabled. The primary supplies tracked files. Linked checkouts are processed in sorted path order and can supply blocks to later checkouts. `--include-ignored` adds three separate comparisons, one per output category. No match crosses a repository or category boundary.
@@ -496,6 +521,29 @@ python3 -B bench/sparse_scan.py ./bloodtrees --baseline "$prior/bloodtrees" \
   --parent /path/on/btrfs > sparse_scan.json
 python3 -B bench/sparse_scan.py ./bloodtrees --projects 4096 \
   --parent /path/on/btrfs > sparse_million.json
+```
+
+### Scanning a full index
+
+[60 timed previews and five existing checkouts](tracked.json) · [Harness](tracked.py) · [Failure tests](../tests/tracked_scan.py) · [Previous build](https://github.com/hffmnnj/bloodtrees/tree/717cbff92fde286b0442a99f1dbdaea1622079a2)
+
+Unlike a sparse index, a full index lists every tracked path, even when most files are missing from disk. Each `btree space --json` command scans a primary checkout and two linked checkouts. Counts below are **per checkout**. The first pass sees private data. The second sees the same files after `compact --pool --apply`.
+
+| Index entries | Present | Pass | Previous | New | Peak process KiB, previous → new |
+| ---: | ---: | --- | ---: | ---: | ---: |
+| 4,096 | 4,096 | First | 268.27 ms | 248.73 ms | 6,516 → 5,730 |
+| 4,096 | 4,096 | Shared | 268.64 ms | 243.67 ms | 6,340 → 5,660 |
+| 131,072 | 512 | First | 770.36 ms | **167.16 ms** | 42,304 → 31,636 |
+| 131,072 | 512 | Shared | 755.38 ms | 169.26 ms | 42,312 → 31,698 |
+| 131,072 | 0 | First | 715.43 ms | **137.19 ms** | 41,974 → 31,708 |
+
+Medians of six runs per build and case, alternating order. Both builds returned identical reports and wrote zero output blocks. The pooled file-data union fell from 48 to 16 MiB on the full checkout and from 6 to 2 MiB on the partial one. Both reductions matched the previews. The empty case measures traversal cost, not a storage saving.
+
+The scanner reads NUL-delimited Git records in batches, checks file identity and retains only eligible paths. It waits for Git to finish successfully before sharing any blocks from that listing. It opens a donor only for a private, eligible extent. In a separate inotify check on the first 512-file primary directory, both builds opened all 512 files on the first pass. After pooling, the previous build still opened 512 and the new build opened **none**.
+
+```sh
+python3 -B bench/tracked.py ./bloodtrees --baseline "$prior/bloodtrees" \
+  --parent /path/on/btrfs > local-tracked.json
 ```
 
 ### Dependency inventories

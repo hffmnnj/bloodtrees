@@ -17,7 +17,7 @@ from run import ENV, digest, payload, require, run
 WIDTH, SIZE = 512, 4096
 
 
-def prepare(root, projects):
+def prepare(root, projects, visible=None):
     src, one, two = (root / name for name in ("source", "one", "two"))
     run(root, "git", "init", "-q", "-b", "main", src)
 
@@ -38,8 +38,15 @@ def prepare(root, projects):
     for target in (src, one, two):
         if target != src:
             run(src, "git", "worktree", "add", "-q", "--detach", "--no-checkout", target, head)
-        run(target, "git", "sparse-checkout", "set", "--cone", "--sparse-index", "--", "app-0000")
-        run(target, "git", "-c", "index.version=4", "read-tree", "-mu", head)
+        if visible is None:
+            run(target, "git", "sparse-checkout", "set", "--cone", "--sparse-index", "--", "app-0000")
+            run(target, "git", "-c", "index.version=4", "read-tree", "-mu", head)
+        else:
+            # A full Git index with tracked paths missing from disk.
+            # Never remove files to set up this measurement.
+            run(target, "git", "-c", "index.version=4", "read-tree", head)
+            for i in range(visible):
+                run(target, "git", "checkout-index", "--", *(f"app-{i:04}/{p.name}" for p in blobs))
     return head, (src, one, two), {p.name: digest(p.read_bytes()) for p in blobs}
 
 

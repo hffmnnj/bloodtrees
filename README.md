@@ -279,6 +279,8 @@ Sparse or conflicted source indexes, active Git operations, submodules, intent-t
 
 On Linux Btrfs, run `btree space` from a primary or linked checkout. It compares the private blocks in your registered worktrees. It never applies changes.
 
+If an index lists more than you have on disk, the scanner discards missing paths as Git lists them. With [131,072 tracked paths and 512 files present](bench/README.md#scanning-a-full-index), the median preview fell from **770 to 167 ms**. With all 4,096 files present in a smaller checkout, it fell from 268 to 249 ms.
+
 ```sh
 btree space                                # tracked files
 btree space --include-ignored              # plus node_modules, target, build
@@ -330,7 +332,7 @@ In the [three-worktree test](#disk-use), the preview predicted 19,054,592 matchi
 
 **At larger scale:** we pooled 423 retained benchmark worktrees in 40 separate repositories. The sum of their measured file extents fell from **6.58 GiB to 1.90 GiB**. All 40 previews matched the reductions, and 70,601 tracked file entries passed the before-and-after checks. [Data and limits](bench/README.md#423-worktrees)
 
-The primary is read-only. Earlier worktrees in the list can supply blocks to later ones. Git object IDs help find renamed files, but the kernel compares the actual bytes before sharing. Files keep their own inodes and edits. A preview estimates matching private blocks, **not guaranteed free space**. Snapshots and partially referenced extents can retain storage.
+The primary is read-only. Earlier worktrees in the list can supply blocks to later ones. If a branch adds the same file under multiple names, [even one worktree can share those copies](bench/README.md#sharing-new-files-after-git-checks-them-out). Git object IDs help find candidates, but the kernel compares the actual bytes before sharing. Files keep their own inodes and edits. A preview estimates matching private blocks, **not guaranteed free space**. Snapshots and partially referenced extents can retain storage.
 
 **Dependencies and builds are opt-in.** The default only checks tracked files. Each of these previews covers a separate set of ignored, untracked files:
 

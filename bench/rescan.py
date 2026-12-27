@@ -16,15 +16,15 @@ from pool import unique
 from run import ENV, digest, inode, payload, require, run, seed
 
 
-def files_read(binary, src, folder):
-    """Count distinct payload names receiving IN_ACCESS in one separate survey."""
+def observed_files(binary, src, folder, event, flags):
+    """Count distinct payload names receiving an inotify event in a separate survey."""
     libc = ctypes.CDLL(None, use_errno=True)
     fd = libc.inotify_init1(os.O_CLOEXEC | os.O_NONBLOCK)
     require(fd >= 0, "inotify unavailable")
     seen = set()
     try:
-        require(libc.inotify_add_watch(fd, os.fsencode(folder), 1) >= 0, "inotify watch failed")
-        require(json.loads(run(src, binary, "space", "--include-ignored", "--json"))["complete"],
+        require(libc.inotify_add_watch(fd, os.fsencode(folder), event) >= 0, "inotify watch failed")
+        require(json.loads(run(src, binary, "space", *flags, "--json"))["complete"],
                 "incomplete access probe")
         while True:
             try:
@@ -35,7 +35,7 @@ def files_read(binary, src, folder):
             while pos < len(raw):
                 _, mask, _, n = struct.unpack_from("iIII", raw, pos)
                 require(not mask & 0x4000, "inotify overflow")
-                if n and mask & 1:
+                if n and mask & event:
                     seen.add(raw[pos+16:pos+16+n].split(b"\0")[0])
                 pos += 16 + n
     finally:
@@ -75,7 +75,7 @@ def measure(meter, tools, src, paths, per_tree, phase):
         rows = [s for s in samples if s[0] == name]
         results[name] = dict(median_ms=round(statistics.median(r[1] for r in rows), 3),
                              peak_kib_median=statistics.median(r[2] for r in rows),
-                             files_read=files_read(binary, src, paths[-1].parent))
+                             files_read=observed_files(binary, src, paths[-1].parent, 1, ["--include-ignored"]))
     require(initial == stamp(paths) and unique(paths) == allocated, "survey changed files")
     return dict(phase=phase, matched_bytes=expected, per_tree=before, tools=results, samples=samples)
 

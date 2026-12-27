@@ -277,12 +277,13 @@ def benchmark(binary, parent, baseline, case, retire):
     if baseline:
         commands["previous"] = [baseline, "add", "--linked"]
     samples, fixtures, medians = [], {}, {}
-    columns = COLUMNS + (["unique_file_bytes"] if case == "twins" else [])
-    if case == "native":
+    repeated = case in ("twins", "native-twins")
+    columns = COLUMNS + (["unique_file_bytes"] if repeated else [])
+    if case in ("native", "native-twins"):
         commands["btree"] = [binary, "wt", "add", "--detach"]
         if baseline:
             commands["previous"] = [baseline, "wt", "add", "--detach"]
-        cases = dict(rotations())
+        cases = dict(twins() if repeated else rotations())
     elif case in ("rotations", "pages", "moves", "twins", "project"):
         commands.pop("git")
         commands["git-4"] = ["git", "-c", "checkout.workers=4", "-c", "checkout.thresholdForParallelism=16",
@@ -307,7 +308,7 @@ def benchmark(binary, parent, baseline, case, retire):
             for tool in order:
                 dest = root / f"{tag}-{i}-{tool}"
                 values = measure(meter, commands[tool], src, dest, info, expected, current, seen)
-                if case == "twins":
+                if repeated:
                     from pool import unique
                     # Per-inode exclusivity can report zero even though a
                     # complete copy exists. Count the actual union as well.
@@ -367,6 +368,7 @@ if __name__ == "__main__":
     cases.add_argument("--project", dest="case", action="store_const", const="project", help="three pinned Bloodtrees revisions, requires full history")
     cases.add_argument("--moves", dest="case", action="store_const", const="moves", help="equal-length files with moved sections and controls")
     cases.add_argument("--twins", dest="case", action="store_const", const="twins", help="repeated blobs with no source files")
+    cases.add_argument("--native-twins", dest="case", action="store_const", const="native-twins", help="same new files via wt add and stock git worktree add")
     cli.add_argument("--retire", action="store_true", help="retire verified disposable worktrees after measuring")
     args = cli.parse_args()
     baseline = args.baseline.resolve(strict=True) if args.baseline else None
