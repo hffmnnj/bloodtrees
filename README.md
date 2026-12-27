@@ -127,7 +127,32 @@ The `target` pass compares Rust incremental caches that grew between builds and 
 
 **Only one extra worktree?** Add `--from-primary` to any ignored-file pass. For example, `btree compact --pool ../review --dependencies --from-primary` checks the primary's installed dependencies for read-only matches. Without the flag, ignored files are compared only within the named worktrees. Tracked files already use the primary.
 
-Pause builds and installs before adding `--apply`. Ignored-file modes start at 2 KiB. Nested paths count once: `node_modules` takes priority over `target`, then `build`. All modes skip symlinks, hard links, inline data, compressed destination mappings and blocks already shared. If a file becomes unavailable, earlier matches may already have been shared.
+Pause builds and installs before adding `--apply`. Ignored-file pooling starts at 2 KiB. Nested paths count once: `node_modules` takes priority over `target`, then `build`. Pooling skips symlinks, hard links, inline data, compressed destination mappings and blocks already shared. If a file becomes unavailable, earlier matches may already have been shared.
+
+### Compress existing builds
+
+Even a unique file can take less space. In [four Cargo builds](bench/README.md#compress-existing-builds), `btree compact --zstd` reduced the median `target/` directory from **80.08 to 28.63 MiB**. The same 283 files kept their bytes, inodes, permissions and timestamps. No rebuild needed.
+
+![Disk usage fell by 64.2% on Linux Btrfs. The height of the wood grain at each end represents the median size on disk.](art/packing.svg)
+
+```sh
+# From the primary checkout, with builds stopped
+btree compact --zstd ../review ../feature           # read-only estimate
+btree compact --zstd ../review ../feature --apply   # compress existing outputs
+```
+
+This scans ignored, untracked `target/` and `build/` files in the named linked worktrees. **Don't add this estimate to the pool estimate for the same files.** You can combine it with tracked-file and dependency savings.
+
+<details>
+<summary>What changes on disk?</summary>
+
+Bloodtrees compresses an unnamed copy-on-write clone, not the original. Btrfs compares every byte before sharing the compressed blocks back. Directory settings stay unchanged. Use `add --zstd` or `run --zstd` for future writes.
+
+Requires Linux Btrfs with 4 KiB blocks, `openat2`, unnamed temporary files and `libzstd.so.1`. Files must be private, uncompressed, fully allocated, writable by their owner and between 128 KiB and 1 GiB. Hard links, symlinks, `node_modules`, `.lock` and `.part.bin` files are excluded.
+
+`--apply` stages one file at a time and checks for more than twice that file's size in available space. The estimate isn't a guarantee. On interruption, completed ranges stay compressed. Run the preview again; partially compressed files are skipped.
+
+</details>
 
 ## Install
 

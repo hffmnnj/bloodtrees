@@ -1,0 +1,181 @@
+#!/usr/bin/env python3
+"""Linux Btrfs: compress existing Cargo outputs, measuring the same tree twice."""
+
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import platform
+import shlex
+import sys
+import tempfile
+
+from compression import project, usage
+from run import ENV, digest, require, run
+
+NAMES = ("one", "two", "three", "four")
+
+
+def fingerprint(tree):
+    out = tree / "target"
+    require(out.is_dir() and out.resolve() == out, "unexpected target directory")
+    index = Path(run(tree, "git", "rev-parse", "--absolute-git-dir")) / "index"
+    fp = hashlib.sha256(index.read_bytes())
+    names = 0
+    for item in sorted(out.rglob("*")):
+        require(not item.is_symlink(), "unexpected symlink in Cargo outputs")
+        if not item.is_file():
+            continue
+        with item.open("rb") as f:
+            os.fsync(f.fileno())
+            info = os.fstat(f.fileno())
+            require("btrfs.compression" not in os.listxattr(f.fileno()), "file property changed")
+            fp.update(
+                str(
+                    (
+                        str(item.relative_to(out)),
+                        info.st_dev,
+                        info.st_ino,
+                        info.st_mode,
+                        info.st_nlink,
+                        info.st_size,
+                        info.st_mtime_ns,
+                        info.st_ctime_ns,
+                    )
+                ).encode()
+            )
+            fp.update(hashlib.file_digest(f, "sha256").digest())
+        names += 1
+    require(run(tree, "git", "status", "--porcelain") == "M src/main.rs", "unexpected edit")
+    require(run(tree, out / "debug/extent-report") == "lib: 8192 B\nsrc: 8192 B", "wrong executable output")
+    return {"sha256": fp.hexdigest(), "names": names}
+
+
+def configure(root):
+    ENV.update(GIT_OPTIONAL_LOCKS="0", XDG_CONFIG_HOME=str(root / "xdg"), TMPDIR=str(root))
+    for key in list(ENV):
+        if key.startswith(("CARGO_PROFILE_", "CARGO_BUILD_", "RUSTC_")) or key in (
+            "CARGO_TARGET_DIR",
+            "CARGO_INCREMENTAL",
+            "CARGO_ENCODED_RUSTFLAGS",
+            "RUSTFLAGS",
+        ):
+            ENV.pop(key)
+
+
+def prepare(parent, binary, deps):
+    require(run(parent, "stat", "-f", "-c", "%T", ".") == "btrfs", "choose a Btrfs parent")
+    root = Path(tempfile.mkdtemp(prefix="bloodtrees-pack-bench-", dir=parent))
+    print("Retained fixture:", root, file=sys.stderr)
+    configure(root)
+    src, body = project(root, deps)
+    (src / ".gitignore").write_text("target/\nbuild/\n")
+    run(src, "git", "add", ".gitignore")
+    run(
+        src,
+        "git",
+        "-c",
+        "user.name=Bench",
+        "-c",
+        "user.email=bench@example.invalid",
+        "commit",
+        "-qm",
+        "Ignore Cargo outputs",
+    )
+    run(
+        root,
+        *shlex.split(os.environ.get("CC", "cc")),
+        "-O2",
+        "-Wall",
+        "-Wextra",
+        "-Werror",
+        Path(__file__).with_name("meter.c").resolve(),
+        "-o",
+        root / "meter",
+    )
+    samples = []
+    for name in NAMES:
+        tree = root / name
+        run(src, "git", "worktree", "add", "-q", "--detach", tree)
+        build = ("cargo", "build", "--frozen", "-q", "-j", "3")
+        run(tree, *build)
+        (tree / "src/main.rs").write_text(body.replace("{size} bytes", "{size} B"))
+        run(tree, *build)
+        samples.append(dict(name=name, **fingerprint(tree)))
+    data = dict(
+        host=platform.platform(),
+        git=run(src, "git", "--version"),
+        cargo=run(src, "cargo", "--version"),
+        rustc=run(src, "rustc", "--version"),
+        binary_sha256=digest(binary.read_bytes()).hex(),
+        fixture=run(src, "git", "rev-parse", "HEAD"),
+        lock_sha256=digest((src / "Cargo.lock").read_bytes()).hex(),
+        serde=deps,
+        samples=samples,
+    )
+    (root / "before.json").write_text(json.dumps(data, indent=2))
+    print(root)
+
+
+def load(root, phase):
+    require(
+        root.name.startswith("bloodtrees-pack-bench-")
+        and root.stat().st_uid == os.getuid()
+        and not root.stat().st_mode & 0o077,
+        "expected private benchmark folder",
+    )
+    configure(root)
+    data = json.loads((root / f"{phase}.json").read_text())
+    require([row["name"] for row in data["samples"]] == list(NAMES), "unexpected worktrees")
+    src = root / "source"
+    require(src.resolve() == src and run(src, "git", "rev-parse", "HEAD") == data["fixture"], "wrong source")
+    require(not run(src, "git", "status", "--porcelain"), "primary changed")
+    for row in data["samples"]:
+        tree = root / row["name"]
+        require(tree.resolve() == tree and fingerprint(tree)["sha256"] == row["sha256"], "output changed")
+        row[phase] = usage(root / f"{row['name']}-{phase}.txt", phase == "after")
+    return data
+
+
+def measure(root, binary):
+    data = load(root, "before")
+    require(not (root / "after.json").exists(), "already measured")
+    require(digest(binary.read_bytes()).hex() == data["binary_sha256"], "binary changed")
+    for row in data["samples"]:
+        tree = root / row["name"]
+        for step in ("preview", "apply", "repeat"):
+            args = ["--apply"] if step == "apply" else []
+            raw = run(root / "source", root / "meter", binary, "compact", "--zstd", tree, "--json", *args)
+            report, meter = (json.loads(line) for line in raw.splitlines() if line.strip())
+            (only,) = report.pop("worktrees")
+            require(
+                only["path"] == str(tree) and report["apply"] == bool(args) and report["complete"],
+                "unexpected scope or incomplete pass",
+            )
+            require((report["files"] == 0) == (step == "repeat"), "unexpected file count")
+            ms, rss, blocks = meter
+            require(args or blocks == 0, "preview wrote data")
+            row[step] = dict(ms=ms, maxrss_kib=rss, output_blocks=blocks, **report)
+            require(fingerprint(tree)["sha256"] == row["sha256"], "output or index changed")
+    (root / "after.json").write_text(json.dumps(data, indent=2))
+
+
+if __name__ == "__main__":
+    require(os.geteuid() != 0, "run this harness without privileges")
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("binary", type=Path, nargs="?")
+    phase = cli.add_mutually_exclusive_group(required=True)
+    phase.add_argument("--parent", type=Path)
+    phase.add_argument("--apply", type=Path, metavar="FIXTURE")
+    phase.add_argument("--report", type=Path, metavar="FIXTURE")
+    cli.add_argument("--serde", action="store_true", help="use locally cached serde and serde_json")
+    args = cli.parse_args()
+    if args.report:
+        print(json.dumps(load(args.report.resolve(strict=True), "after"), indent=2))
+    elif args.binary and args.apply:
+        measure(args.apply.resolve(strict=True), args.binary.resolve(strict=True))
+    elif args.binary and args.parent:
+        prepare(args.parent.resolve(strict=True), args.binary.resolve(strict=True), args.serde)
+    else:
+        cli.error("provide BINARY with --parent or --apply, or use --report")

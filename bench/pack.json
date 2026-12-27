@@ -1,0 +1,220 @@
+{
+  "host": "Linux-7.2.6-arch2-1-x86_64-with-glibc2.44",
+  "git": "git version 2.55.0",
+  "cargo": "cargo 1.100.0 (3acc79c0c 2026-11-05)",
+  "rustc": "rustc 1.100.0 (0ef1bc386 2026-11-09)",
+  "binary_sha256": "9c589869f86a26f2e74c2561353167c7f639caa3479156386843d3a6fbf8a12f",
+  "fixture": "ef1c8a544d8a432e6f24999b8b34bc8a6483894e",
+  "lock_sha256": "a61bc872afa6bee2d28f0011e0c37f297251a8bda067ea99498f5eca32c9e82c",
+  "serde": true,
+  "samples": [
+    {
+      "name": "one",
+      "sha256": "416f3ab6757afb05226f548281337a359c17e3f9e4886abd0f941ed63ac77c9b",
+      "names": 283,
+      "before": {
+        "disk_bytes": 83969732,
+        "zstd_bytes": 0
+      },
+      "preview": {
+        "ms": 73.809,
+        "maxrss_kib": 6132,
+        "output_blocks": 0,
+        "version": 1,
+        "complete": true,
+        "apply": false,
+        "candidates": 29,
+        "files": 29,
+        "input_bytes": 73968495,
+        "estimated_savings_bytes": 51351552,
+        "unavailable": 0
+      },
+      "apply": {
+        "ms": 1791.418,
+        "maxrss_kib": 4908,
+        "output_blocks": 145576,
+        "version": 1,
+        "complete": true,
+        "apply": true,
+        "candidates": 29,
+        "files": 29,
+        "input_bytes": 73968495,
+        "estimated_savings_bytes": 51351552,
+        "unavailable": 0
+      },
+      "repeat": {
+        "ms": 18.382,
+        "maxrss_kib": 4800,
+        "output_blocks": 0,
+        "version": 1,
+        "complete": true,
+        "apply": false,
+        "candidates": 29,
+        "files": 0,
+        "input_bytes": 0,
+        "estimated_savings_bytes": 0,
+        "unavailable": 0
+      },
+      "after": {
+        "disk_bytes": 30021316,
+        "zstd_bytes": 20058112
+      }
+    },
+    {
+      "name": "two",
+      "sha256": "2f66693dfe4ee8b1c569289772e6c69a44a258f1db9dee13a13c58d9c5562c2c",
+      "names": 283,
+      "before": {
+        "disk_bytes": 83969732,
+        "zstd_bytes": 0
+      },
+      "preview": {
+        "ms": 153.317,
+        "maxrss_kib": 5660,
+        "output_blocks": 0,
+        "version": 1,
+        "complete": true,
+        "apply": false,
+        "candidates": 29,
+        "files": 29,
+        "input_bytes": 73968496,
+        "estimated_savings_bytes": 51351552,
+        "unavailable": 0
+      },
+      "apply": {
+        "ms": 2556.421,
+        "maxrss_kib": 4948,
+        "output_blocks": 145288,
+        "version": 1,
+        "complete": true,
+        "apply": true,
+        "candidates": 29,
+        "files": 29,
+        "input_bytes": 73968496,
+        "estimated_savings_bytes": 51351552,
+        "unavailable": 0
+      },
+      "repeat": {
+        "ms": 15.189,
+        "maxrss_kib": 4756,
+        "output_blocks": 0,
+        "version": 1,
+        "complete": true,
+        "apply": false,
+        "candidates": 29,
+        "files": 0,
+        "input_bytes": 0,
+        "estimated_savings_bytes": 0,
+        "unavailable": 0
+      },
+      "after": {
+        "disk_bytes": 30017220,
+        "zstd_bytes": 20054016
+      }
+    },
+    {
+      "name": "three",
+      "sha256": "8106c56c3bd1a6a2977e4ba9a68001cc59058692601bc2518a1ec248712c8728",
+      "names": 283,
+      "before": {
+        "disk_bytes": 83969806,
+        "zstd_bytes": 0
+      },
+      "preview": {
+        "ms": 119.43,
+        "maxrss_kib": 5872,
+        "output_blocks": 0,
+        "version": 1,
+        "complete": true,
+        "apply": false,
+        "candidates": 29,
+        "files": 29,
+        "input_bytes": 73968525,
+        "estimated_savings_bytes": 51351552,
+        "unavailable": 0
+      },
+      "apply": {
+        "ms": 2811.541,
+        "maxrss_kib": 6752,
+        "output_blocks": 145928,
+        "version": 1,
+        "complete": true,
+        "apply": true,
+        "candidates": 29,
+        "files": 29,
+        "input_bytes": 73968525,
+        "estimated_savings_bytes": 51351552,
+        "unavailable": 0
+      },
+      "repeat": {
+        "ms": 18.938,
+        "maxrss_kib": 4780,
+        "output_blocks": 0,
+        "version": 1,
+        "complete": true,
+        "apply": false,
+        "candidates": 29,
+        "files": 0,
+        "input_bytes": 0,
+        "estimated_savings_bytes": 0,
+        "unavailable": 0
+      },
+      "after": {
+        "disk_bytes": 30021390,
+        "zstd_bytes": 20058112
+      }
+    },
+    {
+      "name": "four",
+      "sha256": "20525d7dc203def76208eb389d3bed7506c0e17f6dd31d7131d928dca352e63e",
+      "names": 283,
+      "before": {
+        "disk_bytes": 83969769,
+        "zstd_bytes": 0
+      },
+      "preview": {
+        "ms": 271.11,
+        "maxrss_kib": 5644,
+        "output_blocks": 0,
+        "version": 1,
+        "complete": true,
+        "apply": false,
+        "candidates": 29,
+        "files": 29,
+        "input_bytes": 73968505,
+        "estimated_savings_bytes": 51351552,
+        "unavailable": 0
+      },
+      "apply": {
+        "ms": 4011.073,
+        "maxrss_kib": 4752,
+        "output_blocks": 146344,
+        "version": 1,
+        "complete": true,
+        "apply": true,
+        "candidates": 29,
+        "files": 29,
+        "input_bytes": 73968505,
+        "estimated_savings_bytes": 51351552,
+        "unavailable": 0
+      },
+      "repeat": {
+        "ms": 14.01,
+        "maxrss_kib": 5472,
+        "output_blocks": 0,
+        "version": 1,
+        "complete": true,
+        "apply": false,
+        "candidates": 29,
+        "files": 0,
+        "input_bytes": 0,
+        "estimated_savings_bytes": 0,
+        "unavailable": 0
+      },
+      "after": {
+        "disk_bytes": 30021353,
+        "zstd_bytes": 20058112
+      }
+    }
+  ]
+}

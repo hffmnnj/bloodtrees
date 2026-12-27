@@ -1,0 +1,95 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1184 334" role="img" aria-labelledby="title desc">
+<title id="title">Compressing an existing Cargo target directory</title>
+<desc id="desc">The height of the grain at each end represents the median disk usage reported by compsize for four Linux Btrfs builds. All files remain in place.</desc>
+<rect width="1184" height="334" fill="#1b100f"/>
+<defs><linearGradient id="grain"><stop stop-color="#b5261b"/><stop offset=".55" stop-color="#ff6039"/><stop offset="1" stop-color="#ffc276"/></linearGradient></defs>
+<g font-family="Helvetica Neue, Arial, sans-serif" fill="#f6e6cc">
+<path d="M325 51.00 C440 51.00 477 57.34 567 85.34 S732 115.89 853 115.89" fill="none" stroke="url(#grain)" stroke-width="0.6"/>
+<path d="M325 53.69 C440 53.69 477 62.34 567 90.34 S732 116.85 853 116.85" fill="none" stroke="url(#grain)" stroke-width="1.6"/>
+<path d="M325 56.39 C440 56.39 477 66.99 567 94.99 S732 117.82 853 117.82" fill="none" stroke="url(#grain)" stroke-width="1.6"/>
+<path d="M325 59.08 C440 59.08 477 71.01 567 99.01 S732 118.78 853 118.78" fill="none" stroke="url(#grain)" stroke-width="1.6"/>
+<path d="M325 61.77 C440 61.77 477 74.23 567 102.23 S732 119.74 853 119.74" fill="none" stroke="url(#grain)" stroke-width="1.6"/>
+<path d="M325 64.47 C440 64.47 477 76.60 567 104.60 S732 120.70 853 120.70" fill="none" stroke="url(#grain)" stroke-width="2.8"/>
+<path d="M325 67.16 C440 67.16 477 78.21 567 106.21 S732 121.67 853 121.67" fill="none" stroke="url(#grain)" stroke-width="1.6"/>
+<path d="M325 69.85 C440 69.85 477 79.26 567 107.26 S732 122.63 853 122.63" fill="none" stroke="url(#grain)" stroke-width="1.6"/>
+<path d="M325 72.55 C440 72.55 477 80.01 567 108.01 S732 123.59 853 123.59" fill="none" stroke="url(#grain)" stroke-width="1.6"/>
+<path d="M325 75.24 C440 75.24 477 80.72 567 108.72 S732 124.56 853 124.56" fill="none" stroke="url(#grain)" stroke-width="1.6"/>
+<path d="M325 77.93 C440 77.93 477 81.60 567 109.60 S732 125.52 853 125.52" fill="none" stroke="url(#grain)" stroke-width="2.8"/>
+<path d="M325 80.63 C440 80.63 477 82.76 567 110.76 S732 126.48 853 126.48" fill="none" stroke="url(#grain)" stroke-width="0.6"/>
+<path d="M325 83.32 C440 83.32 477 84.19 567 112.19 S732 127.45 853 127.45" fill="none" stroke="url(#grain)" stroke-width="1.6"/>
+<path d="M325 86.01 C440 86.01 477 85.78 567 113.78 S732 128.41 853 128.41" fill="none" stroke="url(#grain)" stroke-width="1.6"/>
+<path d="M325 88.71 C440 88.71 477 87.33 567 115.33 S732 129.37 853 129.37" fill="none" stroke="url(#grain)" stroke-width="1.6"/>
+<path d="M325 91.40 C440 91.40 477 88.61 567 116.61 S732 130.33 853 130.33" fill="none" stroke="url(#grain)" stroke-width="2.8"/>
+<path d="M325 94.09 C440 94.09 477 89.44 567 117.44 S732 131.30 853 131.30" fill="none" stroke="url(#grain)" stroke-width="1.6"/>
+<path d="M325 96.79 C440 96.79 477 89.67 567 117.67 S732 132.26 853 132.26" fill="none" stroke="url(#grain)" stroke-width="1.6"/>
+<path d="M325 99.48 C440 99.48 477 89.32 567 117.32 S732 133.22 853 133.22" fill="none" stroke="url(#grain)" stroke-width="1.6"/>
+<path d="M325 102.17 C440 102.17 477 88.50 567 116.50 S732 134.19 853 134.19" fill="none" stroke="url(#grain)" stroke-width="1.6"/>
+<path d="M325 104.87 C440 104.87 477 87.44 567 115.44 S732 135.15 853 135.15" fill="none" stroke="url(#grain)" stroke-width="2.8"/>
+<path d="M325 107.56 C440 107.56 477 86.47 567 114.47 S732 136.11 853 136.11" fill="none" stroke="url(#grain)" stroke-width="1.6"/>
+<path d="M325 110.25 C440 110.25 477 85.91 567 113.91 S732 137.07 853 137.07" fill="none" stroke="url(#grain)" stroke-width="0.6"/>
+<path d="M325 112.95 C440 112.95 477 86.06 567 114.06 S732 138.04 853 138.04" fill="none" stroke="url(#grain)" stroke-width="1.6"/>
+<path d="M325 115.64 C440 115.64 477 87.12 567 115.12 S732 139.00 853 139.00" fill="none" stroke="url(#grain)" stroke-width="1.6"/>
+<path d="M325 118.33 C440 118.33 477 89.16 567 117.16 S732 139.96 853 139.96" fill="none" stroke="url(#grain)" stroke-width="2.8"/>
+<path d="M325 121.03 C440 121.03 477 92.11 567 120.11 S732 140.93 853 140.93" fill="none" stroke="url(#grain)" stroke-width="1.6"/>
+<path d="M325 123.72 C440 123.72 477 95.76 567 123.76 S732 141.89 853 141.89" fill="none" stroke="url(#grain)" stroke-width="1.6"/>
+<path d="M325 126.41 C440 126.41 477 99.83 567 127.83 S732 142.85 853 142.85" fill="none" stroke="url(#grain)" stroke-width="1.6"/>
+<path d="M325 129.11 C440 129.11 477 104.00 567 132.00 S732 143.82 853 143.82" fill="none" stroke="url(#grain)" stroke-width="1.6"/>
+<path d="M325 131.80 C440 131.80 477 107.99 567 135.99 S732 144.78 853 144.78" fill="none" stroke="url(#grain)" stroke-width="2.8"/>
+<path d="M325 134.49 C440 134.49 477 111.59 567 139.59 S732 145.74 853 145.74" fill="none" stroke="url(#grain)" stroke-width="1.6"/>
+<path d="M325 137.19 C440 137.19 477 114.71 567 142.71 S732 146.70 853 146.70" fill="none" stroke="url(#grain)" stroke-width="1.6"/>
+<path d="M325 139.88 C440 139.88 477 117.38 567 145.38 S732 147.67 853 147.67" fill="none" stroke="url(#grain)" stroke-width="0.6"/>
+<path d="M325 142.57 C440 142.57 477 119.74 567 147.74 S732 148.63 853 148.63" fill="none" stroke="url(#grain)" stroke-width="1.6"/>
+<path d="M325 145.27 C440 145.27 477 122.00 567 150.00 S732 149.59 853 149.59" fill="none" stroke="url(#grain)" stroke-width="2.8"/>
+<path d="M325 147.96 C440 147.96 477 124.36 567 152.36 S732 150.56 853 150.56" fill="none" stroke="url(#grain)" stroke-width="1.6"/>
+<path d="M325 150.65 C440 150.65 477 127.00 567 155.00 S732 151.52 853 151.52" fill="none" stroke="url(#grain)" stroke-width="1.6"/>
+<path d="M325 153.35 C440 153.35 477 130.01 567 158.01 S732 152.48 853 152.48" fill="none" stroke="url(#grain)" stroke-width="1.6"/>
+<path d="M325 156.04 C440 156.04 477 133.33 567 161.33 S732 153.44 853 153.44" fill="none" stroke="url(#grain)" stroke-width="1.6"/>
+<path d="M325 158.73 C440 158.73 477 136.82 567 164.82 S732 154.41 853 154.41" fill="none" stroke="url(#grain)" stroke-width="2.8"/>
+<path d="M325 161.43 C440 161.43 477 140.23 567 168.23 S732 155.37 853 155.37" fill="none" stroke="url(#grain)" stroke-width="1.6"/>
+<path d="M325 164.12 C440 164.12 477 143.28 567 171.28 S732 156.33 853 156.33" fill="none" stroke="url(#grain)" stroke-width="1.6"/>
+<path d="M325 166.81 C440 166.81 477 145.69 567 173.69 S732 157.30 853 157.30" fill="none" stroke="url(#grain)" stroke-width="1.6"/>
+<path d="M325 169.51 C440 169.51 477 147.25 567 175.25 S732 158.26 853 158.26" fill="none" stroke="url(#grain)" stroke-width="0.6"/>
+<path d="M325 172.20 C440 172.20 477 147.89 567 175.89 S732 159.22 853 159.22" fill="none" stroke="url(#grain)" stroke-width="2.8"/>
+<path d="M325 174.89 C440 174.89 477 147.65 567 175.65 S732 160.18 853 160.18" fill="none" stroke="url(#grain)" stroke-width="1.6"/>
+<path d="M325 177.59 C440 177.59 477 146.72 567 174.72 S732 161.15 853 161.15" fill="none" stroke="url(#grain)" stroke-width="1.6"/>
+<path d="M325 180.28 C440 180.28 477 145.40 567 173.40 S732 162.11 853 162.11" fill="none" stroke="url(#grain)" stroke-width="1.6"/>
+<path d="M325 182.97 C440 182.97 477 144.02 567 172.02 S732 163.07 853 163.07" fill="none" stroke="url(#grain)" stroke-width="1.6"/>
+<path d="M325 185.67 C440 185.67 477 142.93 567 170.93 S732 164.04 853 164.04" fill="none" stroke="url(#grain)" stroke-width="2.8"/>
+<path d="M325 188.36 C440 188.36 477 142.39 567 170.39 S732 165.00 853 165.00" fill="none" stroke="url(#grain)" stroke-width="1.6"/>
+<path d="M325 191.05 C440 191.05 477 142.57 567 170.57 S732 165.96 853 165.96" fill="none" stroke="url(#grain)" stroke-width="1.6"/>
+<path d="M325 193.75 C440 193.75 477 143.49 567 171.49 S732 166.93 853 166.93" fill="none" stroke="url(#grain)" stroke-width="1.6"/>
+<path d="M325 196.44 C440 196.44 477 145.05 567 173.05 S732 167.89 853 167.89" fill="none" stroke="url(#grain)" stroke-width="1.6"/>
+<path d="M325 199.13 C440 199.13 477 147.06 567 175.06 S732 168.85 853 168.85" fill="none" stroke="url(#grain)" stroke-width="0.6"/>
+<path d="M325 201.83 C440 201.83 477 149.27 567 177.27 S732 169.81 853 169.81" fill="none" stroke="url(#grain)" stroke-width="1.6"/>
+<path d="M325 204.52 C440 204.52 477 151.46 567 179.46 S732 170.78 853 170.78" fill="none" stroke="url(#grain)" stroke-width="1.6"/>
+<path d="M325 207.21 C440 207.21 477 153.44 567 181.44 S732 171.74 853 171.74" fill="none" stroke="url(#grain)" stroke-width="1.6"/>
+<path d="M325 209.91 C440 209.91 477 155.17 567 183.17 S732 172.70 853 172.70" fill="none" stroke="url(#grain)" stroke-width="1.6"/>
+<path d="M325 212.60 C440 212.60 477 156.68 567 184.68 S732 173.67 853 173.67" fill="none" stroke="url(#grain)" stroke-width="2.8"/>
+<path d="M325 215.29 C440 215.29 477 158.13 567 186.13 S732 174.63 853 174.63" fill="none" stroke="url(#grain)" stroke-width="1.6"/>
+<path d="M325 217.99 C440 217.99 477 159.74 567 187.74 S732 175.59 853 175.59" fill="none" stroke="url(#grain)" stroke-width="1.6"/>
+<path d="M325 220.68 C440 220.68 477 161.77 567 189.77 S732 176.55 853 176.55" fill="none" stroke="url(#grain)" stroke-width="1.6"/>
+<path d="M325 223.37 C440 223.37 477 164.40 567 192.40 S732 177.52 853 177.52" fill="none" stroke="url(#grain)" stroke-width="1.6"/>
+<path d="M325 226.07 C440 226.07 477 167.74 567 195.74 S732 178.48 853 178.48" fill="none" stroke="url(#grain)" stroke-width="2.8"/>
+<path d="M325 228.76 C440 228.76 477 171.79 567 199.79 S732 179.44 853 179.44" fill="none" stroke="url(#grain)" stroke-width="0.6"/>
+<path d="M325 231.45 C440 231.45 477 176.38 567 204.38 S732 180.41 853 180.41" fill="none" stroke="url(#grain)" stroke-width="1.6"/>
+<path d="M325 234.15 C440 234.15 477 181.27 567 209.27 S732 181.37 853 181.37" fill="none" stroke="url(#grain)" stroke-width="1.6"/>
+<path d="M325 236.84 C440 236.84 477 186.12 567 214.12 S732 182.33 853 182.33" fill="none" stroke="url(#grain)" stroke-width="1.6"/>
+<path d="M325 239.53 C440 239.53 477 190.59 567 218.59 S732 183.30 853 183.30" fill="none" stroke="url(#grain)" stroke-width="2.8"/>
+<path d="M325 242.23 C440 242.23 477 194.37 567 222.37 S732 184.26 853 184.26" fill="none" stroke="url(#grain)" stroke-width="1.6"/>
+<path d="M325 244.92 C440 244.92 477 197.27 567 225.27 S732 185.22 853 185.22" fill="none" stroke="url(#grain)" stroke-width="1.6"/>
+<path d="M325 247.61 C440 247.61 477 199.24 567 227.24 S732 186.18 853 186.18" fill="none" stroke="url(#grain)" stroke-width="1.6"/>
+<path d="M325 250.31 C440 250.31 477 200.34 567 228.34 S732 187.15 853 187.15" fill="none" stroke="url(#grain)" stroke-width="1.6"/>
+<path d="M325 253.00 C440 253.00 477 200.77 567 228.77 S732 188.11 853 188.11" fill="none" stroke="url(#grain)" stroke-width="2.8"/>
+<path d="M314 51.00 h-8 v202.00 h8" fill="none" stroke="#f6e6cc" stroke-width="2"/>
+<path d="M864 115.89 h8 v72.22 h-8" fill="none" stroke="#f6e6cc" stroke-width="2"/>
+<text x="44" y="99" font-weight="400" font-size="22" text-anchor="start" fill="#e3ad89">BEFORE</text>
+<text x="44" y="177" font-weight="700" font-size="69" text-anchor="start" fill="#f8ead5">80.08</text>
+<text x="44" y="218" font-weight="400" font-size="26" text-anchor="start" fill="#e3ad89">MiB on disk</text>
+<text x="1140" y="99" font-weight="400" font-size="22" text-anchor="end" fill="#e3ad89">AFTER</text>
+<text x="1140" y="177" font-weight="700" font-size="69" text-anchor="end" fill="#f8ead5">28.63</text>
+<text x="1140" y="218" font-weight="400" font-size="26" text-anchor="end" fill="#e3ad89">MiB on disk</text>
+<text x="44" y="302" font-weight="400" font-size="23" text-anchor="start" fill="#e3ad89">Cargo / Linux Btrfs</text>
+<text x="592" y="302" font-weight="700" font-size="25" text-anchor="middle" fill="#f8ead5">64.2% less disk space</text>
+<text x="1140" y="302" font-weight="400" font-size="23" text-anchor="end" fill="#e3ad89">Same 283 files</text>
+</g>
+</svg>

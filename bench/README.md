@@ -374,6 +374,40 @@ python3 -B bench/compression.py --report "$root" > local-builds.json
 
 Repeat with `--serde` on the first command and a different report filename. That run requires serde 1.0.230, serde_json 1.0.157 and their dependencies in the local Cargo cache. Neither project downloads crates. The report step verifies that file names, identities, modification times and contents still match the completed builds.
 
+## Compress existing builds
+
+[Raw observations](pack.json) · [Cargo harness](pack.py) · [CLI](https://github.com/hffmnnj/bloodtrees/tree/92a6b64c0ccd8d3f4a82f36dd3191437461501d2) · [Compression tests](../tests/pack.py)
+
+These four Git worktrees already contained their own `target/` directories. In each one we built the same offline Rust project with 11 locked packages, edited one file and rebuilt. We measured the same directory before and after `btree compact --zstd --apply` using `compsize -xb`. There was no build between measurements.
+
+![The median Cargo target directory shrank from 80.08 to 28.63 MiB.](../art/packing.svg)
+
+| Median of four trials | Result |
+| --- | ---: |
+| Preview estimate | 48.97 MiB less |
+| Measured disk usage | 80.08 → 28.63 MiB |
+| Measured reduction | 51.45 MiB (64.2%) |
+| Preview / apply / repeat preview | 136 ms / 2.68 s / 17 ms |
+| Peak single-process RSS during apply | 4,928 KiB |
+
+All four previews reported 29 files. Each apply remapped 29 files and each repeat preview reported zero. All eight previews recorded zero Linux output blocks. After each step the harness ran the executable and checked the index and all 283 file names, hashes, inodes, modes, link counts, sizes, mtimes and ctimes. We also verified that the files had not acquired a compression property. `compsize` measures file data, not freed space or Btrfs metadata.
+
+**How it works.** The preview compresses 128 KiB windows in memory at zstd level 1 and rounds each result up to 4 KiB. It looks for a reduction of at least one eighth overall and a benefit in at least half the file. Apply uses `FICLONE` into an unnamed file, then asks Btrfs to compress **only the clone** at level 9 when supported, otherwise the kernel default. It checks the resulting extents, reopens the original and asks the kernel to compare and remap runs of at most 16 MiB. There is no fallback that writes to the original. Kernel settings, extent boundaries and changing data can make the actual result differ from the estimate.
+
+Run the following as a normal user with a C compiler, Cargo, `libzstd.so.1`, Btrfs and `compsize`. Only the disk measurements need elevated access on this host. Use the same `--serde` dependencies as the [compressed build test](compression.py), or omit that flag for a smaller local crate without dependencies.
+
+```sh
+root=$(python3 -B bench/pack.py ./bloodtrees --parent /path/on/btrfs --serde)
+for tree in one two three four; do
+  sudo compsize -xb "$root/$tree/target" > "$root/$tree-before.txt"
+done
+python3 -B bench/pack.py ./bloodtrees --apply "$root"
+for tree in one two three four; do
+  sudo compsize -xb "$root/$tree/target" > "$root/$tree-after.txt"
+done
+python3 -B bench/pack.py --report "$root" > local-pack.json
+```
+
 ## Unchanged builds and cleanup
 
 [36 no-op commands and 36 cleanups](manifest.json) · [Harness](manifest.py) · [Previous build](https://github.com/hffmnnj/bloodtrees/tree/d454f1c71c39f12a8e3e9d388c2217d20faf5e2b) · [Guarded build](https://github.com/hffmnnj/bloodtrees/tree/f0653a73335e34ed86886207c1b8960b4f43d488)
@@ -604,4 +638,5 @@ Run these from the repository root. The cover and replay use Instrument Serif Re
 - `ldc2 -run art/layout.d` checks all 18 insertion samples and draws the [shifted suffix](../art/layout.svg). The upper diagram exaggerates the insertion for clarity; the bars are to scale.
 - `ldc2 -run art/builds.d` checks four rounds for each Cargo setting and draws [build directory sizes](../art/builds.svg) using a separate baseline for each project.
 - `ldc2 -run art/field.d` draws the [field test](../art/field.svg) and [tuned Git comparison](../art/parallel.svg) from the eight Btrfs races.
+- `ldc2 -run art/packing.d` draws the [before and after](../art/packing.svg) from the four existing Cargo build directories.
 - `ldc2 -run art/repeat.d` draws the [two-run comparison](../art/repeat.svg). Its bars show (fastest rival time − btree time) / fastest rival time.
