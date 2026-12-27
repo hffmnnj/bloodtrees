@@ -15,24 +15,32 @@ def check(root, binary, fmt):
     block = 4096
     size = 256 << 10
     names = ["edit.dat", "short.dat", "prefix.bin", "dirty.bin", "run", "café 02.bin", "a\tb", "line\nbreak"]
+    # All these basenames repeat. Only a suffix of entire path components
+    # distinguishes the right donor (including lib versus xlib).
+    names += [f"apps/{area}/release/js/index.js" for area in ("lib", "xlib", "β app", "a\tb", "line\nbreak")]
+    names += ["cli/header.dat", "ui/header.dat"]
     old, current = {}, {}
     for i, leaf in enumerate(names):
         old["before/" + leaf] = data = payload((i, fmt), size)
         edit = payload(("change", i), block)
         if leaf == "short.dat":
             data = data[:-block]
-        elif leaf == "prefix.bin":
+        elif leaf in ("prefix.bin", "cli/header.dat"):
             data = edit + data
         else:
             data = data[:block] + edit + data[2 * block:]
         current["after/" + leaf] = data
     # Ambiguous names, symlinks and untracked files must not
     # accidentally seed new blocks. Don't break repeated missing-blob sharing.
-    for leaf in ("ambiguous", "both", "link", "untracked", "repeated", "unrelated", "oversize"):
+    controls = ("ambiguous", "both", "link", "untracked", "unrelated", "oversize",
+                "shared/pkg/index.js", "tied/pkg/index.js")
+    for leaf in (*controls, "repeated"):
         old["before/" + leaf] = data = payload(leaf, size)
         if leaf != "untracked":
             current["after/" + leaf] = payload("replacement", block) + data[block:]
     current["second/ambiguous"] = old["before/ambiguous"][:-block]
+    current["second/shared/pkg/index.js"] = old["before/shared/pkg/index.js"][:-block]
+    old["elsewhere/tied/pkg/index.js"] = old["before/tied/pkg/index.js"][block:]
     old["elsewhere/both"] = old["before/both"][block:]
     current["after/oversize"] = old["before/oversize"] + payload("tail", size + 1)
     old["before/page"] = payload("single", block)
@@ -70,9 +78,9 @@ def check(root, binary, fmt):
             # union for the tab and newline cases as well as ordinary names.
             donor = src / "after" / leaf
             private = unique([donor, path]) - unique([donor])
-            expected = 0 if leaf == "prefix.bin" else 2 * block if leaf == "dirty.bin" else block
+            expected = 0 if leaf in ("prefix.bin", "cli/header.dat") else 2 * block if leaf == "dirty.bin" else block
             require(private == (size if mode == "copy" else expected), f"{mode}: {leaf!r} private={private}; {text}")
-        for leaf in ("ambiguous", "both", "link", "untracked", "unrelated", "oversize"):
+        for leaf in controls:
             require(exclusive([dest / "before" / leaf]) == size, f"{leaf}: unexpected share")
         require(exclusive([dest / "before/page"]) == (block if mode == "copy" else 0), "single page")
         pair = [dest / "before/repeated", dest / "elsewhere/copy"]

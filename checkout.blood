@@ -244,27 +244,57 @@ priv fn other_path(source: str, oid: str, mut seed: Locations) -> Option<Locatio
     try seed.by_oid.get(oid)
 }
 
+priv struct Suffix {
+    key: str
+    oid: str = ""
+    source: str = ""
+}
+
+// Make all paths ending in the same components adjacent. Terminate
+// every component so "lib" never matches the end of "xlib".
+priv fn suffix_key(path: str) -> str {
+    let parts = path.split("/")
+    parts.reverse()
+    parts.push("")
+    std.text.join(parts, "/")
+}
+
+priv fn shared_suffix(a: str, b: str) -> u64 {
+    let shared: u64 = 0
+    for i in 0..std.num.min(a.len(), b.len()) {
+        if a.byte(i) != b.byte(i) { break }
+        if a.byte(i) == 47 { shared = i + 1 }
+    }
+    shared
+}
+
 // A directory move plus an edit loses both the full path and the blob
-// ID. Look for a leaf unique in both listings, and never split copies
-// of one new blob that could share a single materialization instead.
+// ID. A unique pair shares more trailing components with each other
+// than with either neighbor in suffix order. Don't split repeated blobs.
 priv fn moved_path(e: Entry, mut locations: Locations) -> str {
     if !locations.inventory.is_empty() {
-        let targets: Map<str, str> = Map.new()
+        let paths: Vec<Suffix> = []
         let seen: Set<str> = Set.new()
         let repeated: Set<str> = Set.new()
         for row in locations.requested.split("\0") {
             let .Some(item) = tree_entry(row, e.oid.len()) else { continue }
             if !seen.insert(item.oid.clone()) { let _ = repeated.insert(item.oid.clone()) }
-            let leaf = std.path.file_name(item.path) ?? ""
-            let id = if targets.contains(leaf) { "" } else { item.oid.clone() }
-            let _ = targets.insert(leaf, id)
+            paths.push(Suffix { key: suffix_key(item.path), oid: item.oid.clone() })
         }
         for row in locations.inventory.split("\0") {
             let .Some(item) = parse_entry(row, false) else { continue }
-            let id = targets.get(std.path.file_name(item.path) ?? "") ?? ""
-            if id.is_empty() || repeated.contains(id) { continue }
-            let path = if locations.moved.contains(id) { "" } else { item.path.clone() }
-            let _ = locations.moved.insert(id, path)
+            paths.push(Suffix { key: suffix_key(item.path), source: item.path.clone() })
+        }
+        paths.sort_by(|a: Suffix, b: Suffix| -> std.Ordering { a.key.cmp(b.key) })
+        for i in 1..paths.len() {
+            let a = paths[i - 1]
+            let b = paths[i]
+            if a.oid.is_empty() == b.oid.is_empty() { continue }
+            let overlap = shared_suffix(a.key, b.key)
+            if overlap == 0 || (i > 1 && shared_suffix(paths[i - 2].key, a.key) >= overlap) ||
+               (i + 1 < paths.len() && shared_suffix(b.key, paths[i + 1].key) >= overlap) { continue }
+            let (id, path) = if a.oid.is_empty() { (b.oid.clone(), a.source.clone()) } else { (a.oid.clone(), b.source.clone()) }
+            if !repeated.contains(id) { let _ = locations.moved.insert(id, path) }
         }
         locations.requested = ""
         locations.inventory = ""
