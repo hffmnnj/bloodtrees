@@ -9,6 +9,9 @@ python3 bench/run.py ./bloodtrees --parent /path/on/btrfs > storage.json
 # Verify incremental savings on top of primary-only compaction
 python3 bench/pool.py ./bloodtrees --parent /path/on/btrfs > pool.json
 
+# Compile a local Rust library and executable with Cargo, without downloading crates
+python3 bench/cargo.py ./bloodtrees --parent /path/on/btrfs > cargo.json
+
 # Space instead of time: include stock Git, tuned Git, git twig and btree
 for profile in large small medium mixed; do
   python3 bench/race.py ./bloodtrees --profile "$profile" --all-tools --space-only --parent /path/on/btrfs > "$profile-space.json"
@@ -145,9 +148,28 @@ The `--artifacts` pass uses the same rules below `target`, except that it skips 
 
 `--artifacts=build` checks ignored files below `build` outside `target` and `node_modules`. Three renamed copies of a 1 MiB file shared 2 MiB, while three unique files kept their own allocations. The harness places the other two ignored scopes inside `build` and verifies their extent counts don't change during this pass.
 
-Both the content and name lookups require equal lengths on the same device. For files at least 256 KiB, the scanner keeps the first path and its identity without reading its contents until it sees a second candidate. This avoids streaming unique multi-gigabyte build results. Rust's variable-length cache comparison runs before this filter.
+Ordinary content and name lookups require equal lengths on the same device. For files at least 256 KiB, the scanner keeps the first path and its identity without reading its contents until it sees a second candidate. This avoids streaming unique multi-gigabyte build results. Rust's variable-length cache comparison runs before this filter.
+
+For the first occurrence of a size from 256 KiB through 16 MiB under `target`, the scanner also recognizes `lib<crate>-<16 hex digits>.rlib` and `.rmeta`. It compares the previous variant on the same device with the same crate, extension and 256-byte size bucket. It's a bounded search, so it can miss useful matches across a bucket boundary. Different lengths can only share whole 4 KiB blocks. Later files of exactly the same size still use the ordinary lookup. In the [regression test](../tests/pool.py), two patched libraries and two renamed copies shared **6,283,264 bytes** instead of just the 3 MiB from renamed copies. A second pass found nothing else to share.
 
 `TMPDIR=/path/on/btrfs python3 tests/pool.py ./bloodtrees` also checks missing donors, same-size decoys, tracked exceptions, nested installs, lock files, external hard links and redirected paths.
+
+## Cargo builds
+
+[Raw results](cargo.json) · [Offline fixture](cargo.py)
+
+In four new linked checkouts, `btree run -- cargo build` and `btree run --lean-cargo -- cargo build` each compiled a small Rust library and a command-line report. Each checkout used its own Cargo target directory. We reversed the order in round two. Both rounds produced the same file extent counts.
+
+| Managed Cargo targets on Linux Btrfs | Default | Lean |
+| --- | ---: | ---: |
+| Fresh build | 7,796 KiB | 648 KiB |
+| No source changes | 7,796 KiB | 648 KiB |
+| After editing the executable's source | 7,812 KiB | 648 KiB |
+| Of which incremental caches | 2,100 KiB | 0 B |
+
+Cargo and rustc 1.100.0, `--frozen -j 2`, no external crates. These are unions of non-inline file extents, not apparent sizes or peak disk use. The harness also checks `btree status` against logical bytes counted once per inode, runs the executable at every stage and verifies earlier binaries after the other builds. Times include launching `btree` and updating its output manifest. Two runs on this small project are not a compile-speed comparison.
+
+The flag sets `CARGO_INCREMENTAL=0` and `CARGO_PROFILE_DEV_DEBUG=0` for the child. It doesn't disable debug assertions. If you want incremental rebuilds but don't need dev debug information, try `CARGO_PROFILE_DEV_DEBUG=0 btree run -- cargo build` in a POSIX shell. Existing outputs can stay on disk when switching settings. Start from new checkouts for a fair comparison.
 
 ## Create → inspect → edit → restore → remove
 

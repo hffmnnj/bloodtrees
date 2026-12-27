@@ -7,16 +7,20 @@ priv fn directory(path: str) needs { std.sys.Fs } fails { Problem, std.sys.IoErr
 }
 
 priv fn execute_build(args: Vec<str>, out: str) -> u8 needs { Shell } fails { std.sys.IoError } {
+    let lean = args[1] == "--lean-cargo"
     let env = try {
-        std.sys.Env.snapshot().set("BLOODTREES_OUT", out)?
+        let child = std.sys.Env.snapshot().set("BLOODTREES_OUT", out)?
             .set("CARGO_TARGET_DIR", "$out/cargo")?
             .set("GOCACHE", "$out/go")?
             .set("PYTHONPYCACHEPREFIX", "$out/python")?
+        if lean { child.set("CARGO_INCREMENTAL", "0")?.set("CARGO_PROFILE_DEV_DEBUG", "0")? }
+        else { child }
     } catch {
         std.Malformed { .. } => fail std.sys.io(.Invalid, out)
     }
     let argv: Vec<std.bytes.Bytes> = []
-    for i in 2..args.len() {
+    let start: u64 = if lean { 3 } else { 2 }
+    for i in start..args.len() {
         let arg = std.bytes.Bytes.new()
         arg.push_str(args[i])
         argv.push(arg)
@@ -36,6 +40,7 @@ priv fn execute_build(args: Vec<str>, out: str) -> u8 needs { Shell } fails { st
 @derive(Copy)
 priv struct LinkGuard {
     dev: u64 = 0
+    inode_hi: u64 = 0
     inode: u64 = 0
     links: u64 = 1
 }
@@ -65,7 +70,7 @@ priv fn inventory(out: str) -> Vec<Artifact> needs { std.sys.Fs } fails { Proble
         // A checkout can be renamed without changing any of its artifacts.
         let name = std.path.relative_in(std.path.host_flavor(), out, item.path)
         let stamp = "${info.dev}:${info.inode_hi}:${info.inode}:${info.len}:${info.modified.ns}:${info.changed.ns}:$name"
-        let guard = LinkGuard { dev: info.dev, inode: info.inode, links: info.nlink }
+        let guard = LinkGuard { dev: info.dev, inode_hi: info.inode_hi, inode: info.inode, links: info.nlink }
         files.push(Artifact { path: item.path.clone(), stamp, size: info.len, guard })
     }
     files
@@ -104,10 +109,21 @@ priv fn managed(args: Vec<str>, state: str, created: str) -> u8 needs { Shell } 
     let apply = args[0] == "clean" && args.len() == 2
     let count: u64 = 0
     let bytes: u64 = 0
+    let links: Map<str, u64> = Map.new()
     for f in before {
         if !known.contains(f.stamp) { continue }
         if apply { std.sys.Fs.remove(f.path)? }
         count += 1
+        // A Cargo binary may have several names. Count its bytes only
+        // when this operation covers the last link to the inode.
+        let g = f.guard
+        if g.links > 1 {
+            if g.inode == 0 && g.inode_hi == 0 { continue }
+            let key = "${g.dev}:${g.inode_hi}:${g.inode}"
+            let seen = (links.get(key) ?? 0) + 1
+            let _ = links.insert(key, seen)
+            if seen != g.links { continue }
+        }
         bytes += f.size
     }
     if apply { std.sys.write_text(record, "[]")? }
@@ -122,7 +138,9 @@ priv fn managed(args: Vec<str>, state: str, created: str) -> u8 needs { Shell } 
 }
 
 priv fn workspace(args: Vec<str>) -> u8 needs { Shell } fails { Problem, std.sys.IoError } {
-    if !((args[0] == "run" && args.len() >= 3 && args[1] == "--") ||
+    let run = args[0] == "run" && ((args.len() >= 3 && args[1] == "--") ||
+              (args.len() >= 4 && args[1] == "--lean-cargo" && args[2] == "--"))
+    if !(run ||
          (args[0] == "clean" && (args.len() == 1 || (args.len() == 2 && args[1] == "--apply"))) ||
          (args[0] == "status" && args.len() == 1)) {
         fail Problem { message: "invalid arguments; see bloodtrees --help" }

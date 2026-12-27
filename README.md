@@ -103,7 +103,7 @@ btree compact --pool ../review ../feature --artifacts=build  # build
 
 The dependency pass finds renamed files across installs. Three test installations took **12 MiB before and 4 MiB + 4 KiB after**. The extra block held a local patch.
 
-The `target` pass also compares Rust incremental caches that grew between builds. Six test graphs went from **13.50 MiB to 7.51 MiB**. The `build` pass finds duplicates in directories such as `app/build/classes`, even after a rename. Neither pass deletes files or treats another checkout's build as valid.
+The `target` pass compares Rust incremental caches that grew between builds and finds [nearly equal Cargo libraries](bench/README.md#pool-existing-worktrees) with different build fingerprints. Six test graphs went from **13.50 MiB to 7.51 MiB**. The `build` pass finds duplicates in directories such as `app/build/classes`, even after a rename. Neither pass deletes files or treats another checkout's build as valid.
 
 Pause builds and installs before adding `--apply`. Ignored-file modes start at 2 KiB. Nested paths count once: `node_modules` takes priority over `target`, then `build`. All modes skip symlinks, hard links, inline data, compressed destination mappings and blocks already shared. If a file becomes unavailable, earlier matches may already have been shared.
 
@@ -239,6 +239,14 @@ Local configuration, hooks, stashes and reflogs aren't migrated. Pause edits dur
 
 ## Builds
 
+For a short-lived Rust checkout, skip incremental caches and dev debug information from the first build:
+
+```sh
+btree run --lean-cargo -- cargo build
+```
+
+The [offline Cargo test](bench/README.md#cargo-builds) used **648 KiB instead of 7,812 KiB** after a source edit, 91.7% less file data on Btrfs. That’s one small library and executable, not a typical savings estimate. Keep the default for debugging or repeated edits: incremental compilation can make rebuilds faster. Switching modes doesn't remove old output.
+
 ```sh
 btree run -- cargo build
 btree status
@@ -247,7 +255,9 @@ btree clean                                        # preview
 btree clean --apply                                # remove recorded outputs
 ```
 
-`run` directs Cargo targets, Go's build cache, Python bytecode and `BLOODTREES_OUT` into the checkout's own Git admin directory. Tools that ignore those settings keep their usual paths. Build compaction compares bytes, never reuses one branch’s cached result as valid for another, and counts Cargo's internal hard links once.
+`run` directs Cargo targets, Go's build cache, Python bytecode and `BLOODTREES_OUT` into the checkout's own Git admin directory. Tools that ignore those settings keep their usual paths. `--lean-cargo` sets `CARGO_INCREMENTAL=0` and `CARGO_PROFILE_DEV_DEBUG=0` only for the command and its children.
+
+Build compaction compares bytes, never reuses one branch’s cached result as valid for another, and counts Cargo's internal hard links once. `status` and `clean` count every managed name but include the logical file size only once, and only if cleanup would remove the last link. Logical bytes are not guaranteed disk savings.
 
 In a Cargo smoke test on Btrfs, a debug executable with two names went from **4,489,216 exclusive bytes to 8,192**. Its SHA-256 stayed the same. Cleaning that checkout left the other executable runnable.
 

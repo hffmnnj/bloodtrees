@@ -41,12 +41,13 @@ bloodtrees (btree)   independent, space-efficient Git checkouts
   bloodtrees convert --to worktree NEW_PATH --repo PRIMARY [--apply]
       [--branch NAME|--detach] [--include-ignored]
   bloodtrees status
-  bloodtrees run -- PROGRAM [ARG]...
+  bloodtrees run [--lean-cargo] -- PROGRAM [ARG]...
   bloodtrees clean [--apply]
 
 Use worktree for native Git semantics, or add for clone-first creation.
 space is a read-only estimate for registered worktrees on Linux Btrfs.
-run isolates build output. clean, compact and convert default to previews.
+run isolates build output. --lean-cargo disables incremental builds and dev debug info.
+clean, compact and convert default to previews.
 """
 
 priv fn git(cwd: str, move args: Vec<str>) -> str needs { std.sys.Process } fails { Problem, std.sys.IoError } {

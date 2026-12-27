@@ -4,6 +4,7 @@
 Usage: python3 tests/pool.py ./bloodtrees
 """
 
+import json
 import os
 import stat
 import subprocess
@@ -14,6 +15,7 @@ from pathlib import Path
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "bench"))
 from run import ENV, digest, exclusive, payload, require, run, seed  # noqa: E402
+from pool import unique  # noqa: E402
 
 SIZE = 1 << 20
 NAMES = [
@@ -401,6 +403,44 @@ def check_dependencies(binary, scratch):
     require(b"0 matching private bytes" in must(binary, repo, *args).stdout, "second build preview")
 
 
+def check_rust_libraries(binary, scratch):
+    base = scratch / "libraries"
+    base.mkdir()
+    repo = seed(base, [])
+    a, b = base / "a", base / "b"
+    for tree in (a, b):
+        run(repo, "git", "worktree", "add", "-q", "--detach", tree)
+    files = []
+    for j, ext in enumerate(("rmeta", "rlib"), 1):
+        data = payload(ext, SIZE * j)
+        first = a / "build/target/debug/deps" / f"libtree_2-0123456789abcdef.{ext}"
+        second = b / "build/target/release/deps" / f"libtree_2-fedcba9876543210.{ext}"
+        for p in (first, second):
+            p.parent.mkdir(exist_ok=True, parents=True)
+        first.write_bytes(data)
+        second.write_bytes(b"X" * 4096 + data[4096:] + b"private")
+        malformed = second.with_name(f"libtree_2-xxxxxxxxxxxxxxxx.{ext}")
+        malformed.write_bytes(data + b"x")
+        distant = second.with_name(f"libtree_2-1111111111111111.{ext}")
+        distant.write_bytes(data + b"y" * 1024)
+        renamed = second.with_name(f"renamed.{ext}")
+        renamed.write_bytes(data)
+        files.extend((first, second, malformed, distant, renamed))
+
+    before = unique(files)
+    snapshot = [(record(f), f.stat().st_mtime_ns) for f in files]
+    wanted = 6 * SIZE - 2 * 4096
+    args = ["compact", "--pool", a, b, "--artifacts"]
+    require(f"Preview only: {wanted} " in run(repo, binary, *args), "wrong library estimate")
+    doc = json.loads(run(repo, binary, "space", "--include-ignored", "--json"))
+    require(doc["complete"] and doc["matched_bytes"] == wanted, "library reports disagree")
+    require(unique(files) == before, "library preview remapped data")
+    require(f"Remapped {wanted} " in run(repo, binary, *args, "--apply"), "library remap")
+    require(before - unique(files) == wanted, "actual library extent reduction")
+    require([(record(f), f.stat().st_mtime_ns) for f in files] == snapshot, "modified a library")
+    require("Preview only: 0 " in run(repo, binary, *args), "repeat counted shared library data")
+
+
 def check_missing_donor(binary, scratch):
     base = scratch / "missing"
     base.mkdir()
@@ -431,6 +471,7 @@ def main(argv):
     checks(binary, scratch)
     check_redirect(binary, scratch)
     check_dependencies(binary, scratch)
+    check_rust_libraries(binary, scratch)
     check_missing_donor(binary, scratch)
     print("ok: compact --pool CLI guards, dirty/staged bytes, inodes and storage verified")
     return 0

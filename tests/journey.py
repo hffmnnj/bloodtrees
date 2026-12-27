@@ -1123,6 +1123,30 @@ printf yes > "$TRIGGER"
             self._assert_out_under_git(dest, data["out"])
         self.assertEqual(self._source_snapshot(), before)
 
+    def test_lean_cargo_is_an_explicit_child_setting(self):
+        dest = self.scratch / "cargo checkout"
+        self._bt(self.source, "add", dest, "--linked")
+        env = dict(self.env, CARGO_INCREMENTAL="1", CARGO_PROFILE_DEV_DEBUG="2",
+                   CARGO_PROFILE_RELEASE_DEBUG="1")
+        probe = """\
+import json, os, sys
+keys = ["CARGO_INCREMENTAL", "CARGO_PROFILE_DEV_DEBUG", "CARGO_PROFILE_RELEASE_DEBUG",
+        "CARGO_TARGET_DIR", "BLOODTREES_OUT"]
+print(json.dumps([[os.environ[k] for k in keys], sys.argv[1:]]))
+raise SystemExit(17)
+"""
+        for flags, expected in ((["--lean-cargo"], ["0", "0"]), ([], ["1", "2"])):
+            proc = self._bt_proc(dest, "run", *flags, "--", sys.executable, "-c", probe,
+                                 "--lean-cargo", "two words", env=env)
+            self.assertEqual(proc.returncode, 17, self._diag("bloodtrees", proc))
+            settings, args = json.loads(proc.stdout)
+            self.assertEqual(args, ["--lean-cargo", "two words"])
+            self.assertEqual(settings[:3], [*expected, "1"])
+            self.assertEqual(Path(settings[3]), Path(settings[4]) / "cargo")
+        for invalid in (["--lean-cargo", "--"], ["--lean-cargo", "cargo", "build"],
+                        ["--lean-cargo", "--lean-cargo", "--", sys.executable, "-c", "pass"]):
+            self.assertNotEqual(self._bt_proc(dest, "run", *invalid).returncode, 0)
+
     def test_clean_preview_and_apply_remove_only_generated_outputs(self):
         before = self._source_snapshot()
         dest = self.scratch / "clean checkout"
@@ -1166,6 +1190,29 @@ printf yes > "$TRIGGER"
         self._assert_worktree(dest, self.head_files, exact=False)
         self._git(dest, "diff", "--quiet", "HEAD")
         self.assertEqual(self._source_snapshot(), before)
+
+    @unittest.skipUnless(POSIX, "requires POSIX inode and link counts")
+    def test_cleanup_counts_only_the_last_managed_link(self):
+        dest = self.scratch / "build links"
+        self._bt(self.source, "add", dest, "--linked")
+        probe = """\
+from pathlib import Path
+import os
+out = Path(os.environ["BLOODTREES_OUT"])
+(out / "binary").write_bytes(b"a" * 16384)
+os.link(out / "binary", out / "binary-alias")
+(out / "published").write_bytes(b"b" * 4096)
+os.link(out / "published", "keep")
+(out / "single").write_bytes(b"c")
+"""
+        self._bt(dest, "run", "--", sys.executable, "-B", "-c", probe)
+        preview = self._bt(dest, "clean").splitlines()[0]
+        self.assertIn("4 files, 16385 logical bytes", preview)
+        self.assertIn(preview, self._bt(dest, "status"))
+        removed = self._bt(dest, "clean", "--apply")
+        self.assertEqual(removed.strip(), preview.replace("Reclaimable:", "Removed:"))
+        self.assertEqual((dest / "keep").read_bytes(), b"b" * 4096)
+        self.assertEqual((dest / "keep").stat().st_nlink, 1)
 
     def test_busy_checkout_and_modified_artifacts_are_protected(self):
         dest = self.scratch / "busy"

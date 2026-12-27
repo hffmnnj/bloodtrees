@@ -86,7 +86,7 @@ priv struct InstalledFile {
 priv struct Versions {
     by_contents: Map<str, str> = Map.new()
     by_name: Map<str, str> = Map.new()
-    sessions: Map<str, str> = Map.new()
+    variants: Map<str, str> = Map.new()
     pending: Map<str, InstalledFile> = Map.new()
     repeated: Set<str> = Set.new()
 }
@@ -133,16 +133,27 @@ priv fn version_batch(batch: Vec<InstalledFile>, mut sources: Versions, apply: b
     if !matches.is_empty() { pool_batch(matches, apply, mut result) }
 }
 
-// Rust incremental caches grow between sessions. Compare consecutive
-// versions of the same cache within its crate instead of hashing every
-// large, different-length file. Finish a remap before using that donor.
-priv fn incremental(file: InstalledFile, mut sources: Versions, apply: bool, mut result: Sharing)
+// Cargo appends a build fingerprint to library names. Strip only the
+// expected suffix; keep the crate name and artifact type distinct.
+priv fn rust_library(name: str) -> str {
+    if !name.ends_with(".rmeta") && !name.ends_with(".rlib") { return "" }
+    let leaf = std.path.file_name(name) ?? ""
+    let dot = std.text.rfind(leaf, ".") ?? 0
+    if !leaf.starts_with("lib") || dot <= 20 || leaf.byte(dot - 17) != 45 { return "" }
+    for i in 3..dot - 17 {
+        if !std.text.is_ascii_alnum(leaf.byte(i)) && leaf.byte(i) != 95 { return "" }
+    }
+    for i in dot - 16..dot {
+        if !std.text.is_ascii_hexdigit(leaf.byte(i)) { return "" }
+    }
+    "${leaf[0..dot - 17]}${leaf[dot..leaf.len()]}"
+}
+
+// Compare consecutive variants. Finish the remap before using the new
+// file as a donor. Names only select candidates, never authorize sharing.
+priv fn variant(file: InstalledFile, key: str, mut sources: Versions, apply: bool, mut result: Sharing)
     needs { Extents } {
-    let leaf = std.path.file_name(file.path) ?? ""
-    let session = std.path.parent(file.path) ?? ""
-    let crate = std.path.parent(session) ?? ""
-    let key = "${file.dev}:$crate/$leaf"
-    let previous = sources.sessions.get(key) ?? ""
+    let previous = sources.variants.get(key) ?? ""
     if !previous.is_empty() {
         let n = pool_file(PoolFile { primary: previous, peer: "", dest: file.path.clone(),
                                      dev: file.dev, inode: file.inode }, apply)
@@ -150,7 +161,7 @@ priv fn incremental(file: InstalledFile, mut sources: Versions, apply: bool, mut
         if n < 0 { result.unavailable += 1; return }
         result.matched += n.to_u64()
     }
-    let _ = sources.sessions.insert(key, file.path.clone())
+    let _ = sources.variants.insert(key.clone(), file.path.clone())
 }
 
 // Git must classify the path as untracked and ignored. At any nesting
@@ -185,7 +196,9 @@ priv fn pool_ignored(path: str, rows: Vec<str>, scope: str, mut sources: Version
         let file = InstalledFile { path: dest, dev: st.dev, inode: st.inode, size: st.len }
         if scope == "target" && name.contains("/incremental/") &&
            (name.ends_with("/query-cache.bin") || name.ends_with("/dep-graph.bin")) {
-            incremental(file, mut sources, apply, mut result)
+            let leaf = std.path.file_name(file.path) ?? ""
+            let crate = std.path.parent(std.path.parent(file.path) ?? "") ?? ""
+            variant(file, "${st.dev}:cache:$crate/$leaf", mut sources, apply, mut result)
             continue
         }
         // Both ordinary matching keys require the same device and size.
@@ -195,6 +208,14 @@ priv fn pool_ignored(path: str, rows: Vec<str>, scope: str, mut sources: Version
             let size = "${st.dev}:${st.len}"
             if !sources.repeated.contains(size) {
                 let .Some(first) = sources.pending.remove(size) else {
+                    // Only the first of a size has no equal-length donor.
+                    // A narrow bucket avoids reading unrelated large builds.
+                    if scope == "target" && st.len <= 16777216 {
+                        let lib = rust_library(name)
+                        if !lib.is_empty() {
+                            variant(file, "${st.dev}:lib:${st.len / 256}:$lib", mut sources, apply, mut result)
+                        }
+                    }
                     let _ = sources.pending.insert(size, move file)
                     continue
                 }
