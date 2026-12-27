@@ -32,6 +32,23 @@ def changed():
     yield "short-tail", chunk[BLOCK:], chunk
     yield "new-tail", chunk[BLOCK:-1] + b"y", chunk
     yield "long-tail", body[:-1], body[BLOCK:-1]
+    # Move in both directions across many read windows and ring wraps.
+    # Keep an odd-sized last page at its original address.
+    data = payload("neighbors", 768 * BLOCK)
+    tail = payload("partial", 97)
+    stride = 32 * BLOCK
+    swapped = bytearray(b"".join(data[i + stride:i + 2 * stride] + data[i:i + stride]
+                                 for i in range(0, len(data), 2 * stride)))
+    swapped[359 * BLOCK + 131] ^= 1
+    yield "neighbors", data + tail, bytes(swapped) + tail
+    # Roll the full pages but leave the short tail at the same offset.
+    yield "rolled", data + tail, payload("header", stride) + data[:-stride] + tail
+    yield "removed", data, data[stride:] + payload("append", stride)
+    # All sampled bytes predict a 32-page move. Change an unsampled
+    # byte in every page so no hint can authorize a range clone.
+    for i in range(0, len(swapped), BLOCK):
+        swapped[i + 64] ^= 1
+    yield "false-hints", data, bytes(swapped)
 
 
 def test(binary, root):
@@ -43,7 +60,8 @@ def test(binary, root):
     index = (src / ".git/index").read_bytes()
     want = {"insert": 16, "delete": 0, "clear": 0, "extend": 1,
             "one-byte": 1025 - 127, "replace": 1025, "edge": 2, "empty": 0, "aligned-eof": 0,
-            "short-tail": 0, "new-tail": 1, "long-tail": 1}
+            "short-tail": 0, "new-tail": 1, "long-tail": 1, "neighbors": 1,
+            "rolled": 32, "removed": 32, "false-hints": 768}
     for mode in ("linked", "standalone"):
         tree = root / mode
         run(src, binary, "add", tree, info["target_revision"], *(["--linked"] if mode == "linked" else []))
@@ -55,12 +73,13 @@ def test(binary, root):
             require(private == BLOCK * blocks, f"{name}: {private} private bytes, expected {BLOCK * blocks}")
             require(unique([source, dest]) - unique([source]) == private, f"extent union: {name}")
         require((tree / "empty").stat().st_blocks == 0, "zero-only file allocated blocks")
-        for name in ("edge", "insert", "empty"):
+        edited = {"edge", "insert", "empty", "neighbors"}
+        for name in edited:
             with (tree / name).open("r+b") as stream:
                 stream.seek(9 * BLOCK)
                 stream.write(payload(("change", name), BLOCK))
             require(digest((tree / name).read_bytes()) != expected[name], f"edit did not change {name}")
-        require(set(run(tree, "git", "diff", "--name-only").splitlines()) == {"edge", "insert", "empty"},
+        require(set(run(tree, "git", "diff", "--name-only").splitlines()) == edited,
                 "Git missed an edit")
         verify(src, info["donor_revision"], current)
         require(before == [(inode(src / p), (src / p).stat().st_mtime_ns) for p in current]

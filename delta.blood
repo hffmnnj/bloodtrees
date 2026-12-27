@@ -32,14 +32,15 @@ priv fn stream_blob(mut child: std.sys.IoChild, mut buf: std.bytes.Bytes, batch:
     }
     let offset: u64 = 0
     let shared: u64 = 0
-    let pending: [i64; 1] = [0]
+    // Range length, displacement, last move, scan cursor and 256 hints.
+    let pending: [i64; 260] = [0; 260]
     while offset < e.blob_size {
         let n = std.num.min(32768u64, e.blob_size - offset)
         need_blob(mut child, mut buf, n, e.path)?
         // If anonymous staging is unavailable, consume the frame without
         // writing it. A later frame can still be used, and Git handles this path.
         let matching = if slot.input < 0 { 0i64 } else {
-            Extents.delta_write(slot.input, slot.output, offset, buf.view_range(0, n), mut pending[0..1])
+            Extents.delta_write(slot.input, slot.output, offset, buf.view_range(0, n), mut pending[0..pending.len()])
         }
         if matching < 0 { fail Problem { message: "could not patch ${e.path}" } }
         shared += matching.to_u64()

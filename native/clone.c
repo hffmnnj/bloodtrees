@@ -648,7 +648,81 @@ int bt_delta_open(const char *dir, const char *name, uint64_t dev, uint64_t inod
 // The length difference predicts an aligned suffix after an insertion or
 // deletion. Only clone runs already compared with Git's blob. A failed
 // range clone can still use those same bytes from the held private file.
-enum { delta_blocks = 8, delta_window = delta_blocks * pool_block };
+enum { delta_blocks = 8, delta_window = delta_blocks * pool_block, delta_slots = 256 };
+// Every real source displacement is a multiple of the sector size.
+enum { write_data = 1, hole = 2 };
+
+static uint64_t mix_bytes(uint64_t hash, const unsigned char *buf, size_t n);
+
+static int64_t page_hint(const unsigned char *p) {
+    uint64_t v = mix_bytes(0, p, 16);
+    v = mix_bytes(v, p + pool_block / 2, 16);
+    return (int64_t)(mix_bytes(v, p + pool_block - 16, 16) & INT64_MAX);
+}
+
+// A pair of changed pages can signal a move even when EOF did not move.
+// Keep only a ring of nearby page hints, never an index of the entire
+// file. Read each new sector at most once for discovery. A hit only
+// suggests an offset for the full comparison below.
+static off_t find_move(int in, off_t source, off_t offset, const unsigned char *blob, size_t len,
+                       const off_t *op, int64_t *cursor, unsigned char *buf) {
+    size_t first = 0, blocks = len / pool_block;
+    while (first + 1 < blocks && (op[first] != write_data || op[first + 1] != write_data)) first++;
+    if (first + 1 >= blocks) return 0;
+    off_t page = offset / pool_block;
+    off_t start = page > delta_slots / 2 ? page - delta_slots / 2 : 0;
+    off_t end = start + delta_slots;
+    if (end > source / pool_block) end = source / pool_block;
+    if (end <= start + 1) return 0;
+    int64_t *keys = cursor + 1;
+    for (off_t i = *cursor > start ? *cursor : start; i < end; ) {
+        size_t n = end - i > delta_blocks ? delta_blocks : (size_t)(end - i);
+        ssize_t bytes = (ssize_t)(n * pool_block);
+        if (pread(in, buf, bytes, i * pool_block) != bytes) return 0;
+        for (size_t j = 0; j < n; j++) keys[(i + j) % delta_slots] = page_hint(buf + j * pool_block);
+        i += n;
+    }
+    *cursor = end;
+    for (size_t i = first; i + 1 < blocks; i++) {
+        if (op[i] != write_data || op[i + 1] != write_data) continue;
+        int64_t a = page_hint(blob + i * pool_block);
+        int64_t b = page_hint(blob + (i + 1) * pool_block);
+        for (off_t j = start; j + 1 < end; j++) {
+            off_t d = j - page - (off_t)i;
+            if (d && keys[j % delta_slots] == a && keys[(j + 1) % delta_slots] == b) return d * pool_block;
+        }
+    }
+    return 0;
+}
+
+// Partial EOF sectors can only be shared when they end both files.
+// Read a bounded span even for a shift that crosses either end.
+static int check_move(int in, off_t source, off_t target, off_t offset, off_t move,
+                      const unsigned char *blob, size_t len, off_t *op, unsigned char *buf) {
+    if (move % pool_block || move > INT64_MAX - offset) return 0;
+    off_t pos = offset + move;
+    if (pos >= source || pos <= -(off_t)len) return 0;
+    size_t first = pos < 0 ? (size_t)-pos : 0;
+    while (first < len && op[first / pool_block] != write_data) first += pool_block;
+    if (first >= len || pos > source - (off_t)first) return 0;
+    off_t begin = pos + (off_t)first;
+    if (begin >= source) return 0;
+    size_t n = len - first;
+    if (source - begin < (off_t)n) n = (size_t)(source - begin);
+    if (move != source - target) n -= n % pool_block;
+    if (!n) return 0;
+    if (pread(in, buf, n, begin) != (ssize_t)n) return -1;
+    int found = 0;
+    for (size_t i = 0; i < n; i += pool_block) {
+        size_t k = (first + i) / pool_block;
+        size_t bytes = n - i < pool_block ? n - i : pool_block;
+        if (op[k] == write_data && !memcmp(buf + i, blob + first + i, bytes)) {
+            op[k] = move;
+            found = 1;
+        }
+    }
+    return found;
+}
 
 static int64_t clone_run(int in, int out, off_t dest, off_t delta, size_t len,
                          unsigned char scratch[delta_window]) {
@@ -678,53 +752,46 @@ int64_t bt_delta_write(int in, int fd, uint64_t offset, const unsigned char *blo
     static const unsigned char zero[pool_block];
     struct stat st, source;
     if (offset % pool_block || len > sizeof buf || !len || offset > INT64_MAX - sizeof buf ||
-        count != 1 || !pending || *pending > (int64_t)offset || *pending < -(int64_t)offset || *pending % pool_block ||
+        count != 4 + delta_slots || !pending || pending[0] > (int64_t)offset || pending[0] < 0 || pending[0] % pool_block ||
+        pending[1] % pool_block || pending[2] % pool_block || pending[2] < -delta_slots * pool_block ||
+        pending[2] > delta_slots * pool_block || pending[3] < 0 ||
         fstat(fd, &st) || st.st_nlink || !S_ISREG(st.st_mode) ||
         fstat(in, &source) || source.st_nlink || !S_ISREG(source.st_mode) ||
-        source.st_dev != st.st_dev || source.st_ino == st.st_ino ||
+        source.st_dev != st.st_dev || source.st_ino == st.st_ino || pending[3] > source.st_size / pool_block ||
+        pending[1] < pending[0] - (int64_t)offset || pending[1] > INT64_MAX - (int64_t)offset ||
+        (pending[0] && pending[1] + (int64_t)offset > source.st_size) ||
         offset + len > (uint64_t)st.st_size || (len % pool_block && offset + len != (uint64_t)st.st_size)) return -1;
     off_t delta = source.st_size - st.st_size;
-    ssize_t n = pread(in, buf, len, offset);
-    if (n < 0) return -1;
-    // A partial block must end both files: use the shifted check if the lengths differ.
-    if (len % pool_block && delta) n -= n % pool_block;
-    enum { direct, write_data, hole, shifted } op[delta_blocks];
-    size_t matched = 0, first = len;
+    off_t op[delta_blocks];
     for (size_t i = 0; i < len; i += pool_block) {
         size_t size = len - i < pool_block ? len - i : pool_block;
-        if (!memcmp(blob + i, zero, size)) {
-            op[i / pool_block] = hole;
-        } else if (i + size <= (size_t)n && !memcmp(buf + i, blob + i, size)) {
-            op[i / pool_block] = direct;
-        } else {
-            op[i / pool_block] = write_data;
-            if (i < first) first = i;
-        }
+        op[i / pool_block] = !memcmp(blob + i, zero, size) ? hole : write_data;
     }
-    // Only retry differing, nonzero blocks at the alternate offset.
-    if (delta && !(delta % pool_block)) {
-        off_t pos = (off_t)offset + delta;
-        if (pos < 0 && (size_t)-pos > first) first = (size_t)-pos;
-        if (first < len) {
-            if (pread(in, buf + first, len - first, pos + (off_t)first) != (ssize_t)(len - first)) return -1;
-            for (size_t i = first; i < len; i += pool_block) {
-                size_t size = len - i < pool_block ? len - i : pool_block;
-                if (op[i / pool_block] == write_data && !memcmp(buf + i, blob + i, size))
-                    op[i / pool_block] = shifted;
-            }
-        }
+    // Continue a long run before probing its old offset again. Each
+    // pass reads only if there are nonzero, unmatched pages left.
+    off_t shifts[] = { pending[1], 0, delta, pending[2] };
+    for (size_t i = 0; i < sizeof shifts / sizeof *shifts; i++) {
+        size_t j = 0;
+        while (j < i && shifts[j] != shifts[i]) j++;
+        if (j == i && check_move(in, source.st_size, st.st_size, offset, shifts[i], blob, len, op, buf) < 0) return -1;
     }
-    // One signed byte count represents the unfinished direct (+) or
-    // shifted (-) run. The EOF flush is part of this last window.
+    off_t move = find_move(in, source.st_size, offset, blob, len, op, pending + 3, buf);
+    if (move && move != pending[2] && move != delta) {
+        int found = check_move(in, source.st_size, st.st_size, offset, move, blob, len, op, buf);
+        if (found < 0) return -1;
+        if (found) pending[2] = move;
+    }
+    // Keep one contiguous source run across window boundaries.
+    size_t matched = 0;
     for (size_t i = 0; ; ) {
         if (i == len && offset + i < (uint64_t)st.st_size) break;
         size_t at = i / pool_block;
-        if (*pending && (i == len || op[at] != (*pending > 0 ? direct : shifted))) {
-            size_t size = (size_t)(*pending > 0 ? *pending : -*pending);
-            int64_t shared = clone_run(in, fd, offset + i - size, *pending > 0 ? 0 : delta, size, buf);
+        if (pending[0] && (i == len || op[at] != pending[1])) {
+            size_t size = (size_t)pending[0];
+            int64_t shared = clone_run(in, fd, offset + i - size, pending[1], size, buf);
             if (shared < 0) return -1;
             matched += (size_t)shared;
-            *pending = 0;
+            pending[0] = pending[1] = 0;
         }
         if (i == len) break;
         size_t end = i + pool_block;
@@ -732,12 +799,13 @@ int64_t bt_delta_write(int in, int fd, uint64_t offset, const unsigned char *blo
         if (end > len) end = len;
         size_t bytes = end - i;
         switch (op[at]) {
-            case shifted: *pending -= (int64_t)bytes; break;
-            case direct: *pending += (int64_t)bytes; break;
             case hole: break;
             case write_data:
                 if (pwrite(fd, blob + i, bytes, offset + i) != (ssize_t)bytes) return -1;
                 break;
+            default:
+                pending[0] += (int64_t)bytes;
+                pending[1] = op[at];
         }
         i = end;
     }
