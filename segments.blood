@@ -65,7 +65,7 @@ priv fn segment_mount(root: str) -> u64 needs { Extents } fails { Problem } {
 priv fn segment_probe(root: str, mount: u64, scope: u64, file: InstalledFile, twin: PackTwin) -> SegmentHints
     needs { Extents } {
     if twin.mount != 0 && twin.mount != mount { return SegmentHints {} }
-    if !pack_size(file.size) { return SegmentHints { count: 0 } }
+    if !pack_size(file.size, SEGMENT_BYTES) { return SegmentHints { count: 0 } }
     provide { std.mem.Arena } {
         let path = pack_name(std.path.join(root, file.path)) catch { std.Malformed { .. } => return SegmentHints {} }
         let alias = pack_name(twin.path) catch { std.Malformed { .. } => return SegmentHints {} }
@@ -138,23 +138,8 @@ priv fn segment_match(source: PackTree, a: PackItem, dest: PackTree, b: PackItem
     }
 }
 
-// Git can stage a name without changing the working file's timestamps.
-// Remember each participating index before preflight and reject a
-// replacement, including on the donor side of a cross-tree comparison.
-priv struct SegmentGuard {
-    path: str
-    stat: std.sys.Stat
-}
-
-priv fn check_segment_index(guard: Option<SegmentGuard>) needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
-    let .Some(old) = guard else { fail Problem { message: "missing Git index guard" } }
-    if old.stat.kind != .File || std.sys.Fs.stat(old.path)? != old.stat {
-        fail Problem { message: "Git index changed during segment scan: ${old.path}" }
-    }
-}
-
 priv fn segment_ranges(trees: Vec<PackTree>, work: SegmentWork, mut donors: Map<u64, SegmentRef>,
-                       guards: Vec<Option<SegmentGuard>>, apply: bool, mut row: SegmentUsage)
+                       guards: Vec<Option<IndexGuard>>, apply: bool, mut row: SegmentUsage)
     needs { Extents, std.sys.Fs } fails { Problem, std.sys.IoError } {
     let dest = trees[work.target.tree]
     let file = dest.items[work.target.item]
@@ -179,8 +164,8 @@ priv fn segment_ranges(trees: Vec<PackTree>, work: SegmentWork, mut donors: Map<
         }
         let source = trees[origin.tree]
         if apply {
-            check_segment_index(guards[origin.tree])?
-            check_segment_index(guards[work.target.tree])?
+            check_build_index(guards[origin.tree])?
+            check_build_index(guards[work.target.tree])?
         }
         let result = segment_match(source, source.items[origin.item], dest, file, start, end - start, apply)
         if result < 0 { fail Problem { message: "could not compare or share ${file.file.path}" } }
@@ -211,18 +196,17 @@ priv fn segment_pass(common: str, targets: Vec<str>, links: bool, mut report: Se
         index.trees.push(move tree)
     }
     if index.work.is_empty() { return }
-    let guards: Vec<Option<SegmentGuard>> = []
+    let guards: Vec<Option<IndexGuard>> = []
     if report.apply {
         for i in 0..index.trees.len() {
             current = i
             if index.trees[i].items.is_empty() { guards.push(.None); continue }
-            let path = std.path.join(registry_link(targets[i], ".git", "gitdir: ")?, "index")
-            guards.push(.Some(SegmentGuard { path: path.clone(), stat: std.sys.Fs.stat(path)? }))
+            guards.push(.Some(build_index(targets[i])?))
             segment_recheck(index.trees[i], common)?
         }
         for i in 0..guards.len() {
             current = i
-            if guards[i].is_some() { check_segment_index(guards[i])? }
+            if guards[i].is_some() { check_build_index(guards[i])? }
         }
     }
     let last = index.trees.len()

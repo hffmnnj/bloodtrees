@@ -51,15 +51,20 @@ priv struct PackPeer {
     path: str = ""
     twin: PackTwin = PackTwin {}
     inode: u64 = 0
+    owner: u64 = 0
     stamp: [u64; 5] = [0, 0, 0, 0, 0]
 }
 
-priv fn pack_size(size: u64) -> bool { size >= 131072 && size <= 1073741824 }
+// A file occupying just one 4 KiB sector cannot give a sector back.
+priv const PACK_SMALL: u64 = 4097
+priv const PACK_MIN: u64 = 131072
+priv fn pack_size(size: u64, minimum: u64) -> bool { size >= minimum && size <= 1073741824 }
 
 // A pair exists only when Git lists both distinct names as ignored in
 // this checkout, in one scope. Never admit it to ordinary block pooling.
 priv struct PackPairs {
     enabled: bool = false
+    minimum: u64 = PACK_MIN
     waiting: Map<str, InstalledFile> = Map.new()
     twins: Map<str, PackTwin> = Map.new()
     complete: Vec<(u64, InstalledFile, str)> = []
@@ -171,6 +176,8 @@ priv struct PackItem {
 priv struct PackTree {
     usage: PackUsage
     pairs: bool = false
+    minimum: u64 = PACK_MIN
+    owner: u64 = 0
     items: Vec<PackItem> = []
     previous: Vec<PackItem> = []
 }
@@ -178,6 +185,7 @@ priv struct PackTree {
 priv struct PackRun {
     trees: Vec<PackTree> = []
     pairs: bool = false
+    minimum: u64 = PACK_MIN
     // One possible destination per size; inode zero marks multiple
     // destinations that need the full content-hint lookup.
     first: Map<str, PackPeer> = Map.new()
@@ -186,8 +194,8 @@ priv struct PackRun {
 
 priv fn pack_tree(path: str, common: str, mut run: PackRun) -> PackTree
     needs { Shell, Extents, std.tasks.Tasks } fails { Problem, std.sys.IoError } {
-    let pairs = PackPairs { enabled: run.pairs }
-    let rows = pool_entries(path, ["target", "build"], 131072, mut pairs)?
+    let pairs = PackPairs { enabled: run.pairs, minimum: run.minimum }
+    let rows = pool_entries(path, ["target", "build"], run.minimum, mut pairs)?
     pool_member(path, common)?
     include_pairs(path, mut rows, mut pairs)?
     pack_rows(path, rows, 0, pairs.twins, mut run)
@@ -196,12 +204,13 @@ priv fn pack_tree(path: str, common: str, mut run: PackRun) -> PackTree
 // A combined survey already collected the build paths, after node_modules.
 priv fn pack_rows(path: str, rows: Vec<Vec<InstalledFile>>, start: u64, twins: Map<str, PackTwin>,
                   mut run: PackRun) -> PackTree needs { Extents, std.tasks.Tasks } {
-    let tree = PackTree { usage: PackUsage { path: path.clone() }, pairs: !twins.is_empty() }
+    let tree = PackTree { usage: PackUsage { path: path.clone() }, pairs: !twins.is_empty(),
+                          minimum: run.minimum, owner: run.trees.len() }
     for scope in start..rows.len() {
         let group = rows[scope]
         let batch: Vec<u64> = []
         for i in 0..group.len() {
-            if !pack_size(group[i].size) { continue }
+            if !pack_size(group[i].size, run.minimum) { continue }
             batch.push(i)
             if batch.len() == 256 {
                 pack_batch(path, group, scope - start, batch, twins, mut run, mut tree)
@@ -305,7 +314,7 @@ priv fn pack_previous(mut tree: PackTree, first: Map<str, PackPeer>, mut peers: 
         let key = if hint == PACK_EQUAL { size.clone() } else { "$size:$hint" }
         if !peers.contains(key) {
             let _ = peers.insert(key, PackPeer { path: std.path.join(path, file.path), twin: item.twin.clone(),
-                                                 inode: file.inode, stamp: item.plan.stamp })
+                                                 inode: file.inode, stamp: item.plan.stamp, owner: tree.owner })
         }
     }
     tree.previous = move pending
@@ -330,17 +339,46 @@ priv fn check_products(rows: Vec<Vec<InstalledFile>>, items: Vec<PackItem>, twin
 
 priv fn pack_recheck(tree: PackTree, common: str) needs { Shell, Extents } fails { Problem, std.sys.IoError } {
     let path = tree.usage.path
-    let pairs = PackPairs { enabled: tree.pairs }
-    let rows = pool_entries(path, ["target", "build"], 131072, mut pairs)?
+    let pairs = PackPairs { enabled: tree.pairs, minimum: tree.minimum }
+    let rows = pool_entries(path, ["target", "build"], tree.minimum, mut pairs)?
     pool_member(path, common)?
     include_pairs(path, mut rows, mut pairs)?
     check_products(rows, tree.previous, pairs.twins)?
     check_products(rows, tree.items, pairs.twins)?
 }
 
+// Staging a file doesn't change the working inode. Remember the index
+// before re-listing ignored names, including for an earlier donor.
+priv struct IndexGuard {
+    path: str
+    stat: std.sys.Stat
+}
+
+priv fn build_index(root: str) -> IndexGuard needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
+    let path = std.path.join(registry_link(root, ".git", "gitdir: ")?, "index")
+    IndexGuard { path: path.clone(), stat: std.sys.Fs.stat(path)? }
+}
+
+priv fn check_build_index(guard: Option<IndexGuard>) needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
+    let .Some(old) = guard else { fail Problem { message: "missing Git index guard" } }
+    if old.stat.kind != .File || std.sys.Fs.stat(old.path)? != old.stat {
+        fail Problem { message: "Git index changed during build scan: ${old.path}" }
+    }
+}
+
+priv fn pack_preflight(tree: PackTree, common: str, later: bool) -> Option<IndexGuard>
+    needs { Shell, Extents } fails { Problem, std.sys.IoError } {
+    if tree.items.is_empty() && tree.previous.is_empty() { return .None }
+    let guard = build_index(tree.usage.path)?
+    // The first destination is rechecked immediately before use.
+    if !tree.previous.is_empty() || later { pack_recheck(tree, common)? }
+    .Some(guard)
+}
+
 priv fn pack_publish(common: str, mut run: PackRun, mut report: PackReport)
     needs { Shell, Extents, std.tasks.Tasks } {
     let peers: Map<str, PackPeer> = Map.new()
+    let guards: Vec<Option<IndexGuard>> = []
     let apply = report.apply
     if !run.first.is_empty() {
         for tree in mut run.trees {
@@ -368,11 +406,11 @@ priv fn pack_publish(common: str, mut run: PackRun, mut report: PackReport)
         for tree in mut run.trees {
             let later = !first && !tree.items.is_empty()
             if !tree.items.is_empty() { first = false }
-            if tree.previous.is_empty() && !later { continue }
-            pack_recheck(tree, common) catch {
-                Problem { message } => { tree.usage.unavailable += 1; tree.usage.error = message },
-                std.sys.IoError { path, kind } => { tree.usage.unavailable += 1; tree.usage.error = "$path ($kind)" },
+            let guard = pack_preflight(tree, common, later) catch {
+                Problem { message } => { tree.usage.unavailable += 1; tree.usage.error = message; .None },
+                std.sys.IoError { path, kind } => { tree.usage.unavailable += 1; tree.usage.error = "$path ($kind)"; .None },
             }
+            guards.push(move guard)
             tree.previous.clear()
             if tree.usage.unavailable > 0 { run.failed = true; break }
         }
@@ -383,7 +421,7 @@ priv fn pack_publish(common: str, mut run: PackRun, mut report: PackReport)
     }
     for tree in run.trees {
         let usage = tree.usage.clone()
-        pack_items(tree, common, apply, mut peers, mut usage) catch {
+        pack_items(tree, common, apply, guards, mut peers, mut usage) catch {
             Problem { message } => { usage.unavailable += 1; usage.error = message },
             std.sys.IoError { path, kind } => { usage.unavailable += 1; usage.error = "$path ($kind)" },
         }
@@ -446,11 +484,15 @@ priv fn pack_estimates(mut tree: PackTree, mut batch: Vec<u64>, mut first: Map<s
     }
 }
 
-priv fn pack_items(tree: PackTree, common: str, apply: bool, mut peers: Map<str, PackPeer>, mut usage: PackUsage)
+priv fn pack_items(tree: PackTree, common: str, apply: bool, guards: Vec<Option<IndexGuard>>,
+                   mut peers: Map<str, PackPeer>, mut usage: PackUsage)
     needs { Shell, Extents } fails { Problem, std.sys.IoError } {
     if tree.items.is_empty() { return }
     let path = usage.path.clone()
-    if apply { pack_recheck(tree, common)? }
+    if apply {
+        pack_recheck(tree, common)?
+        for guard in guards { if guard.is_some() { check_build_index(guard)? } }
+    }
     for item in tree.items {
         let file = item.file
         let plan = item.plan
@@ -464,6 +506,10 @@ priv fn pack_items(tree: PackTree, common: str, apply: bool, mut peers: Map<str,
             let retry = pack_probe(path, file, item.twin, PackPeer {})
             if retry.savings > 0 && retry.stamp == plan.stamp { plan = retry }
             else { plan.savings = -1 }
+        }
+        if apply {
+            check_build_index(guards[tree.owner])?
+            if peer.inode != 0 && peer.owner != tree.owner { check_build_index(guards[peer.owner])? }
         }
         let status = pack_finish(path, file, item.twin, plan, peer, apply)
         if status < 0 {
@@ -481,7 +527,8 @@ priv fn pack_items(tree: PackTree, common: str, apply: bool, mut peers: Map<str,
             } else {
                 usage.estimated_savings_bytes += plan.savings.to_u64()
                 let full = std.path.join(path, file.path)
-                let _ = peers.insert(key, PackPeer { path: full, twin: item.twin.clone(), inode: file.inode, stamp: plan.stamp })
+                let _ = peers.insert(key, PackPeer { path: full, twin: item.twin.clone(), inode: file.inode,
+                                                    stamp: plan.stamp, owner: tree.owner })
             }
         }
     }
@@ -514,13 +561,19 @@ priv fn pack_artifacts(args: Vec<str>) needs { Shell, Extents, std.tasks.Tasks }
     let apply = false
     let json = false
     let pairs = false
+    let minimum = PACK_MIN
     for i in 2..args.len() {
         let arg = args[i]
         if arg == "--apply" && !apply { apply = true; continue }
         if arg == "--json" && !json { json = true; continue }
         if arg == "--link-pairs" && !pairs { pairs = true; continue }
+        if arg == "--small-files" && action == "--zstd" && minimum == PACK_MIN {
+            minimum = PACK_SMALL
+            continue
+        }
         if arg.starts_with("-") || arg.is_empty() {
-            fail Problem { message: "usage: btree compact $action PATH [PATH...] [--link-pairs] [--json] [--apply]" }
+            let extra = if action == "--zstd" { " [--small-files]" } else { "" }
+            fail Problem { message: "usage: btree compact $action PATH [PATH...] [--link-pairs]$extra [--json] [--apply]" }
         }
         let path = std.sys.Fs.resolve(arg)?
         if path == base || !entry.paths.contains(path) || targets.contains(path) {
@@ -533,7 +586,7 @@ priv fn pack_artifacts(args: Vec<str>) needs { Shell, Extents, std.tasks.Tasks }
     if targets.is_empty() { fail Problem { message: "compact $action needs at least one linked checkout" } }
     if action == "--segments" { return segment_artifacts(entry.common, targets, pairs, apply, json)? }
     let report = PackReport { apply }
-    let run = PackRun { pairs }
+    let run = PackRun { pairs, minimum }
     for path in targets {
         let tree = pack_tree(path, entry.common, mut run) catch {
             Problem { message } => PackTree { usage: PackUsage { path: path.clone(), unavailable: 1, error: message } },

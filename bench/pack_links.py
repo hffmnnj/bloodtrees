@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Measure local hard-link pairs, then optionally matching compressed segments."""
+"""Measure local hard-link pairs, compressed segments and smaller build outputs."""
 
 import argparse
 from collections import Counter
@@ -20,10 +20,11 @@ def local_pairs(tree):
     return sorted(size for (_, _, size), count in names.items() if count == 2)
 
 
-def measure(root, binary, segments):
+def measure(root, binary, name):
     before = load(root, "after")
     require(before["together"], "prepare with --together, run the default pass and measure combined-after.txt first")
-    name = "segments" if segments else "links"
+    segments = name == "segments"
+    small = name == "small"
     require(not (root / f"{name}.json").exists(), "already measured")
     trees = [root / name for name in NAMES]
     sizes = [size for tree in trees for size in local_pairs(tree)]
@@ -34,11 +35,16 @@ def measure(root, binary, segments):
         baseline_sha256=before["binary_sha256"], binary_sha256=digest(binary.read_bytes()).hex(),
         before=before["before"], compressed=before["after"], pair_sizes=sizes,
     )
-    if segments:
+    if segments or small:
         links = report_data(root, "links")
         data.update(pairs=links["after"], pairs_sha256=links["binary_sha256"])
+    if small:
+        previous = report_data(root, "segments")
+        require(previous["pairs"] == data["pairs"], "unexpected segment baseline")
+        data.update(segments=previous["after"], segments_sha256=previous["binary_sha256"])
+        args.append("--link-pairs")
     for step in ("default", "preview", "apply", "repeat"):
-        flags = [] if step == "default" else ["--link-pairs"]
+        flags = [] if step == "default" else ["--small-files" if small else "--link-pairs"]
         if step == "apply":
             flags.append("--apply")
         raw = run(root / "source", root / "meter", binary, *args, *flags)
@@ -58,7 +64,10 @@ def measure(root, binary, segments):
             for key, value in report.items():
                 if key != "apply":
                     require(value == data["preview"][key], f"applied {key} differs from preview")
-            if not segments:
+            if small:
+                require(4096 * report["files"] < report["input_bytes"] < 131072 * report["files"],
+                        "unexpected size range")
+            elif not segments:
                 require(report["files"] == len(sizes) and report["input_bytes"] == sum(sizes), "pair accounting")
         data[step] = dict(ms=ms, maxrss_kib=rss, output_blocks=blocks, **report)
     with (root / f"{name}.json").open("x") as stream:
@@ -77,16 +86,21 @@ if __name__ == "__main__":
     require(os.geteuid() != 0, "run this harness without privileges")
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("binary", type=Path, nargs="?")
-    cli.add_argument("--segments", action="store_true", help="measure sharing after the hard-link pass")
+    stage = cli.add_mutually_exclusive_group()
+    stage.add_argument("--segments", action="store_const", const="segments", dest="name",
+                       help="measure sharing after the hard-link pass")
+    stage.add_argument("--small-files", action="store_const", const="small", dest="name",
+                       help="measure smaller outputs after sharing compressed segments")
+    cli.set_defaults(name="links")
     phase = cli.add_mutually_exclusive_group(required=True)
     phase.add_argument("--apply", type=Path, metavar="FIXTURE")
     phase.add_argument("--report", type=Path, metavar="FIXTURE")
     args = cli.parse_args()
     if args.report:
         root = args.report.resolve(strict=True)
-        data = report_data(root, "segments" if args.segments else "links")
+        data = report_data(root, args.name)
         print(json.dumps(data, indent=2))
     elif args.binary:
-        measure(args.apply.resolve(strict=True), args.binary.resolve(strict=True), args.segments)
+        measure(args.apply.resolve(strict=True), args.binary.resolve(strict=True), args.name)
     else:
         cli.error("provide BINARY with --apply")

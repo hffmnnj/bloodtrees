@@ -263,7 +263,7 @@ priv fn pool_entries(path: str, scopes: Vec<str>, minimum: u64, mut pairs: PackP
                     if !in_scope(name, scopes[i]) { continue }
                     let dest = std.path.join(path, name)
                     let st = std.sys.Fs.stat(dest) catch { std.sys.IoError { .. } => break }
-                    let pair = pairs.enabled && st.nlink == 2 && scopes[i] != "node_modules" && pack_size(st.len)
+                    let pair = pairs.enabled && st.nlink == 2 && scopes[i] != "node_modules" && pack_size(st.len, pairs.minimum)
                     if st.kind == .File && st.len >= minimum && (st.nlink == 1 || pair) && st.inode != 0 {
                         // Keep the capture limit for retained records, not
                         // for names already discarded from the stream.

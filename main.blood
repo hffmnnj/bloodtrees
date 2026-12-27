@@ -56,9 +56,9 @@ bloodtrees (btree)   independent, space-efficient Git checkouts
   bloodtrees git <git arguments>
   bloodtrees compact [--against PATH] [--build] [--apply]
   bloodtrees compact --pool PATH [PATH...] [--dependencies|--artifacts[=build]] [--from-primary] [--apply]
-  bloodtrees compact --zstd PATH [PATH...] [--link-pairs] [--json] [--apply]
+  bloodtrees compact --zstd PATH [PATH...] [--link-pairs] [--small-files] [--json] [--apply]
   bloodtrees compact --segments PATH [PATH...] [--link-pairs] [--json] [--apply]
-  bloodtrees space [--repo PATH]... [--under PATH]... [--include-ignored [--from-primary] [--zstd [--link-pairs]]] [--json]
+  bloodtrees space [--repo PATH]... [--under PATH]... [--include-ignored [--from-primary] [--zstd [--link-pairs] [--small-files]]] [--json]
   bloodtrees convert --to standalone NEW_PATH [--apply]
   bloodtrees convert --to worktree NEW_PATH --repo PRIMARY [--apply]
       [--branch NAME|--detach] [--include-ignored]
@@ -72,6 +72,7 @@ space is a read-only estimate for registered worktrees on Linux Btrfs.
 compact --zstd compresses private ignored target/ and build/ files in named linked checkouts.
 compact --segments shares matching compressed 128 KiB regions in those outputs (Linux Btrfs).
 --link-pairs also considers two hard links to one ignored file in the same checkout and build scope.
+--small-files lowers the compression minimum from 128 KiB to 4,097 bytes in compact and space.
 --from-primary also reads ignored files in the primary checkout as donors only.
 run isolates build output. --zstd starts a compressed build directory on Linux Btrfs.
 Compression persists there. --lean-cargo skips incremental builds and dev debug info.

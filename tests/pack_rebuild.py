@@ -79,7 +79,11 @@ def late_add(binary, root, primary, recipient, donor, last):
 set -eu
 case " $* " in
   *" ls-files "*) if test "$PWD" = "$LAST"; then
-    "$REAL" -C "$CHANGED" add -f -- target/late.ignored
+    if test -z "${SECOND:-}"; then
+      "$REAL" -C "$CHANGED" add -f -- target/late.ignored
+    elif ! mkdir "$SECOND" 2>/dev/null; then
+      "$REAL" -C "$CHANGED" add -f -- target/older.ignored
+    fi
   fi ;;
 esac
 exec "$REAL" "$@"
@@ -109,6 +113,25 @@ exec "$REAL" "$@"
         require(result.returncode == 1 and not doc["complete"] and not doc["files"], doc)
         require(src.read_bytes() == dst.read_bytes() == data and extra.read_bytes() == packed("independent", 5 * MIN), doc)
         require(original == (fiemap(src), fiemap(dst), fiemap(extra)), doc)
+
+    # The donor already passed its own second listing when another tree
+    # stages it. Catch that change before even the unrelated first write.
+    rel = "target/older.ignored"
+    src = put(donor, rel, data)
+    extent_check(src, len(data))
+    require(apply(binary, primary, [donor])["files"] == 1, "old donor setup")
+    paths = [src, put(later, rel, packed("other", MIN)), put(recipient, rel, data)]
+    before = [fiemap(p) for p in paths]
+    plan = compact_preview(binary, primary, [donor, later, recipient])
+    require(plan["files"] == 2 and plan["reused_files"] == 1, plan)
+    env = dict(ENV, REAL=shutil.which("git"), LAST=str(recipient), SECOND=str(root / "first-listing"),
+               CHANGED=str(donor), PATH=f"{wrapper.parent}:{ENV['PATH']}")
+    result = subprocess.run([binary, "compact", "--zstd", donor, later, recipient, "--apply", "--json"],
+                            cwd=primary, env=env, text=True, capture_output=True, timeout=60)
+    require(run(donor, "git", "ls-files", "--", rel) == rel, "second-listing handoff not reached")
+    doc = json.loads(result.stdout)
+    require(result.returncode == 1 and not doc["complete"] and not doc["files"], doc)
+    require(before == [fiemap(p) for p in paths], "remapped despite staged donor")
 
 
 def main(argv):

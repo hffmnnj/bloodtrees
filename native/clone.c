@@ -804,7 +804,7 @@ int64_t bt_pool(const char *primary, const char *peer, const char *to,
 
 #if defined(__linux__)
 
-enum { pack_unit = 128 * 1024, pack_max = 1024 * 1024 * 1024 };
+enum { pack_min = pool_block + 1, pack_unit = 128 * 1024, pack_max = 1024 * 1024 * 1024 };
 typedef size_t (*compress_fn)(void *, size_t, const void *, size_t, int);
 
 // Keep one process-lifetime reference for the parallel scan. Opening
@@ -915,12 +915,13 @@ static int64_t pack_estimate(int fd, size_t size, unsigned char *buf, uint64_t *
     int64_t saved = 0;
     uint64_t hash = size;
     size_t eligible = 0;
+    size_t unit = size < pack_unit ? size : pack_unit;
     for (size_t off = 0; off < size; off += pack_unit) {
         size_t len = size - off < pack_unit ? size - off : pack_unit;
         if (pread(fd, buf, len, off) != (ssize_t)len) return -1;
         hash = mix_bytes(hash, buf, len);
-        size_t z = pack_compress(buf + pack_unit, pack_unit * 2, buf, len, 1);
-        if (!z || z > pack_unit * 2) return -1;
+        size_t z = pack_compress(buf + unit, unit * 2, buf, len, 1);
+        if (!z || z > unit * 2) return -1;
         size_t blocks = (len + pool_block - 1) / pool_block;
         size_t packed = (z + pool_block - 1) / pool_block;
         if (packed < blocks) {
@@ -1026,7 +1027,7 @@ int bt_pack_available(void) {
 // during discovery, but a changed candidate when revisiting a plan.
 static int pack_candidate(struct pack_names names, uint64_t dev, uint64_t inode, uint64_t size,
                           struct stat *st, int writable) {
-    if (!inode || size < pack_unit || size > pack_max) return -1;
+    if (!inode || size < pack_min || size > pack_max) return -1;
     struct statfs fs;
     int fd = pack_input(names, st, writable);
     if (fd < 0) return -1;
@@ -1081,11 +1082,15 @@ static int pack_peer(int fd, const struct stat *st, struct pack_names names, uin
     pack_times(&s, times);
     if (s.st_dev != st->st_dev || s.st_ino != inode || s.st_ino == st->st_ino ||
         s.st_size != st->st_size || s.st_uid != st->st_uid || memcmp(times, prior + 1, sizeof times)) goto done;
-    if (s.st_size < pack_unit) goto done;
-    off_t tail = s.st_size - pool_block;
-    result = pack_equal(source, fd, 0, pool_block);
-    if (result == 1) result = pack_equal(source, fd, tail, s.st_size);
-    if (result == 1) result = pack_equal(source, fd, pool_block, tail);
+    if (s.st_size < pack_min) goto done;
+    if (s.st_size <= 32768) {
+        result = pack_equal(source, fd, 0, s.st_size);
+    } else {
+        off_t tail = s.st_size - pool_block;
+        result = pack_equal(source, fd, 0, pool_block);
+        if (result == 1) result = pack_equal(source, fd, tail, s.st_size);
+        if (result == 1) result = pack_equal(source, fd, pool_block, tail);
+    }
     if (result != 1) goto done;
     if (apply_to && (pack_map(source, 0, s.st_size, pack_shared, NULL) < s.st_size / 2 ||
                      pack_remap(*apply_to, st, source, &s, names) != 1)) result = -1;
@@ -1354,7 +1359,7 @@ int64_t bt_pack_probe(const char *path, const char *twin, uint64_t mount, uint64
         if (same < 0) goto done;
         if (same) { stamp[0] = prior[0]; result = -2; goto done; }
     }
-    unsigned char *buf = malloc(3 * pack_unit);
+    unsigned char *buf = malloc(3 * (size < pack_unit ? size : pack_unit));
     if (!buf) goto done;
     result = pack_estimate(fd, size, buf, stamp);
     free(buf);
