@@ -57,10 +57,10 @@ bloodtrees (btree)   independent, space-efficient Git checkouts
   bloodtrees worktree <git-worktree arguments>    alias: wt
   bloodtrees git <git arguments>
   bloodtrees compact [--against PATH] [--build] [--apply]
-  bloodtrees compact --pool PATH [PATH...] [--dependencies|--artifacts[=build]] [--from-primary] [--apply]
-  bloodtrees compact --zstd PATH [PATH...] [--link-pairs|--dependencies] [--small-files] [--json] [--apply]
+  bloodtrees compact --pool PATH [PATH...] [--dependencies|--web|--artifacts[=build]] [--from-primary] [--apply]
+  bloodtrees compact --zstd PATH [PATH...] [--link-pairs|--dependencies|--web] [--small-files] [--json] [--apply]
   bloodtrees compact --segments PATH [PATH...] [--shifted] [--link-pairs] [--json] [--apply]
-  bloodtrees space [--repo PATH]... [--under PATH]... [--include-ignored [--from-primary] [--zstd [--link-pairs] [--small-files] [--dependencies]]] [--json]
+  bloodtrees space [--repo PATH]... [--under PATH]... [--include-ignored [--from-primary] [--web] [--zstd [--link-pairs] [--small-files] [--dependencies]]] [--json]
   bloodtrees convert --to standalone NEW_PATH [--branch NAME|--detach] [--include-ignored] [--compact-index] [--apply]
   bloodtrees convert --to worktree NEW_PATH --repo PRIMARY
       [--branch NAME|--detach] [--include-ignored] [--compact-index] [--apply]
@@ -74,6 +74,7 @@ add and convert accept --compact-index for Git index v4. With add --only it also
 space is a read-only estimate for registered worktrees on Linux Btrfs.
 compact --zstd compresses private ignored target/ and build/ files in named linked checkouts.
 Add --dependencies to compress ignored node_modules files instead. Hard links are excluded.
+Use --web for ignored static assets in dist, .next, .svelte-kit, .nuxt, .output, .vite and .astro.
 compact --segments shares matching compressed 128 KiB regions in those outputs (Linux Btrfs).
 --shifted also checks compressed regions at different 128 KiB offsets in distinct files.
 --link-pairs also considers two hard links to one ignored file in the same checkout and build scope.

@@ -283,15 +283,33 @@ priv fn variant(file: InstalledFile, key: str, mut sources: Versions, apply: boo
 }
 
 // Git must classify the path as untracked and ignored. At any nesting
-// depth the priority is node_modules, target, then build. Each file is
+// depth the priority is node_modules, target, build, then web. Each file is
 // eligible in exactly one pass, even in target/debug/build or build/target.
 priv fn in_scope(name: str, scope: str) -> bool {
+    if scope == "web" {
+        for other in ["node_modules", "target", "build"] {
+            if name.starts_with("$other/") || name.contains("/$other/") { return false }
+        }
+        let asset = for suffix in [".js", ".mjs", ".cjs", ".css", ".html", ".json", ".map",
+                                   ".svg", ".wasm", ".d.ts", ".rsc", ".xml", ".txt"] {
+            if name.ends_with(suffix) { break true }
+        } else { false }
+        if !asset { return false }
+        for folder in web_folders() {
+            if name.starts_with("$folder/") || name.contains("/$folder/") { return true }
+        }
+        return false
+    }
     if !name.starts_with("$scope/") && !name.contains("/$scope/") { return false }
     if scope == "node_modules" { return true }
     if name.starts_with("node_modules/") || name.contains("/node_modules/") ||
        name.ends_with(".lock") || name.ends_with(".part.bin") { return false }
     if scope == "build" && (name.starts_with("target/") || name.contains("/target/")) { return false }
     true
+}
+
+priv fn web_folders() -> Vec<str> {
+    ["dist", ".next", ".svelte-kit", ".nuxt", ".output", ".vite", ".astro"]
 }
 
 // Git can print millions of paths. Drop ineligible files as the listing
@@ -345,7 +363,7 @@ priv fn collect_listing(path: str, names: str, scopes: Vec<str>, minimum: u64, m
             let name = names[offsets[i]..offsets[i + 1] - 1]
             for scope in 0..scopes.len() {
                 if !in_scope(name, scopes[scope]) { continue }
-                if pair && scopes[scope] == "node_modules" { break }
+                if pair && (scopes[scope] == "node_modules" || scopes[scope] == "web") { break }
                 listing.retained += name.len() + 1
                 if listing.retained > 134217728 { fail Problem { message: "eligible ignored paths exceeded 128 MiB" } }
                 let file = InstalledFile { path: name.clone(), dev: stats[4 * i + 1], inode, size }
@@ -362,7 +380,12 @@ priv fn pool_entries(path: str, scopes: Vec<str>, minimum: u64, mut pairs: PackP
     let args: Vec<str> = ["--no-optional-locks", "-c", "core.fsmonitor=false", "ls-files",
                           "-z", "--others", "--ignored", "--exclude-standard", "--"]
     let listing = Listing {}
-    for scope in scopes { args.push(":(glob)**/$scope/**"); listing.groups.push([]) }
+    for scope in scopes {
+        if scope == "web" {
+            for folder in web_folders() { args.push(":(glob)**/$folder/**") }
+        } else { args.push(":(glob)**/$scope/**") }
+        listing.groups.push([])
+    }
     read_listing(path, args, scopes, minimum, mut pairs, mut listing)?
     listing.groups
 }
@@ -568,10 +591,11 @@ priv fn compact_pool(args: Vec<str>) needs { Shell, Extents, std.tasks.Tasks } f
         if arg == "--apply" && !apply { apply = true; continue }
         if arg == "--from-primary" && !from_primary { from_primary = true; continue }
         if arg == "--dependencies" && scope.is_empty() { scope = "node_modules"; continue }
+        if arg == "--web" && scope.is_empty() { scope = "web"; continue }
         if arg == "--artifacts" && scope.is_empty() { scope = "target"; continue }
         if arg == "--artifacts=build" && scope.is_empty() { scope = "build"; continue }
         if arg.starts_with("-") || arg.is_empty() {
-            fail Problem { message: "usage: bloodtrees compact --pool PATH [PATH...] [--dependencies|--artifacts[=build]] [--from-primary] [--apply]" }
+            fail Problem { message: "usage: bloodtrees compact --pool PATH [PATH...] [--dependencies|--web|--artifacts[=build]] [--from-primary] [--apply]" }
         }
         let path = std.sys.Fs.resolve(arg)?
         if path == base || !paths.contains(path) || targets.contains(path) {
@@ -582,7 +606,7 @@ priv fn compact_pool(args: Vec<str>) needs { Shell, Extents, std.tasks.Tasks } f
     }
     if targets.is_empty() { fail Problem { message: "--pool needs at least one linked checkout path" } }
     if from_primary && scope.is_empty() {
-        fail Problem { message: "--from-primary needs --dependencies or --artifacts; tracked files already use the primary" }
+        fail Problem { message: "--from-primary needs --dependencies, --web or --artifacts; tracked files already use the primary" }
     }
     let pool = start_pool(base, scope)?
     if from_primary {

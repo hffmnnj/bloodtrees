@@ -3,7 +3,7 @@ module space;
 
 import std.exception : enforce;
 import std.format : format;
-import std.json : JSONValue, parseJSON;
+import std.json : JSONType, JSONValue, parseJSON;
 import std.stdio : stdin, write, writef;
 import std.string : join;
 
@@ -24,18 +24,23 @@ string count(long n) {
 // Only the scopes without a compression estimate are common to both plans.
 void compare(JSONValue doc, JSONValue report, long total, long n) {
     auto pack = doc["compression"];
-    bool dependencies = ("dependency_compression" in doc) !is null;
-    enforce(doc["version"].integer == (dependencies ? 2 : 1));
+    bool web = ("web_compression" in doc) !is null;
+    auto packages = "dependency_compression" in doc;
+    bool dependencies = packages !is null && packages.type != JSONType.null_;
+    enforce(web ? packages !is null : (packages is null || dependencies));
+    enforce(doc["version"].integer == (web ? 3 : dependencies ? 2 : 1));
     enforce(pack["version"].integer == 1 && !pack["apply"].boolean);
     auto scopes = report["scopes"].array;
-    enforce(scopes.length == 4);
+    enforce(scopes.length == (web ? 5 : 4));
     auto commonBytes = scopes[0]["matched_bytes"].integer;
     auto packed = pack["estimated_savings_bytes"].integer;
     long files = pack["files"].integer, copies = pack["reused_files"].integer;
     enforce(packed >= 0 && files >= copies && copies >= 0);
     bool valid = report["complete"].boolean && pack["complete"].boolean;
-    if (dependencies) {
-        auto other = doc["dependency_compression"];
+    if (!dependencies) commonBytes += scopes[1]["matched_bytes"].integer;
+    foreach (key; ["dependency_compression", "web_compression"]) {
+        if (key == "web_compression" ? !web : !dependencies) continue;
+        auto other = doc[key];
         enforce(other["version"].integer == 1 && !other["apply"].boolean);
         auto size = other["estimated_savings_bytes"].integer;
         auto more = other["files"].integer;
@@ -46,7 +51,7 @@ void compare(JSONValue doc, JSONValue report, long total, long n) {
         files += more;
         copies += reused;
         valid = valid && other["complete"].boolean;
-    } else commonBytes += scopes[1]["matched_bytes"].integer;
+    }
     auto combined = doc["estimated_savings_bytes"].integer;
     enforce(packed >= 0 && combined >= commonBytes && combined - commonBytes == packed);
     auto complete = doc["complete"].boolean;
@@ -66,6 +71,7 @@ void compare(JSONValue doc, JSONValue report, long total, long n) {
     auto amounts = [total, combined];
     auto colors = ["#f6bf75", "#ff6849"];
     auto labels = ["Share matching blocks", dependencies ? "Compress builds and dependencies" : "Share blocks and compress builds"];
+    if (web) labels[1] = dependencies ? "Compress builds, dependencies and web assets" : "Share blocks and compress builds and web assets";
     foreach (i, bytes; amounts) {
         int y = 127 + 112 * cast(int)i;
         double w = high > 0 ? 1088.0 * bytes / high : 0;
@@ -96,10 +102,10 @@ void main() {
     auto scopes = report["scopes"].array;
     auto total = report["matched_bytes"].integer;
     auto complete = report["complete"].boolean;
-    immutable names = ["tracked", "node_modules", "target", "build"];
-    immutable labels = ["Tracked files", "Dependencies", "target", "build"];
-    immutable colors = ["#ff6648", "#f8ad57", "#f3dfab", "#91c5b1"];
-    enforce(scopes.length == 1 || scopes.length == names.length, "Unknown scope set");
+    immutable names = ["tracked", "node_modules", "target", "build", "web"];
+    immutable labels = ["Tracked files", "Dependencies", "target", "build", "Web assets"];
+    immutable colors = ["#ff6648", "#f8ad57", "#f3dfab", "#91c5b1", "#e9a7bd"];
+    enforce(scopes.length == 1 || scopes.length == 4 || scopes.length == names.length, "Unknown scope set");
     long sum, candidates;
     foreach (i, row; scopes) {
         enforce(row["name"].str == names[i]);
