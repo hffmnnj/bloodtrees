@@ -1,0 +1,169 @@
+namespace bloodtrees
+
+priv shareable extern service Extents {
+    fn segments_root(path: std.ffi.CStr) -> u64 = "bt_segments_root"
+    fn segments_scan(path: std.ffi.CStr, twin: std.ffi.CStr, mut id: [u64], scope: u64, shifted: i32,
+                     mut keys: [u64]) -> i32 = "bt_segments_scan"
+    fn segments_match(src: std.ffi.CStr, a: std.ffi.CStr, from: [u64], dest: std.ffi.CStr, b: std.ffi.CStr,
+                      to: [u64], first: u64, target: u64, count: u64, apply: i32) -> i32 = "bt_segments_match"
+    fn pack_available() -> i32 = "bt_pack_available"
+    fn pack_local(root: std.ffi.CStr, path: std.ffi.CStr, dev: u64, inode: u64) -> u64 = "bt_pack_local"
+    fn pack_hint(path: std.ffi.CStr, twin: std.ffi.CStr, mount: u64, dev: u64, inode: u64) -> i64 = "bt_pack_hint"
+    fn pack_scan(path: std.ffi.CStr, twin: std.ffi.CStr, mount: u64, dev: u64, inode: u64,
+                 size: u64, mut stamp: [u64]) -> i64 = "bt_pack_scan"
+    fn pack_probe(path: std.ffi.CStr, twin: std.ffi.CStr, mount: u64, dev: u64, inode: u64, size: u64, mut stamp: [u64],
+                  peer: std.ffi.CStr, second: std.ffi.CStr, volume: u64, other: u64, prior: [u64]) -> i64 = "bt_pack_probe"
+    fn pack_finish(root: std.ffi.CStr, path: std.ffi.CStr, twin: std.ffi.CStr, mount: u64, peer: std.ffi.CStr,
+                   second: std.ffi.CStr, volume: u64, dev: u64, inode: u64, size: u64, other: u64,
+                   stamp: [u64], prior: [u64], apply: i32) -> i32 = "bt_pack_finish"
+    fn clean_open() -> i32 = "bt_clean_open"
+    fn clean_close(watch: i32) -> i32 = "bt_clean_close"
+    fn retire_output(state: std.ffi.CStr, name: std.ffi.CStr, guard: [u64], modified: i64, changed: i64, watch: i32) -> i64 = "bt_retire_output"
+    fn descriptor_limit() -> i32 = "bt_descriptor_limit"
+    fn source_lengths(dir: std.ffi.CStr, paths: [u8], mut sizes: [i64]) -> i32 = "bt_source_lengths"
+    fn file_stats(dir: std.ffi.CStr, paths: [u8], mut entries: [u64]) -> i32 = "bt_ignored_stats"
+    fn volume(dir: std.ffi.CStr) -> i32 = "bt_volume"
+    fn exact_count(dir: std.ffi.CStr, expected: i32) -> i32 = "bt_exact_count"
+    fn publish(src: std.ffi.CStr, root: std.ffi.CStr, name: std.ffi.CStr, count: i32) -> i32 = "bt_publish"
+    fn duplicate(src: [u8], dest: [u8], mode: i32) -> i32 = "bt_clone"
+    fn delta_open(dir: std.ffi.CStr, name: std.ffi.CStr, dev: u64, inode: u64, mode: i32, size: u64, mut fds: [i32]) -> i32 = "bt_delta_open"
+    fn delta_write(input: i32, fd: i32, offset: u64, blob: [u8], mut pending: [i64]) -> i64 = "bt_delta_write"
+    fn delta_finish(input: i32, fd: i32, parent: i32, name: std.ffi.CStr, size: u64) -> i32 = "bt_delta_finish"
+    fn delta_close(input: i32, fd: i32, parent: i32) -> i32 = "bt_delta_close"
+    fn dedupe(src: std.ffi.CStr, dest: std.ffi.CStr, dev: u64, inode: u64, links: u64, scan: i32) -> i64 = "bt_dedupe"
+    fn pool(primary: std.ffi.CStr, peer: std.ffi.CStr, dest: std.ffi.CStr, dev: u64, inode: u64, apply: i32) -> i64 = "bt_pool"
+    fn pool_hint(path: std.ffi.CStr, dev: u64, inode: u64, mut mapped: [u64]) -> i64 = "bt_pool_hint"
+    fn pool_volume(path: std.ffi.CStr) -> i32 = "bt_pool_volume"
+    fn can_zstd(path: std.ffi.CStr) -> i32 = "bt_can_zstd"
+    fn zstd(path: std.ffi.CStr, dev: u64, inode: u64, enable: i32) -> i32 = "bt_zstd"
+    fn create_entry(src: std.ffi.CStr, dest: std.ffi.CStr, prefix: u64, parent: [u64],
+                    mode: i32, kind: i32) -> i32 = "bt_create_entry"
+}
+
+priv fn duplicate(src: str, dest: str, mode: u16) -> bool needs { Extents } fails { std.sys.IoError } {
+    let result = Extents.duplicate(src, dest, mode.to_i32())
+    if result < 0 { fail std.sys.io(.Denied, dest) }
+    result == 1
+}
+
+priv bundle Shell = { std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Stdio, std.sys.Clock }
+
+priv struct Problem { message: str }
+
+priv const HELP: str = """
+bloodtrees (btree)   independent, space-efficient Git checkouts
+
+  bloodtrees add PATH [REV] [--branch NAME] [--only DIR]... [--linked] [--copy] [--zstd] [--compact-index]
+  bloodtrees worktree <git-worktree arguments>    alias: wt
+  bloodtrees git <git arguments>
+  bloodtrees compact [--against PATH] [--build] [--apply]
+  bloodtrees compact --pool PATH [PATH...] [--dependencies|--web|--artifacts[=build]] [--from-primary] [--apply]
+  bloodtrees compact --zstd PATH [PATH...] [--link-pairs|--dependencies|--web] [--small-files] [--json] [--apply]
+  bloodtrees compact --segments PATH [PATH...] [--shifted] [--link-pairs] [--json] [--apply]
+  bloodtrees space [--repo PATH]... [--under PATH]... [--include-ignored [--from-primary] [--web] [--zstd [--link-pairs] [--small-files] [--dependencies]]] [--json]
+  bloodtrees convert --to standalone NEW_PATH [--branch NAME|--detach] [--include-ignored] [--compact-index] [--apply]
+  bloodtrees convert --to worktree NEW_PATH --repo PRIMARY
+      [--branch NAME|--detach] [--include-ignored] [--compact-index] [--apply]
+  bloodtrees status
+  bloodtrees run [--zstd] [--lean-cargo] -- PROGRAM [ARG]...
+  bloodtrees clean [--apply]
+
+Use worktree for native Git semantics, or add for clone-first creation.
+add --zstd compresses new writes in this checkout and its build directory (Linux Btrfs).
+add and convert accept --compact-index for Git index v4. With add --only it also requests a sparse index.
+space is a read-only estimate for registered worktrees on Linux Btrfs.
+compact --zstd compresses private ignored target/ and build/ files in named linked checkouts.
+Add --dependencies to compress ignored node_modules files instead. Hard links are excluded.
+Use --web for ignored static assets in dist, .next, .svelte-kit, .nuxt, .output, .vite and .astro.
+compact --segments shares matching compressed 128 KiB regions in those outputs (Linux Btrfs).
+--shifted also checks compressed regions at different 128 KiB offsets in distinct files.
+--link-pairs also considers two hard links to one ignored file in the same checkout and build scope.
+--small-files lowers the compression minimum from 128 KiB to 4,097 bytes in compact and space.
+--from-primary also reads ignored files in the primary checkout as donors only.
+run isolates build output. --zstd starts a compressed build directory on Linux Btrfs.
+Compression persists there. --lean-cargo skips incremental builds and dev debug info.
+clean, compact and convert default to previews.
+"""
+
+priv fn git(cwd: str, move args: Vec<str>) -> str needs { std.sys.Process } fails { Problem, std.sys.IoError } {
+    let cmd = std.sys.command("git")
+    cmd.cwd = cwd.clone()
+    cmd.args = args
+    let result = std.sys.run_bytes(cmd, 134217728)?
+    if result.truncated { fail Problem { message: "Git output exceeded 128 MiB" } }
+    if result.status != .Code(0) {
+        let detail = std.text.from_utf8(result.stderr) ?? "invalid UTF-8 on stderr"
+        fail Problem { message: "git ${cmd.args[0]}: ${detail.trim()}" }
+    }
+    std.text.from_utf8(result.stdout) catch {
+        std.Malformed { .. } => fail Problem { message: "expected UTF-8 output from git ${cmd.args[0]}" }
+    }
+}
+
+// Git appends a newline. Spaces are part of the directory name.
+priv fn git_path(cwd: str, move args: Vec<str>) -> str needs { std.sys.Process } fails { Problem, std.sys.IoError } {
+    let path = git(cwd, move args)?
+    if !path.ends_with("\n") || path.len() < 2 { fail Problem { message: "Git returned no path" } }
+    path[0..path.len() - 1].clone()
+}
+
+priv fn root() -> str needs { std.sys.Fs, std.sys.Process } fails { Problem, std.sys.IoError } {
+    std.sys.Fs.resolve(git_path(".", ["rev-parse", "--show-toplevel"])?)?
+}
+
+// Even git -C can inherit another working tree, index or object store.
+priv fn git_context() -> Option<str> needs { std.sys.Env } {
+    for key in ["GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE",
+                "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_NAMESPACE",
+                "GIT_SHALLOW_FILE", "GIT_QUARANTINE_PATH", "GIT_CONFIG_COUNT", "GIT_CONFIG_PARAMETERS"] {
+        if std.sys.Env.var(key).is_some() { return .Some(key.clone()) }
+    }
+    .None
+}
+
+priv fn dispatch(args: Vec<str>) -> u8 needs { Shell, Extents, std.sys.ProcSys, std.tasks.Tasks } fails { Problem, std.sys.IoError } {
+    if (std.sys.Env.var("BLOODTREES_MODE") ?? "") == "worktree" { return compatible(args, 0, true)? }
+    if !args.is_empty() {
+        if args[0] == "worktree" || args[0] == "wt" { return compatible(args, 1, true)? }
+        if args[0] == "git" { return compatible(args, 1, false)? }
+        if args[0] == "-C" { return compatible(args, 0, false)? }
+    }
+    if args.is_empty() || args[0] == "--help" || args[0] == "help" || args[0] == "-h" {
+        std.sys.Stdio.write_out("$HELP\n")?
+        return 0
+    }
+    if args[0] == "--version" {
+        std.sys.Stdio.write_out("bloodtrees 0.1.0\n")?
+        return 0
+    }
+    if git_context() is .Some(key) { fail Problem { message: "unset $key before running bloodtrees" } }
+    if args[0] == "add" {
+        add(parse_add(args)?)?
+        return 0
+    }
+    if args[0] == "compact" {
+        compact(args)?
+        return 0
+    }
+    if args[0] == "space" { return space(args)? }
+    if args[0] == "convert" {
+        convert(conversion(args)?)?
+        return 0
+    }
+    workspace(args)?
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, Extents, std.sys.ProcSys, std.tasks.PoolTasks } {
+        try { dispatch(std.os.args())? } catch {
+            Problem { message } => {
+                std.sys.Stdio.eprintln("bloodtrees: $message")
+                1
+            },
+            std.sys.IoError { path, kind } => {
+                std.sys.Stdio.eprintln("bloodtrees: $path ($kind)")
+                1
+            },
+        }
+    }
+}

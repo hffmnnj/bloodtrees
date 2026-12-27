@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 312" role="img" aria-labelledby="title desc">
+<title id="title">Exclusive working-file data after edits: 64 MiB versus 64 KiB</title>
+<desc id="desc">The entire field is Git. One square is btree. Each of the 1,024 squares represents 64 KiB.</desc>
+<defs><pattern id="tiles" width="12" height="12" patternUnits="userSpaceOnUse">
+<rect width="9" height="9" fill="#d33221"/></pattern></defs>
+<rect width="840" height="312" fill="#140b0a"/>
+<g font-family="Helvetica Neue,Helvetica,Arial,sans-serif" font-size="28" fill="#f9ebd6">
+<text x="36" y="54">Git</text><text x="96" y="54" font-weight="700">64 MiB</text>
+<text x="670" y="54" text-anchor="end">btree</text><text x="801" y="54" text-anchor="end" font-weight="700">64 KiB</text>
+</g>
+<rect x="36" y="84" width="768" height="192" fill="url(#tiles)"/>
+<rect x="792" y="84" width="9" height="9" fill="#f9ebd6"/>
+<path d="M796.5 65V79" stroke="#f9ebd6" stroke-width="2"/>
+</svg>

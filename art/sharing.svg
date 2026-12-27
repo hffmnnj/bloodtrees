@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 314" role="img" aria-labelledby="title desc">
+<title id="title">An edit makes one block private</title>
+<desc id="desc">File A and file B still share three red blocks. File A now has a private third block. B still reads its original third block.</desc>
+<rect width="840" height="314" fill="#140b0a"/>
+<g font-family="Helvetica Neue,Helvetica,Arial,sans-serif" font-size="29" fill="#f9ebd6">
+<text x="45" y="70">File A</text><text x="45" y="270">File B</text>
+<text x="788" y="166" text-anchor="end">A’s edit</text></g>
+<g stroke-linejoin="round" stroke-width="3" fill="none"><g transform="translate(220 0)">
+<path d="M-40 37h80v36h-80zM-40 237h80v36h-80z" stroke="#deab8d"/>
+<path d="M0 182V237M0 73V130" stroke="#e64129"/>
+<rect x="-40" y="130" width="80" height="52" fill="#e23a22"/>
+</g>
+<g transform="translate(332 0)">
+<path d="M-40 37h80v36h-80zM-40 237h80v36h-80z" stroke="#deab8d"/>
+<path d="M0 182V237M0 73V130" stroke="#e64129"/>
+<rect x="-40" y="130" width="80" height="52" fill="#e23a22"/>
+</g>
+<g transform="translate(444 0)">
+<path d="M-40 37h80v36h-80zM-40 237h80v36h-80z" stroke="#deab8d"/>
+<path d="M0 182V237" stroke="#e64129"/>
+<rect x="-40" y="130" width="80" height="52" fill="#e23a22"/>
+</g>
+<g transform="translate(556 0)">
+<path d="M-40 37h80v36h-80zM-40 237h80v36h-80z" stroke="#deab8d"/>
+<path d="M0 182V237M0 73V130" stroke="#e64129"/>
+<rect x="-40" y="130" width="80" height="52" fill="#e23a22"/>
+</g>
+<path stroke="#140b0a" stroke-width="11" d="M444 73C444 116 659 67 659 130"/>
+<path stroke="#f9ebd6" d="M444 73C444 116 659 67 659 130"/>
+<rect x="641" y="130" width="36" height="52" fill="#f9ebd6"/>
+</g></svg>

@@ -1,0 +1,28 @@
+{
+  "host": "Linux-7.2.6-arch2-1-x86_64-with-glibc2.44",
+  "binary_sha256": "2563a3c46f869b6d92a50b2755067088cf9d8e6f1fc250efad8731c7d2e29485",
+  "git": "git version 2.55.0",
+  "node": "v26.9.0",
+  "typescript": "6.0.3",
+  "commit": "8ede58d8649eba0bc1ceb7ad33811eeba013e226",
+  "samples": [
+    {
+      "mode": "git",
+      "sha256": "5b5eb4b5f63829a95b1763cfc373343a976cdab4412cda5a8b52189d5637a7ce",
+      "disk_bytes": 31092970,
+      "zstd_bytes": 0
+    },
+    {
+      "mode": "linked",
+      "sha256": "5b5eb4b5f63829a95b1763cfc373343a976cdab4412cda5a8b52189d5637a7ce",
+      "disk_bytes": 29470954,
+      "zstd_bytes": 0
+    },
+    {
+      "mode": "zstd",
+      "sha256": "5b5eb4b5f63829a95b1763cfc373343a976cdab4412cda5a8b52189d5637a7ce",
+      "disk_bytes": 7911891,
+      "zstd_bytes": 6265299
+    }
+  ]
+}

@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1184 474" role="img" aria-labelledby="title d">
+<title id="title">Cargo builds packed over four separate runs</title>
+<desc id="d">Each mark is one output. The first pass encodes every file. Each later pass can reuse files from earlier builds, even when the new checkout comes first. Sizes compare mean stored data across both versions.</desc>
+<defs>
+<linearGradient id="bg" x2="1" y2="1"><stop stop-color="#180f0e"/><stop offset="1" stop-color="#32140c"/></linearGradient>
+<pattern id="fresh" width="24" height="40" patternUnits="userSpaceOnUse"><rect x="2" y="4" width="17" height="32" rx="4" fill="#fd744a"/></pattern>
+<pattern id="reused" width="24" height="40" patternUnits="userSpaceOnUse"><rect x="3" y="5" width="15" height="30" rx="3" stroke="#ffd499" stroke-width="2" fill="none"/><path d="M6 20h9" stroke="#ffd499" stroke-width="2"/></pattern>
+</defs>
+<rect width="1184" height="474" fill="url(#bg)" rx="20"/>
+<g font-family="DejaVu Sans, Arial, sans-serif" fill="#f6e6d1">
+<text x="48" y="57" font-size="33" font-weight="700" text-anchor="start" fill="#fbebd4">One more build at a time</text>
+<text x="1136" y="56" font-size="23" font-weight="400" text-anchor="end" fill="#df9a7e">Cargo   /   Linux Btrfs</text>
+<text x="48" y="109" font-size="21" font-weight="400" text-anchor="start" fill="#f6e6d1">New checkout</text>
+<text x="216" y="109" font-size="21" font-weight="400" text-anchor="start" fill="#fd8059">Compressed</text>
+<text x="906" y="109" font-size="21" font-weight="400" text-anchor="end" fill="#ffd499">Reused</text>
+<text x="1136" y="109" font-size="21" font-weight="400" text-anchor="end" fill="#ffd499">Files reused</text>
+<text x="48" y="156" font-size="23" font-weight="400" text-anchor="start" fill="#f6e6d1">Build 1</text>
+<svg x="216" y="128" width="696" height="40"><rect width="696" height="40" fill="url(#fresh)"/><rect x="696" width="0" height="40" fill="url(#reused)"/></svg>
+<text x="1136" y="157" font-size="26" font-weight="700" text-anchor="end" fill="#ffda9f">0 / 29</text>
+<text x="48" y="210" font-size="23" font-weight="400" text-anchor="start" fill="#f6e6d1">Build 2</text>
+<svg x="216" y="182" width="696" height="40"><rect width="264" height="40" fill="url(#fresh)"/><rect x="264" width="432" height="40" fill="url(#reused)"/></svg>
+<text x="1136" y="211" font-size="26" font-weight="700" text-anchor="end" fill="#ffda9f">18 / 29</text>
+<text x="48" y="264" font-size="23" font-weight="400" text-anchor="start" fill="#f6e6d1">Build 3</text>
+<svg x="216" y="236" width="696" height="40"><rect width="264" height="40" fill="url(#fresh)"/><rect x="264" width="432" height="40" fill="url(#reused)"/></svg>
+<text x="1136" y="265" font-size="26" font-weight="700" text-anchor="end" fill="#ffda9f">18 / 29</text>
+<text x="48" y="318" font-size="23" font-weight="400" text-anchor="start" fill="#f6e6d1">Build 4</text>
+<svg x="216" y="290" width="696" height="40"><rect width="264" height="40" fill="url(#fresh)"/><rect x="264" width="432" height="40" fill="url(#reused)"/></svg>
+<text x="1136" y="319" font-size="26" font-weight="700" text-anchor="end" fill="#ffda9f">18 / 29</text>
+<path d="M48 364H1136" stroke="#78402c" stroke-width="2"/><text x="48" y="425" font-size="32" font-weight="700" text-anchor="start" fill="#fff2d9">114.51 → 75.01 MiB</text>
+<text x="1136" y="425" font-size="29" font-weight="700" text-anchor="end" fill="#ff9966">54 files reused   /   34.5% less storage</text>
+</g>
+</svg>

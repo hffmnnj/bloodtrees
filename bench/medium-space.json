@@ -1,0 +1,34 @@
+{
+  "host": "Linux-7.2.6-arch2-1-x86_64-with-glibc2.44",
+  "filesystem": "btrfs",
+  "git": "git version 2.55.0",
+  "twig": null,
+  "btree": "bloodtrees 0.1.0",
+  "binary_sha256": "cf02e6959219785f409aedb58248ec6551cbc60af63ac9455aa7e6ad65f24c75",
+  "fixture": "3c13d0eaed17fba1e49b6e37a1506020acf02c71",
+  "mib": 4,
+  "profile": "medium",
+  "bytes": 4194653,
+  "data_bytes": 4194304,
+  "edit_bytes": 65536,
+  "copy": false,
+  "edits": 16,
+  "files": 161,
+  "exclusive_workfiles": [
+    {
+      "name": "Git",
+      "before_bytes": 4194304,
+      "after_bytes": 4194304
+    },
+    {
+      "name": "Git (4 workers)",
+      "before_bytes": 4194304,
+      "after_bytes": 4194304
+    },
+    {
+      "name": "btree",
+      "before_bytes": 0,
+      "after_bytes": 65536
+    }
+  ]
+}

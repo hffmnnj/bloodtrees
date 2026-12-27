@@ -1,0 +1,273 @@
+namespace bloodtrees
+
+priv fn directory(path: str) needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
+    if std.sys.Fs.stat(path)?.kind != .Dir {
+        fail Problem { message: "expected a real directory: $path" }
+    }
+}
+
+@derive(Copy)
+priv struct BuildOptions {
+    start: u64 = 0
+    lean: bool = false
+    zstd: bool = false
+}
+
+priv fn build_options(args: Vec<str>) -> BuildOptions fails { Problem } {
+    let options = BuildOptions {}
+    for i in 1..args.len() {
+        if args[i] == "--" && i + 1 < args.len() {
+            options.start = i + 1
+            return options
+        }
+        if args[i] == "--lean-cargo" && !options.lean { options.lean = true; continue }
+        if args[i] == "--zstd" && !options.zstd { options.zstd = true; continue }
+        break
+    }
+    fail Problem { message: "usage: btree run [--zstd] [--lean-cargo] -- PROGRAM [ARG]..." }
+}
+
+priv fn execute_build(args: Vec<str>, options: BuildOptions, out: str) -> u8 needs { Shell } fails { std.sys.IoError } {
+    let env = try {
+        let child = std.sys.Env.snapshot().set("BLOODTREES_OUT", out)?
+            .set("CARGO_TARGET_DIR", "$out/cargo")?
+            .set("GOCACHE", "$out/go")?
+            .set("PYTHONPYCACHEPREFIX", "$out/python")?
+        if options.lean { child.set("CARGO_INCREMENTAL", "0")?.set("CARGO_PROFILE_DEV_DEBUG", "0")? }
+        else { child }
+    } catch {
+        std.Malformed { .. } => fail std.sys.io(.Invalid, out)
+    }
+    let argv: Vec<std.bytes.Bytes> = []
+    for i in options.start..args.len() {
+        let arg = std.bytes.Bytes.new()
+        arg.push_str(args[i])
+        argv.push(arg)
+    }
+    let cmd = std.sys.RawCommand { argv, cwd: "", env: .Some(env) }
+    let opts = std.sys.SpawnOptions {
+        stdin: .Inherit, stdout: .Inherit, stderr: .Inherit,
+        own_group: false, reset_sigpipe: true
+    }
+    match std.sys.run_raw_inherit(cmd, opts)? {
+        .Code(code) => code,
+        .Signal(number) => if number < 128 { 128 + number } else { 1 },
+        .Unknown => 1,
+    }
+}
+
+@derive(Copy)
+priv struct LinkGuard {
+    dev: u64 = 0
+    inode_hi: u64 = 0
+    inode: u64 = 0
+    links: u64 = 1
+}
+
+// A manifest entry is a comparison key, never a path to operate on.
+// Only paths discovered by a fresh no-symlink walk can be removed.
+priv struct Artifact {
+    path: str
+    stamp: str
+    info: std.sys.Stat
+}
+
+priv fn inventory(out: str) -> Vec<Artifact> needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
+    let files: Vec<Artifact> = []
+    if !std.sys.Fs.exists(out)? { return files }
+    directory(out)?
+    let tree = std.fs_ops.walk_dir_report(out)?
+    if !tree.skipped.is_empty() { fail Problem { message: "could not inspect ${tree.skipped[0]}" } }
+    for item in tree.entries {
+        if item.is_dir { continue }
+        let info = std.sys.Fs.stat(item.path)?
+        if info.kind != .File { continue }
+        // A lock is coordination state, not a build result. In particular,
+        // rustc needs the empty lock beside an incremental session directory.
+        if info.len == 0 && item.path.ends_with(".lock") { continue }
+        // A checkout can be renamed without changing any of its artifacts.
+        let name = std.path.relative_in(std.path.host_flavor(), out, item.path)
+        let stamp = "${info.dev}:${info.inode_hi}:${info.inode}:${info.len}:${info.modified.ns}:${info.changed.ns}:$name"
+        files.push(Artifact { path: item.path.clone(), stamp, info })
+    }
+    files
+}
+
+priv fn zstd_directory(path: str, st: std.sys.Stat, enable: bool) -> bool needs { Extents } {
+    if std.os.target() != .Linux || st.kind != .Dir { return false }
+    provide { std.mem.Arena } {
+        let dir = std.ffi.CStr.from_str(path) catch { std.Malformed { .. } => return false }
+        Extents.zstd(dir, st.dev, st.inode, if enable { 1 } else { 0 }) == 1
+    }
+}
+
+priv fn enable_compression(path: str, dir: std.sys.Stat)
+    needs { std.sys.Fs, Extents } fails { Problem, std.sys.IoError } {
+    if dir.file_id().is_none() || !zstd_directory(path, dir, true) ||
+       std.sys.Fs.stat(path)?.file_id() != dir.file_id() {
+        fail Problem { message: "could not enable Btrfs zstd on new directory: $path" }
+    }
+}
+
+// Remove only the same, still empty directory. Preserve an unexpected
+// replacement or any contents and report where to inspect them.
+priv fn discard_empty(path: str, dir: std.sys.Stat) needs { std.sys.Fs, Extents, std.sys.Stdio } {
+    let current: Option<std.sys.Stat> = try std.sys.Fs.stat(path)
+    if current is .Some(entry) && dir.file_id().is_some() && entry.file_id() == dir.file_id() {
+        let _ = publish_linux(path, path, "", 0) ?? false
+    }
+    if std.sys.Fs.exists(path) ?? true { std.sys.Stdio.eprintln("bloodtrees: inspect private build directory: $path") }
+}
+
+priv fn create_compressed(path: str) -> std.sys.Stat
+    needs { std.sys.Fs, Extents, std.sys.Stdio } fails { Problem, std.sys.IoError } {
+    std.sys.Fs.create_dir_mode(path, 0o700)?
+    let dir = std.sys.Fs.stat(path) catch {
+        std.sys.IoError { kind, .. } => {
+            std.sys.Stdio.eprintln("bloodtrees: inspect private directory: $path")
+            fail std.sys.io(kind, path)
+        },
+    }
+    errdefer discard_empty(path, dir)
+    enable_compression(path, dir)?
+    dir
+}
+
+// Only publish a new output directory once inheritance is confirmed.
+priv fn compressed_directory(state: str) -> std.sys.Stat
+    needs { Shell, Extents } fails { Problem, std.sys.IoError } {
+    if volume_type(state) != 2 { fail Problem { message: "--zstd needs private Btrfs build storage" } }
+    let (pid, seq) = std.sys.Fs.temp_seed(state)
+    let temp = std.path.join(state, "build-zstd-$pid-$seq")
+    let dir = create_compressed(temp)?
+    errdefer discard_empty(temp, dir)
+    let _ = publish_linux(temp, state, "build", -1)?
+    dir
+}
+
+priv fn build_directory(state: str, out: str, zstd: bool) -> std.sys.Stat
+    needs { Shell, Extents } fails { Problem, std.sys.IoError } {
+    if !std.sys.Fs.exists(out)? {
+        if zstd { return compressed_directory(state)? }
+        std.sys.Fs.create_dir_mode(out, 0o700)?
+    }
+    let dir = std.sys.Fs.stat(out)?
+    if dir.kind != .Dir { fail Problem { message: "expected a real directory: $out" } }
+    if zstd && !zstd_directory(out, dir, false) {
+        fail Problem { message: "--zstd needs a fresh Btrfs build directory; existing output was left alone" }
+    }
+    dir
+}
+
+priv fn managed(args: Vec<str>, options: BuildOptions, created: str, owner: BuildOwner) -> u8
+    needs { Shell, Extents } fails { Problem, std.sys.IoError } {
+    let out = std.path.join(owner.state, "build")
+    let record = std.path.join(owner.state, "outputs.json")
+    let known: Set<str> = Set.new()
+    if owner.manifest is .Some(before) {
+        let raw = std.sys.Fs.read_regular_bounded_nofollow(record, before.len)?
+        let data = raw.to_str() catch {
+            std.Malformed { .. } => fail Problem { message: "expected UTF-8 in build manifest" }
+        }
+        let stamps = std.json.decode<Vec<str>>(data) catch {
+            std.json.Bad { .. } => fail Problem { message: "invalid build manifest" }
+        }
+        for stamp in stamps { let _ = known.insert(stamp.clone()) }
+    }
+    if args[0] == "run" {
+        check_owner(owner)?
+        let build_id = build_directory(owner.state, out, options.zstd)?.file_id()
+        if build_id.is_none() { fail Problem { message: "unknown build directory identity" } }
+        // Keep only the exceptions. A large cache is usually all managed.
+        let unmanaged: Set<str> = Set.new()
+        for f in inventory(out)? {
+            if !known.contains(f.stamp) { let _ = unmanaged.insert(f.stamp.clone()) }
+        }
+        check_build(owner, build_id)?
+        let code = execute_build(args, options, out)?
+        // A tool may have produced useful or disposable files even on error.
+        check_build(owner, build_id)?
+        let after = inventory(out)?
+        let matched: u64 = 0
+        let new_files = for file in after {
+            if known.contains(file.stamp) { matched += 1 }
+            else if !unmanaged.contains(file.stamp) { break true }
+        } else { false }
+        if !new_files && matched == known.len() {
+            check_build(owner, build_id)?
+            return code
+        }
+        let current: Vec<str> = []
+        for file in after {
+            if !unmanaged.contains(file.stamp) { current.push(file.stamp.clone()) }
+        }
+        let data = std.json.encode(current)
+        check_build(owner, build_id)?
+        std.sys.write_text(record, data)?
+        return code
+    }
+    let apply = args[0] == "clean" && args.len() == 2
+    let (count, bytes) = build_totals(owner, out, known, apply)?
+    if args[0] == "status" {
+        let lines = created.lines()
+        std.sys.Stdio.write_out("Base: ${lines[1]}\nAt creation: ${lines[2]}\n")?
+        if std.sys.Fs.exists(out)? && zstd_directory(out, std.sys.Fs.stat(out)?, false) {
+            std.sys.Stdio.write_out("Build compression: zstd (inherited by new files)\n")?
+        }
+    }
+    let label = if apply { "Removed" } else { "Reclaimable" }
+    std.sys.Stdio.write_out("$label: $count files, $bytes logical bytes in $out\n")?
+    if args[0] == "clean" && !apply { std.sys.Stdio.write_out("Preview only. Run bloodtrees clean --apply to discard these outputs.\n")? }
+    0
+}
+
+priv fn workspace(args: Vec<str>) -> u8 needs { Shell, Extents } fails { Problem, std.sys.IoError } {
+    let options = if args[0] == "run" { build_options(args)? } else { BuildOptions {} }
+    if !(options.start > 0 ||
+         (args[0] == "clean" && (args.len() == 1 || (args.len() == 2 && args[1] == "--apply"))) ||
+         (args[0] == "status" && args.len() == 1)) {
+        fail Problem { message: "invalid arguments; see bloodtrees --help" }
+    }
+    let repo = root()?
+    let admin = git_path(repo, ["rev-parse", "--absolute-git-dir"])?
+    let state = std.path.join(admin, "bloodtrees")
+    let marker = std.path.join(state, "created")
+    directory(admin)?
+    if options.zstd && (std.os.target() != .Linux ||
+       (!std.sys.Fs.exists(std.path.join(state, "build"))? && volume_type(admin) != 2)) {
+        fail Problem { message: "--zstd requires Linux Btrfs without inherited group or ACL rules" }
+    }
+    // A native linked worktree has its own admin directory. Create state on
+    // explicit build only: Git commands alone must never leave our marker.
+    if args[0] == "run" && !std.sys.Fs.exists(state)? {
+        let oid = git(repo, ["rev-parse", "--verify", "HEAD"])?.trim()
+        std.sys.Fs.create_dir_mode(state, 0o700)?
+        std.sys.write_text(marker, "bloodtrees-v1\n$oid\nExisting Git checkout\n")?
+    }
+    if !std.sys.Fs.exists(state)? { fail Problem { message: "no managed builds; start with bloodtrees run" } }
+    directory(state)?
+    let root_id = std.sys.Fs.stat(state)?.file_id()
+    if std.sys.Fs.stat(marker)?.kind != .File { fail Problem { message: "not a bloodtrees checkout" } }
+    let created = std.sys.Fs.read_text(marker) ?? ""
+    if !created.starts_with("bloodtrees-v1\n") || created.lines().len() != 3 {
+        fail Problem { message: "invalid bloodtrees creation record" }
+    }
+    let lock = std.sys.Fs.open(std.path.join(state, "busy"), .ReadWriteCreateNoFollow)?
+    defer std.sys.Fs.close_quiet(move lock)
+    std.sys.Fs.lock(lock, .ExclusiveNonBlocking) catch {
+        std.sys.IoError { kind: .WouldBlock, .. } => fail Problem { message: "another operation is using this checkout" },
+        _ => ?,
+    }
+    if std.sys.Fs.stat(state)?.file_id() != root_id { fail Problem { message: "build state changed" } }
+    if std.os.target() != .Windows && std.sys.Fs.exists(std.path.join(state, "clean-pending"))? {
+        fail Problem { message: "interrupted cleanup; inspect $state/clean-pending before continuing" }
+    }
+    if args[0] == "status" && zstd_directory(repo, std.sys.Fs.stat(repo)?, false) {
+        std.sys.Stdio.write_out("Checkout compression: zstd (inherited by new files)\n")?
+    }
+    let .Some(id) = root_id else { fail Problem { message: "unknown build state identity" } }
+    let .Some(busy) = std.sys.Fs.stat_fd(lock)?.file_id() else { fail Problem { message: "unknown lock identity" } }
+    let manifest = manifest_info(std.path.join(state, "outputs.json"))?
+    let owner = BuildOwner { state: state.clone(), root: id, lock: busy, manifest }
+    managed(args, options, created, owner)?
+}

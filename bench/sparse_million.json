@@ -1,0 +1,70 @@
+{
+  "host": "Linux-7.2.6-arch2-1-x86_64-with-glibc2.44",
+  "git": "git version 2.55.0",
+  "revision": "308a162f4ef1a469f1a1b2778e3d21e6b9d16782",
+  "binaries": {
+    "btree": "7ec33138fe9b3c558f456dcf0c5359ec6e961a2b1a4e38eaacac033b6b8c2907"
+  },
+  "paths_per_tree": 2097152,
+  "selected": 512,
+  "entries": 4607,
+  "before": 6291456,
+  "after": 2097152,
+  "predicted": 4194304,
+  "columns": [
+    "tool",
+    "elapsed_ms",
+    "peak_process_kib",
+    "output_blocks"
+  ],
+  "results": {
+    "space": {
+      "medians": {
+        "btree": [
+          76.666,
+          6068
+        ]
+      },
+      "samples": [
+        ["btree",77.282,6056,0],
+        ["btree",76.433,6088,0],
+        ["btree",74.038,6120,0],
+        ["btree",76.898,6080,0],
+        ["btree",75.885,6048,0],
+        ["btree",77.827,5940,0]
+      ]
+    },
+    "pool": {
+      "medians": {
+        "btree": [
+          75.663,
+          6022
+        ]
+      },
+      "samples": [
+        ["btree",78.715,5916,0],
+        ["btree",75.404,5968,0],
+        ["btree",78.607,6100,0],
+        ["btree",73.038,6076,0],
+        ["btree",74.753,5964,0],
+        ["btree",75.922,6152,0]
+      ]
+    },
+    "pair": {
+      "medians": {
+        "btree": [
+          17.758,
+          5914
+        ]
+      },
+      "samples": [
+        ["btree",19.191,5940,0],
+        ["btree",17.878,6076,0],
+        ["btree",19.51,5888,0],
+        ["btree",17.639,6024,0],
+        ["btree",17.633,5692,0],
+        ["btree",17.587,5744,0]
+      ]
+    }
+  }
+}

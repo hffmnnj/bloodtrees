@@ -1,0 +1,156 @@
+{
+  "host": "Linux-7.2.6-arch2-1-x86_64-with-glibc2.44",
+  "git": "git version 2.55.0",
+  "binary": "911a7b0df5927f069681b2c75fa997fdd7de712ffbb45362390c0246997ea617",
+  "archives": 4,
+  "prefix_units": 16,
+  "body_units": 128,
+  "unit_bytes": 131072,
+  "compressed": {
+    "preview": {
+      "ms": 86.55,
+      "maxrss_kib": 4668,
+      "output_blocks": 0,
+      "version": 1,
+      "complete": true,
+      "apply": false,
+      "candidates": 4,
+      "files": 4,
+      "input_bytes": 76830720,
+      "reused_files": 0,
+      "reused_bytes": 0,
+      "estimated_savings_bytes": 64819200,
+      "unavailable": 0
+    },
+    "apply": {
+      "ms": 441.5,
+      "maxrss_kib": 4876,
+      "output_blocks": 150296,
+      "version": 1,
+      "complete": true,
+      "apply": true,
+      "candidates": 4,
+      "files": 4,
+      "input_bytes": 76830720,
+      "reused_files": 0,
+      "reused_bytes": 0,
+      "estimated_savings_bytes": 64819200,
+      "unavailable": 0
+    },
+    "repeat": {
+      "ms": 24.683,
+      "maxrss_kib": 4616,
+      "output_blocks": 0,
+      "version": 1,
+      "complete": true,
+      "apply": false,
+      "candidates": 4,
+      "files": 0,
+      "input_bytes": 0,
+      "reused_files": 0,
+      "reused_bytes": 0,
+      "estimated_savings_bytes": 0,
+      "unavailable": 0
+    }
+  },
+  "aligned": {
+    "preview": {
+      "ms": 55.774,
+      "maxrss_kib": 4752,
+      "output_blocks": 0,
+      "version": 1,
+      "complete": true,
+      "apply": false,
+      "candidates": 4,
+      "files": 3,
+      "segments": 48,
+      "matched_bytes": 6291456,
+      "unavailable": 0
+    },
+    "apply": {
+      "ms": 73.582,
+      "maxrss_kib": 4796,
+      "output_blocks": 32,
+      "version": 1,
+      "complete": true,
+      "apply": true,
+      "candidates": 4,
+      "files": 3,
+      "segments": 48,
+      "matched_bytes": 6291456,
+      "unavailable": 0
+    },
+    "repeat": {
+      "ms": 42.088,
+      "maxrss_kib": 4732,
+      "output_blocks": 0,
+      "version": 1,
+      "complete": true,
+      "apply": false,
+      "candidates": 4,
+      "files": 0,
+      "segments": 0,
+      "matched_bytes": 0,
+      "unavailable": 0
+    }
+  },
+  "shifted": {
+    "preview": {
+      "ms": 51.98,
+      "maxrss_kib": 4864,
+      "output_blocks": 0,
+      "version": 1,
+      "complete": true,
+      "apply": false,
+      "candidates": 4,
+      "files": 3,
+      "segments": 384,
+      "matched_bytes": 50331648,
+      "unavailable": 0
+    },
+    "apply": {
+      "ms": 93.795,
+      "maxrss_kib": 4928,
+      "output_blocks": 96,
+      "version": 1,
+      "complete": true,
+      "apply": true,
+      "candidates": 4,
+      "files": 3,
+      "segments": 384,
+      "matched_bytes": 50331648,
+      "unavailable": 0
+    },
+    "repeat": {
+      "ms": 49.648,
+      "maxrss_kib": 4744,
+      "output_blocks": 0,
+      "version": 1,
+      "complete": true,
+      "apply": false,
+      "candidates": 4,
+      "files": 0,
+      "segments": 0,
+      "matched_bytes": 0,
+      "unavailable": 0
+    }
+  },
+  "storage": {
+    "original": {
+      "disk_bytes": 76836864,
+      "zstd_bytes": 0
+    },
+    "compressed": {
+      "disk_bytes": 12017664,
+      "zstd_bytes": 12009472
+    },
+    "aligned": {
+      "disk_bytes": 11034624,
+      "zstd_bytes": 11026432
+    },
+    "shifted": {
+      "disk_bytes": 3170304,
+      "zstd_bytes": 3162112
+    }
+  }
+}

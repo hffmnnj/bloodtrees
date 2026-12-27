@@ -1,0 +1,92 @@
+{
+  "host": "Linux-7.2.6-arch2-1-x86_64-with-glibc2.44",
+  "cargo": "cargo 1.100.0 (3acc79c0c 2026-11-05)",
+  "rustc": "rustc 1.100.0 (0ef1bc386 2026-11-09)",
+  "fixture": "ef1c8a544d8a432e6f24999b8b34bc8a6483894e",
+  "lock_sha256": "a61bc872afa6bee2d28f0011e0c37f297251a8bda067ea99498f5eca32c9e82c",
+  "names": 1132,
+  "baseline_sha256": "98b76fbd54cff83241ad51ab7a568039c95bc7c854275261c93ca0a54fa93186",
+  "binary_sha256": "515fe01d683c419a03df8341d8f94abd5d36335fb89de03b6243763c355a5635",
+  "before": {
+    "disk_bytes": 335879927,
+    "zstd_bytes": 0
+  },
+  "compressed": {
+    "disk_bytes": 78647031,
+    "zstd_bytes": 38805504
+  },
+  "pair_sizes": [
+    911018,
+    7121894,
+    911018,
+    7121894,
+    911130,
+    7121894,
+    911090,
+    7121894
+  ],
+  "default": {
+    "ms": 39.457,
+    "maxrss_kib": 5588,
+    "output_blocks": 0,
+    "version": 1,
+    "complete": true,
+    "apply": false,
+    "candidates": 116,
+    "files": 0,
+    "input_bytes": 0,
+    "reused_files": 0,
+    "reused_bytes": 0,
+    "estimated_savings_bytes": 0,
+    "unavailable": 0
+  },
+  "preview": {
+    "ms": 136.795,
+    "maxrss_kib": 6868,
+    "output_blocks": 0,
+    "version": 1,
+    "complete": true,
+    "apply": false,
+    "candidates": 124,
+    "files": 8,
+    "input_bytes": 32131832,
+    "reused_files": 0,
+    "reused_bytes": 0,
+    "estimated_savings_bytes": 22446080,
+    "unavailable": 0
+  },
+  "apply": {
+    "ms": 573.078,
+    "maxrss_kib": 7044,
+    "output_blocks": 63392,
+    "version": 1,
+    "complete": true,
+    "apply": true,
+    "candidates": 124,
+    "files": 8,
+    "input_bytes": 32131832,
+    "reused_files": 0,
+    "reused_bytes": 0,
+    "estimated_savings_bytes": 22446080,
+    "unavailable": 0
+  },
+  "repeat": {
+    "ms": 37.594,
+    "maxrss_kib": 5652,
+    "output_blocks": 0,
+    "version": 1,
+    "complete": true,
+    "apply": false,
+    "candidates": 124,
+    "files": 0,
+    "input_bytes": 0,
+    "reused_files": 0,
+    "reused_bytes": 0,
+    "estimated_savings_bytes": 0,
+    "unavailable": 0
+  },
+  "after": {
+    "disk_bytes": 54791927,
+    "zstd_bytes": 47095808
+  }
+}

@@ -1,0 +1,418 @@
+namespace bloodtrees
+
+priv struct Survey {
+    repos: Vec<str> = []
+    under: Vec<str> = []
+    ignored: bool = false
+    from_primary: bool = false
+    zstd: bool = false
+    dependencies: bool = false
+    web: bool = false
+    pairs: bool = false
+    small: bool = false
+    json: bool = false
+}
+
+priv fn survey_args(args: Vec<str>) -> Survey needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
+    let opt = Survey {}
+    let i: u64 = 1
+    while i < args.len() {
+        let arg = args[i]
+        if arg == "--include-ignored" && !opt.ignored { opt.ignored = true }
+        else if arg == "--from-primary" && !opt.from_primary { opt.from_primary = true }
+        else if arg == "--zstd" && !opt.zstd { opt.zstd = true }
+        else if arg == "--dependencies" && !opt.dependencies { opt.dependencies = true }
+        else if arg == "--web" && !opt.web { opt.web = true }
+        else if arg == "--link-pairs" && !opt.pairs { opt.pairs = true }
+        else if arg == "--small-files" && !opt.small { opt.small = true }
+        else if arg == "--json" && !opt.json { opt.json = true }
+        else if arg == "--repo" || arg == "--under" {
+            i += 1
+            if i >= args.len() || args[i].is_empty() || args[i].starts_with("-") {
+                fail Problem { message: "$arg needs a directory" }
+            }
+            let dir = std.sys.Fs.resolve(args[i])?
+            directory(dir)?
+            if arg == "--repo" { opt.repos.push(dir) } else { opt.under.push(dir) }
+        } else {
+            fail Problem { message: "space is read-only: expected --repo PATH, --under PATH, --include-ignored, --from-primary, --zstd, --link-pairs, --small-files, --dependencies, --web or --json" }
+        }
+        i += 1
+    }
+    if opt.from_primary && !opt.ignored { fail Problem { message: "--from-primary needs --include-ignored" } }
+    if opt.web && !opt.ignored { fail Problem { message: "--web needs --include-ignored" } }
+    if opt.zstd && !opt.ignored { fail Problem { message: "--zstd needs --include-ignored" } }
+    if opt.dependencies && !opt.zstd { fail Problem { message: "--dependencies needs --zstd" } }
+    if opt.pairs && !opt.zstd { fail Problem { message: "--link-pairs needs --zstd" } }
+    if opt.small && !opt.zstd { fail Problem { message: "--small-files needs --zstd" } }
+    if opt.repos.is_empty() { opt.repos.push(".") }
+    opt
+}
+
+@derive(std.Json)
+priv struct ScopeUsage {
+    name: str
+    matched_bytes: u64 = 0
+    candidates: u64 = 0
+    unavailable: u64 = 0
+}
+
+@derive(std.Json)
+priv struct TreeUsage {
+    path: str
+    matched_bytes: u64 = 0
+    scopes: Vec<ScopeUsage> = []
+    error: str = ""
+}
+
+@derive(std.Json)
+priv struct RepoUsage {
+    primary: str
+    matched_bytes: u64 = 0
+    worktrees: Vec<TreeUsage> = []
+    error: str = ""
+}
+
+@derive(std.Json)
+priv struct SpaceReport {
+    version: u64 = 1
+    complete: bool = true
+    matched_bytes: u64 = 0
+    worktrees: u64 = 0
+    scopes: Vec<ScopeUsage> = []
+    repositories: Vec<RepoUsage> = []
+}
+
+priv struct PackSurvey {
+    enabled: bool
+    minimum: u64 = PACK_MIN
+    pairs: bool = false
+    run: PackRun = PackRun {}
+    report: PackReport = PackReport { apply: false }
+    dependencies: bool = false
+    packages: PackRun = PackRun {}
+    package_report: PackReport = PackReport { apply: false }
+    web: bool = false
+    assets: PackRun = PackRun {}
+    asset_report: PackReport = PackReport { apply: false }
+}
+
+@derive(std.Json)
+priv struct SpacePlans {
+    version: u64 = 1
+    complete: bool
+    estimated_savings_bytes: u64
+    pool: SpaceReport
+    compression: PackReport
+}
+
+// Keep the version 1 format unchanged. This opt-in report separates
+// both compression commands so callers can verify each estimate.
+@derive(std.Json)
+priv struct DependencyPlans {
+    version: u64 = 2
+    complete: bool
+    estimated_savings_bytes: u64
+    pool: SpaceReport
+    compression: PackReport
+    dependency_compression: PackReport
+}
+
+@derive(std.Json)
+priv struct WebPlans {
+    version: u64 = 3
+    complete: bool
+    estimated_savings_bytes: u64
+    pool: SpaceReport
+    compression: PackReport
+    dependency_compression: Option<PackReport>
+    web_compression: PackReport
+}
+
+priv fn selected_tree(path: str, under: Vec<str>) -> bool {
+    if under.is_empty() { return true }
+    for dir in under {
+        if path == dir || std.path.is_under_in(std.path.host_flavor(), path, dir) { return true }
+    }
+    false
+}
+
+priv fn survey_volume(path: str) -> bool needs { Extents } {
+    provide { std.mem.Arena } {
+        let dir = std.ffi.CStr.from_str(path) catch { std.Malformed { .. } => return false }
+        Extents.pool_volume(dir) == 1
+    }
+}
+
+priv fn record_scope(mut tree: TreeUsage, name: str, counts: Sharing) {
+    tree.matched_bytes += counts.matched
+    tree.scopes.push(ScopeUsage { name: name.clone(), matched_bytes: counts.matched,
+                                  candidates: counts.candidates, unavailable: counts.unavailable })
+}
+
+// Check the registration at use. One traversal of the ignored directories
+// feeds all three disjoint comparisons, with a separate donor map for each.
+priv fn survey_tree(primary: str, common: str, mut tree: TreeUsage, mut tracked: Pool,
+                    scopes: Vec<str>, mut versions: Vec<Versions>, mut pack: PackSurvey)
+    needs { Shell, Extents, std.tasks.Tasks } fails { Problem, std.sys.IoError } {
+    let path = tree.path.clone()
+    directory(path) catch {
+        std.sys.IoError { kind: .NotFound, .. } => fail Problem { message: "registered checkout directory is missing" },
+        _ => ?,
+    }
+    if !survey_volume(path) { fail Problem { message: "requires Btrfs with 4 KiB blocks and openat2" } }
+    pool_member(path, common)?
+    let files = pool_scan(primary, path, mut tracked, false)?
+    record_scope(mut tree, "tracked", files)
+    if scopes.is_empty() { return }
+    let pairs = PackPairs { enabled: pack.pairs, minimum: pack.minimum }
+    let rows = pool_entries(path, scopes, 2048, mut pairs)?
+    for i in 0..scopes.len() {
+        let counts = pool_ignored(path, rows[i], scopes[i], mut versions[i], false)
+        record_scope(mut tree, scopes[i], counts)
+    }
+    if pack.enabled {
+        include_pairs(path, mut rows, mut pairs)?
+        let batch = pack_rows(path, rows, 1, pairs.twins, pack.run)
+        pack.run.trees.push(move batch)
+        if pack.dependencies {
+            let packages = pack_rows(path, rows, 0, Map.new(), pack.packages)
+            pack.packages.trees.push(move packages)
+        }
+        if pack.web {
+            let assets = pack_rows(path, rows, 3, Map.new(), pack.assets)
+            pack.assets.trees.push(move assets)
+        }
+    }
+}
+
+priv fn survey_repo(common: str, scopes: Vec<str>, from_primary: bool, mut repo: RepoUsage, mut pack: PackSurvey)
+    needs { Shell, Extents, std.tasks.Tasks } fails { Problem, std.sys.IoError } {
+    if std.path.join(repo.primary, ".git") != common {
+        fail Problem { message: "expected a non-bare primary checkout with its own .git directory" }
+    }
+    directory(common)?
+    if !survey_volume(repo.primary) { fail Problem { message: "requires Btrfs with 4 KiB blocks and openat2" } }
+    if repo.worktrees.is_empty() { return }
+    pack.run = PackRun { minimum: pack.minimum }
+    if pack.dependencies { pack.packages = PackRun { minimum: pack.minimum, kind: .Dependencies } }
+    if pack.web { pack.assets = PackRun { minimum: pack.minimum, kind: .Web } }
+    survey_files(common, scopes, from_primary, mut repo, mut pack)?
+    if pack.enabled { pack_publish(common, mut pack.run, mut pack.report) }
+    if pack.dependencies { pack_publish(common, mut pack.packages, mut pack.package_report) }
+    if pack.web { pack_publish(common, mut pack.assets, mut pack.asset_report) }
+}
+
+// Drop tracked and ignored donor tables before resolving compressed
+// peers. Neither the lookup keys nor the stored paths are needed then.
+priv fn survey_files(common: str, scopes: Vec<str>, from_primary: bool, mut repo: RepoUsage, mut pack: PackSurvey)
+    needs { Shell, Extents, std.tasks.Tasks } fails { Problem, std.sys.IoError } {
+    let tracked = start_pool(repo.primary, "")?
+    let versions: Vec<Versions> = []
+    for _ in scopes { versions.push(Versions {}) }
+    if from_primary {
+        let rows = pool_paths(repo.primary, scopes)?
+        for i in 0..scopes.len() { ignored_sources(repo.primary, rows[i], scopes[i], mut versions[i]) }
+    }
+    for tree in mut repo.worktrees {
+        survey_tree(repo.primary, common, mut tree, mut tracked, scopes, mut versions, mut pack) catch {
+            Problem { message } => tree.error = message,
+            std.sys.IoError { path, kind } => tree.error = "$path ($kind)",
+        }
+        if pack.enabled && !tree.error.is_empty() {
+            let failed = PackUsage { path: tree.path.clone(), unavailable: 1, error: tree.error.clone() }
+            if pack.dependencies { pack.packages.trees.push(PackTree { usage: failed.clone() }) }
+            if pack.web { pack.assets.trees.push(PackTree { usage: failed.clone() }) }
+            pack.run.trees.push(PackTree { usage: failed })
+        }
+        repo.matched_bytes += tree.matched_bytes
+    }
+}
+
+priv struct Registry {
+    common: str
+    paths: Vec<str>
+}
+
+priv fn registry(dir: str) -> Registry needs { std.sys.Fs, std.sys.Process }
+    fails { Problem, std.sys.IoError } {
+    let paths = listed(dir)?
+    if paths.is_empty() { fail Problem { message: "no primary checkout for $dir" } }
+    let root = git_path(dir, ["--no-optional-locks", "-c", "core.fsmonitor=false",
+                              "rev-parse", "--path-format=absolute", "--git-common-dir"])?
+    Registry { common: std.sys.Fs.resolve(root)?, paths }
+}
+
+priv fn survey(options: Survey, mut pack: PackSurvey) -> SpaceReport
+    needs { Shell, Extents, std.tasks.Tasks } fails { Problem } {
+    let report = SpaceReport {}
+    let scopes: Vec<str> = if options.ignored { ["node_modules", "target", "build"] } else { [] }
+    if options.web { scopes.push("web") }
+    report.scopes.push(ScopeUsage { name: "tracked" })
+    for scope in scopes { report.scopes.push(ScopeUsage { name: scope.clone() }) }
+    let seen: Set<str> = Set.new()
+    for dir in options.repos {
+        let entry = registry(dir) catch {
+            Problem { message } => {
+                report.complete = false
+                report.repositories.push(RepoUsage { primary: dir.clone(), error: message })
+                continue
+            },
+            std.sys.IoError { path, kind } => {
+                report.complete = false
+                report.repositories.push(RepoUsage { primary: dir.clone(), error: "$path ($kind)" })
+                continue
+            },
+        }
+        let base = entry.paths[0].clone()
+        let common = entry.common.clone()
+        if seen.contains(common) { fail Problem { message: "duplicate repository: $dir" } }
+        let _ = seen.insert(common.clone())
+        let repo = RepoUsage { primary: base.clone() }
+        entry.paths.sort()
+        let previous = ""
+        for path in entry.paths {
+            if path != base && selected_tree(path, options.under) {
+                if previous == path { repo.error = "duplicate worktree registration: $path"; continue }
+                repo.worktrees.push(TreeUsage { path: path.clone() })
+                previous = path.clone()
+            }
+        }
+        survey_repo(common, scopes, options.from_primary, mut repo, mut pack) catch {
+            Problem { message } => repo.error = message,
+            std.sys.IoError { path, kind } => repo.error = "$path ($kind)",
+        }
+        if !repo.error.is_empty() { report.complete = false }
+        report.worktrees += repo.worktrees.len()
+        for tree in repo.worktrees {
+            if !tree.error.is_empty() { report.complete = false }
+            for i in 0..tree.scopes.len() {
+                let row = tree.scopes[i]
+                report.scopes[i].matched_bytes += row.matched_bytes
+                report.scopes[i].candidates += row.candidates
+                report.scopes[i].unavailable += row.unavailable
+                if row.unavailable > 0 { report.complete = false }
+            }
+        }
+        report.matched_bytes += repo.matched_bytes
+        report.repositories.push(repo)
+    }
+    report
+}
+
+priv fn space_size(bytes: u64) -> str {
+    if bytes < 1024 { return "$bytes B" }
+    let unit = "KiB"
+    let scale: u64 = 1024
+    if bytes >= 1048576 { unit = "MiB"; scale = 1048576 }
+    if bytes >= 1073741824 { unit = "GiB"; scale = 1073741824 }
+    let hundredths = (bytes % scale * 100 + scale / 2) / scale
+    let pad = if hundredths % 100 < 10 { "0" } else { "" }
+    "${bytes / scale + hundredths / 100}.$pad${hundredths % 100} $unit"
+}
+
+// Keep a path or a Git diagnostic on one line, even with terminal controls.
+priv fn display_field(text: str) -> str {
+    for i in 0..text.len() {
+        if text.byte(i) < 32 || text.byte(i) == 127 { return std.json.encode(text) }
+    }
+    text.clone()
+}
+
+priv fn print_space(report: SpaceReport) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    for repo in report.repositories {
+        std.sys.Stdio.write_out("${display_field(repo.primary)}  ${space_size(repo.matched_bytes)} · ${repo.worktrees.len()} linked\n")?
+        if !repo.error.is_empty() { std.sys.Stdio.write_out("  ! ${display_field(repo.error)}\n")? }
+        for tree in repo.worktrees {
+            if tree.scopes.is_empty() && !tree.error.is_empty() {
+                std.sys.Stdio.write_out("  ! ${display_field(tree.path)}: ${display_field(tree.error)}\n")?
+                continue
+            }
+            std.sys.Stdio.write_out("  ${space_size(tree.matched_bytes)}  ${display_field(tree.path)}\n")?
+            if !tree.error.is_empty() { std.sys.Stdio.write_out("    ! ${display_field(tree.error)}\n")? }
+        }
+    }
+    let kind = if report.complete { "Estimate" } else { "Partial estimate" }
+    for row in report.scopes {
+        std.sys.Stdio.write_out("${row.name}  ${space_size(row.matched_bytes)} · ${row.candidates} candidates · ${row.unavailable} unavailable\n")?
+    }
+    std.sys.Stdio.write_out("$kind: ${space_size(report.matched_bytes)} (${report.matched_bytes} matching private bytes) across ${report.worktrees} linked worktrees\n")?
+    std.sys.Stdio.write_out("Read-only. Snapshots and shared extents can limit actual space reclaimed.\n")?
+}
+
+priv fn print_compression(pack: PackReport, label: str, kind: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    for row in pack.worktrees {
+        if row.files > 0 {
+            std.sys.Stdio.write_out("  ${space_size(row.estimated_savings_bytes)} from ${row.files} $kind files  ${display_field(row.path)}\n")?
+        }
+        if !row.error.is_empty() {
+            std.sys.Stdio.write_out("  ! ${display_field(row.path)}: ${display_field(row.error)}\n")?
+        }
+    }
+    std.sys.Stdio.write_out("$label: ${space_size(pack.estimated_savings_bytes)} · ${pack.files} files · ${pack.reused_files} duplicates · ${pack.unavailable} unavailable\n")?
+}
+
+priv fn print_plans(plans: DependencyPlans, dependencies: bool, web: Option<PackReport>) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out("Sharing only\n")?
+    print_space(plans.pool)?
+    if dependencies {
+        std.sys.Stdio.write_out("\nSharing tracked files + compressing dependencies and builds\n")?
+        print_compression(plans.dependency_compression, "Dependencies", "dependency")?
+    } else {
+        std.sys.Stdio.write_out("\nSharing tracked files and dependencies + compressing builds\n")?
+    }
+    print_compression(plans.compression, "Build outputs", "build")?
+    if web is .Some(report) { print_compression(report, "Web assets", "web")? }
+    let kind = if plans.complete { "Combined estimate" } else { "Partial combined estimate" }
+    std.sys.Stdio.write_out("$kind: ${space_size(plans.estimated_savings_bytes)} (${plans.estimated_savings_bytes} bytes). Compare these plans, don't add them.\n")?
+}
+
+priv fn space(args: Vec<str>) -> u8 needs { Shell, Extents, std.tasks.Tasks } fails { Problem, std.sys.IoError } {
+    if std.os.target() != .Linux { fail Problem { message: "space needs Linux Btrfs" } }
+    let options = survey_args(args)?
+    if options.zstd && Extents.pack_available() != 1 {
+        fail Problem { message: "space --zstd requires libzstd.so.1" }
+    }
+    let pack = PackSurvey { enabled: options.zstd, pairs: options.pairs, dependencies: options.dependencies,
+                            web: options.zstd && options.web,
+                            minimum: if options.small { PACK_SMALL } else { PACK_MIN } }
+    let report = survey(options, mut pack)?
+    let complete = report.complete && pack.report.complete && pack.package_report.complete && pack.asset_report.complete
+    if options.zstd {
+        // Replace the pool estimate for each compressed scope. Don't
+        // count the same blocks as both shareable and compressible.
+        let bytes = pack.report.estimated_savings_bytes + pack.package_report.estimated_savings_bytes +
+                    pack.asset_report.estimated_savings_bytes
+        for scope in report.scopes {
+            if scope.name == "tracked" || (scope.name == "node_modules" && !options.dependencies) { bytes += scope.matched_bytes }
+        }
+        for repo in report.repositories {
+            if !repo.error.is_empty() {
+                pack.report.complete = false
+                pack.package_report.complete = false
+                pack.asset_report.complete = false
+            }
+        }
+        if options.json && options.web {
+            let packages: Option<PackReport> = if options.dependencies { .Some(move pack.package_report) } else { .None }
+            let plans = WebPlans { complete, estimated_savings_bytes: bytes, pool: move report,
+                                   compression: move pack.report, dependency_compression: move packages,
+                                   web_compression: move pack.asset_report }
+            std.sys.Stdio.write_out("${std.json.encode(plans)}\n")?
+        } else if options.json && !options.dependencies {
+            let plans = SpacePlans { complete, estimated_savings_bytes: bytes, pool: move report, compression: move pack.report }
+            std.sys.Stdio.write_out("${std.json.encode(plans)}\n")?
+        } else {
+            let plans = DependencyPlans { complete, estimated_savings_bytes: bytes, pool: move report,
+                                          compression: move pack.report, dependency_compression: move pack.package_report }
+            if options.json { std.sys.Stdio.write_out("${std.json.encode(plans)}\n")? }
+            else { print_plans(plans, options.dependencies, if options.web { .Some(move pack.asset_report) } else { .None })? }
+        }
+    } else if options.json { std.sys.Stdio.write_out("${std.json.encode(report)}\n")? }
+    else { print_space(report)? }
+    if !complete {
+        std.sys.Stdio.eprintln("bloodtrees: some files or worktrees were unavailable; estimate is partial")
+        return 1
+    }
+    0
+}

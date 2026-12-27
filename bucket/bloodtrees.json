@@ -1,0 +1,23 @@
+{
+    "version": "0.1.0",
+    "description": "Copy-on-write Git worktrees for parallel development. Requires Git 2.37+ and an x86-64-v3 CPU.",
+    "homepage": "https://github.com/hffmnnj/bloodtrees",
+    "license": "MIT",
+    "architecture": {
+        "64bit": {
+            "url": "https://github.com/hffmnnj/bloodtrees/releases/download/v0.1.0/bloodtrees-windows-x64.zip",
+            "hash": "cfe357ae3946cb7a3df88c8ebfbc257a5b010133d12f786e320f9221ad1ece95"
+        }
+    },
+    "bin": ["bloodtrees.exe", "btree.exe"],
+    "suggest": { "Git": "git" },
+    "checkver": "github",
+    "autoupdate": {
+        "architecture": {
+            "64bit": {
+                "url": "https://github.com/hffmnnj/bloodtrees/releases/download/v$version/bloodtrees-windows-x64.zip"
+            }
+        },
+        "hash": { "url": "$baseurl/SHA256SUMS" }
+    }
+}

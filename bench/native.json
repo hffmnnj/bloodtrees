@@ -1,0 +1,251 @@
+{
+  "host": "Linux-7.2.6-arch2-1-x86_64-with-glibc2.44",
+  "filesystem": "btrfs",
+  "git": "git version 2.55.0",
+  "arguments": {
+    "git": [
+      "worktree",
+      "add",
+      "--detach",
+      "PATH",
+      "REV"
+    ],
+    "btree": [
+      "wt",
+      "add",
+      "--detach",
+      "PATH",
+      "REV"
+    ],
+    "previous": [
+      "wt",
+      "add",
+      "--detach",
+      "PATH",
+      "REV"
+    ]
+  },
+  "binary_sha256": "dd5b2be9c6761bc5f060835c89cff1565266727f8fbf8b0e6e873e576c9a76d9",
+  "baseline_sha256": "10e7b1b7b6f08c8c32a059040ee10ef9895b2298c94e330b53edf0ea1faa3335",
+  "fixtures": {
+    "rotate": {
+      "files": 32,
+      "target_revision": "1927301486d52334ed7398944e97ba6a2205faf3",
+      "donor_revision": "b1c74439d6451942ca4862d3216d6046078fad6f",
+      "target_bytes": 33554432,
+      "donor_bytes": 33554432
+    },
+    "advance": {
+      "files": 32,
+      "target_revision": "9c1f0a5c6d47b66ea6f1df1e59a606126560e642",
+      "donor_revision": "7582c23a19ed9ab0e40a0c92ef063cbd5c3ee72a",
+      "target_bytes": 33554432,
+      "donor_bytes": 33554432
+    },
+    "tiles": {
+      "files": 128,
+      "target_revision": "fc6e2f766ba03540035e8b50e6c5bc08579cb203",
+      "donor_revision": "fd469c6f00326bcd62ffdb487858cc677b011a78",
+      "target_bytes": 8388608,
+      "donor_bytes": 8388608
+    },
+    "unchanged": {
+      "files": 128,
+      "target_revision": "1ba7cea90f37015d9e9eb4dd1fa2d9ab98fa1588",
+      "donor_revision": "1ba7cea90f37015d9e9eb4dd1fa2d9ab98fa1588",
+      "target_bytes": 8388608,
+      "donor_bytes": 8388608
+    }
+  },
+  "columns": [
+    "fixture",
+    "round",
+    "tool",
+    "create_ms",
+    "first_status_ms",
+    "ready_ms",
+    "maxrss_kib",
+    "oublock",
+    "exclusive_file_bytes"
+  ],
+  "medians": {
+    "rotate": {
+      "git": {
+        "create_ms": 133.021,
+        "first_status_ms": 107.117,
+        "ready_ms": 240.472,
+        "maxrss_kib": 6356.0,
+        "oublock": 65632.0,
+        "exclusive_file_bytes": 33554432.0
+      },
+      "btree": {
+        "create_ms": 346.6,
+        "first_status_ms": 106.1685,
+        "ready_ms": 454.4965,
+        "maxrss_kib": 6408.0,
+        "oublock": 65632.0,
+        "exclusive_file_bytes": 0.0
+      },
+      "previous": {
+        "create_ms": 362.572,
+        "first_status_ms": 106.3805,
+        "ready_ms": 487.1505,
+        "maxrss_kib": 6430.0,
+        "oublock": 65632.0,
+        "exclusive_file_bytes": 33554432.0
+      }
+    },
+    "advance": {
+      "git": {
+        "create_ms": 132.3275,
+        "first_status_ms": 105.473,
+        "ready_ms": 237.8965,
+        "maxrss_kib": 6454.0,
+        "oublock": 65632.0,
+        "exclusive_file_bytes": 33554432.0
+      },
+      "btree": {
+        "create_ms": 162.884,
+        "first_status_ms": 107.649,
+        "ready_ms": 270.7805,
+        "maxrss_kib": 6376.0,
+        "oublock": 65632.0,
+        "exclusive_file_bytes": 1048576.0
+      },
+      "previous": {
+        "create_ms": 155.3735,
+        "first_status_ms": 108.8955,
+        "ready_ms": 265.204,
+        "maxrss_kib": 6394.0,
+        "oublock": 65632.0,
+        "exclusive_file_bytes": 33554432.0
+      }
+    },
+    "tiles": {
+      "git": {
+        "create_ms": 44.5195,
+        "first_status_ms": 31.0065,
+        "ready_ms": 75.6935,
+        "maxrss_kib": 6288.0,
+        "oublock": 16528.0,
+        "exclusive_file_bytes": 8388608.0
+      },
+      "btree": {
+        "create_ms": 63.1545,
+        "first_status_ms": 31.064,
+        "ready_ms": 94.1065,
+        "maxrss_kib": 6200.0,
+        "oublock": 16528.0,
+        "exclusive_file_bytes": 0.0
+      },
+      "previous": {
+        "create_ms": 59.8655,
+        "first_status_ms": 30.046,
+        "ready_ms": 90.8975,
+        "maxrss_kib": 6114.0,
+        "oublock": 16528.0,
+        "exclusive_file_bytes": 8388608.0
+      }
+    },
+    "unchanged": {
+      "git": {
+        "create_ms": 44.7325,
+        "first_status_ms": 30.5555,
+        "ready_ms": 75.5105,
+        "maxrss_kib": 6066.0,
+        "oublock": 16560.0,
+        "exclusive_file_bytes": 8388608.0
+      },
+      "btree": {
+        "create_ms": 62.48,
+        "first_status_ms": 30.0125,
+        "ready_ms": 92.222,
+        "maxrss_kib": 6006.0,
+        "oublock": 16560.0,
+        "exclusive_file_bytes": 0.0
+      },
+      "previous": {
+        "create_ms": 61.7925,
+        "first_status_ms": 30.7925,
+        "ready_ms": 92.5955,
+        "maxrss_kib": 6120.0,
+        "oublock": 16560.0,
+        "exclusive_file_bytes": 0.0
+      }
+    }
+  },
+  "samples": [
+    ["rotate", 1, "git", 132.002, 110.21, 242.212, 6368, 65632, 33554432],
+    ["rotate", 1, "btree", 383.913, 105.533, 489.446, 6312, 65632, 0],
+    ["rotate", 1, "previous", 385.449, 105.156, 490.605, 6512, 65632, 33554432],
+    ["rotate", 2, "git", 131.766, 105.032, 236.798, 6472, 65632, 33554432],
+    ["rotate", 2, "previous", 343.967, 106.634, 450.601, 6264, 65632, 33554432],
+    ["rotate", 2, "btree", 319.88, 107.283, 427.163, 6400, 65632, 0],
+    ["rotate", 3, "btree", 371.408, 109.208, 480.616, 6380, 65632, 0],
+    ["rotate", 3, "git", 133.225, 107.382, 240.607, 6344, 65632, 33554432],
+    ["rotate", 3, "previous", 585.899, 38.56, 624.459, 6516, 65632, 33554432],
+    ["rotate", 4, "btree", 321.792, 106.585, 428.377, 6464, 65632, 0],
+    ["rotate", 4, "previous", 262.56, 106.375, 368.935, 6376, 65632, 33554432],
+    ["rotate", 4, "git", 133.88, 106.153, 240.033, 6080, 65600, 33554432],
+    ["rotate", 5, "previous", 342.006, 144.732, 486.738, 6484, 65632, 33554432],
+    ["rotate", 5, "git", 132.817, 107.52, 240.337, 6412, 65664, 33554432],
+    ["rotate", 5, "btree", 498.42, 105.385, 603.805, 6416, 65632, 0],
+    ["rotate", 6, "previous", 381.177, 106.386, 487.563, 6184, 65632, 33554432],
+    ["rotate", 6, "btree", 253.707, 105.752, 359.459, 6440, 65632, 0],
+    ["rotate", 6, "git", 134.516, 106.852, 241.368, 6284, 65600, 33554432],
+    ["advance", 1, "git", 133.745, 108.294, 242.039, 6436, 65632, 33554432],
+    ["advance", 1, "btree", 162.765, 106.658, 269.423, 6280, 65632, 1048576],
+    ["advance", 1, "previous", 156.825, 104.499, 261.324, 6576, 65632, 33554432],
+    ["advance", 2, "git", 131.537, 105.408, 236.945, 6360, 65632, 33554432],
+    ["advance", 2, "previous", 160.913, 108.179, 269.092, 6168, 65632, 33554432],
+    ["advance", 2, "btree", 167.8, 107.622, 275.422, 6388, 65632, 1048576],
+    ["advance", 3, "btree", 166.837, 113.329, 280.166, 6364, 65632, 1048576],
+    ["advance", 3, "git", 131.439, 105.413, 236.852, 6472, 65632, 33554432],
+    ["advance", 3, "previous", 154.464, 114.232, 268.696, 6392, 65632, 33554432],
+    ["advance", 4, "btree", 162.764, 12.634, 175.398, 6528, 65632, 1048576],
+    ["advance", 4, "previous", 155.771, 110.049, 265.82, 6368, 65632, 33554432],
+    ["advance", 4, "git", 133.118, 107.074, 240.192, 6284, 65632, 33554432],
+    ["advance", 5, "previous", 154.976, 109.612, 264.588, 6396, 65632, 33554432],
+    ["advance", 5, "git", 133.315, 105.533, 238.848, 6504, 65632, 33554432],
+    ["advance", 5, "btree", 163.003, 107.676, 270.679, 6136, 65632, 1048576],
+    ["advance", 6, "previous", 154.643, 106.524, 261.167, 6536, 65632, 33554432],
+    ["advance", 6, "btree", 162.729, 108.153, 270.882, 6416, 65632, 1048576],
+    ["advance", 6, "git", 131.249, 54.386, 185.635, 6480, 65632, 33554432],
+    ["tiles", 1, "git", 44.537, 30.333, 74.87, 6296, 16528, 8388608],
+    ["tiles", 1, "btree", 62.278, 30.714, 92.992, 5980, 16560, 0],
+    ["tiles", 1, "previous", 59.208, 32.182, 91.39, 6028, 16560, 8388608],
+    ["tiles", 2, "git", 43.783, 30.482, 74.265, 6096, 16560, 8388608],
+    ["tiles", 2, "previous", 61.42, 30.259, 91.679, 5960, 16560, 8388608],
+    ["tiles", 2, "btree", 63.764, 33.887, 97.651, 6252, 16560, 0],
+    ["tiles", 3, "btree", 61.818, 32.375, 94.193, 6136, 16528, 0],
+    ["tiles", 3, "git", 45.807, 31.531, 77.338, 6288, 16528, 8388608],
+    ["tiles", 3, "previous", 57.211, 30.007, 87.218, 6228, 16528, 8388608],
+    ["tiles", 4, "btree", 62.545, 30.447, 92.992, 6328, 16528, 0],
+    ["tiles", 4, "previous", 58.423, 29.902, 88.325, 6200, 16528, 8388608],
+    ["tiles", 4, "git", 44.502, 30.41, 74.912, 6184, 16528, 8388608],
+    ["tiles", 5, "previous", 61.341, 30.085, 91.426, 5980, 16528, 8388608],
+    ["tiles", 5, "git", 44.189, 32.286, 76.475, 6360, 16528, 8388608],
+    ["tiles", 5, "btree", 63.921, 30.099, 94.02, 6296, 16528, 0],
+    ["tiles", 6, "previous", 60.523, 29.882, 90.405, 6288, 16528, 8388608],
+    ["tiles", 6, "btree", 65.517, 31.414, 96.931, 6148, 16528, 0],
+    ["tiles", 6, "git", 47.191, 32.627, 79.818, 6288, 16528, 8388608],
+    ["unchanged", 1, "git", 45.194, 30.604, 75.798, 6108, 16624, 8388608],
+    ["unchanged", 1, "btree", 64.614, 30.902, 95.516, 6044, 16560, 0],
+    ["unchanged", 1, "previous", 64.437, 30.884, 95.321, 6080, 16592, 0],
+    ["unchanged", 2, "git", 44.98, 30.507, 75.487, 5988, 16560, 8388608],
+    ["unchanged", 2, "previous", 59.935, 31.353, 91.288, 5908, 16560, 0],
+    ["unchanged", 2, "btree", 61.269, 29.987, 91.256, 6040, 16560, 0],
+    ["unchanged", 3, "btree", 68.047, 30.038, 98.085, 6228, 16560, 0],
+    ["unchanged", 3, "git", 44.485, 30.155, 74.64, 6112, 16560, 8388608],
+    ["unchanged", 3, "previous", 60.048, 30.701, 90.749, 6208, 16560, 0],
+    ["unchanged", 4, "btree", 60.802, 29.908, 90.71, 5896, 16560, 0],
+    ["unchanged", 4, "previous", 63.613, 30.662, 94.275, 6196, 16560, 0],
+    ["unchanged", 4, "git", 44.044, 31.49, 75.534, 6024, 16560, 8388608],
+    ["unchanged", 5, "previous", 63.537, 30.366, 93.903, 5928, 16560, 0],
+    ["unchanged", 5, "git", 45.864, 31.025, 76.889, 5852, 16560, 8388608],
+    ["unchanged", 5, "btree", 61.879, 15.956, 77.835, 5852, 16560, 0],
+    ["unchanged", 6, "previous", 59.23, 31.245, 90.475, 6160, 16560, 0],
+    ["unchanged", 6, "btree", 63.081, 30.107, 93.188, 5972, 16560, 0],
+    ["unchanged", 6, "git", 43.665, 30.448, 74.113, 6248, 16560, 8388608]
+  ]
+}

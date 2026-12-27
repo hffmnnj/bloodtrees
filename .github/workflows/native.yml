@@ -1,0 +1,111 @@
+name: native
+
+on: [pull_request, workflow_dispatch]
+
+permissions:
+  contents: read
+
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            bundle: bloodtrees-linux-x64.tar.gz
+            asset: blood-0.0.23-linux-x86_64.tar.gz
+            sha256: 22bc7b4896607dfc0d69dab91db54416b94367b81646e77d12054f682866ec9a
+          - os: macos-15
+            bundle: bloodtrees-macos-arm64.tar.gz
+            asset: blood-0.0.23-macos-arm64.tar.gz
+            sha256: f211878a859e2c230a952092a10b07979783afc18d68ab321f4ea927c3e34355
+          - os: windows-2025
+            bundle: bloodtrees-windows-x64.zip
+            asset: blood-0.0.23-windows-x86_64.zip
+            sha256: 5db3eb5c56217271f373b0000e5e6f8943a2eb22bf043af9d9da8aa95a2869dc
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      ASSET: ${{ matrix.asset }}
+      SHA256: ${{ matrix.sha256 }}
+      BUNDLE: ${{ matrix.bundle }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+
+      - name: Build and test (Linux, macOS)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/blood"
+          mkdir "$root"
+          curl -fsSL --retry 3 -o "$root/$ASSET" "https://github.com/anomalyco/blood/releases/download/v0.0.23/$ASSET"
+          echo "$SHA256  $root/$ASSET" | shasum -a 256 -c -
+          tar -xzf "$root/$ASSET" -C "$root"
+          clang --version
+          "$root/blood" test
+          "$root/blood" build -o ./bloodtrees
+          ln -s bloodtrees btree
+          python3 tests/aliases.py ./bloodtrees ./btree
+          python3 tests/journey.py ./bloodtrees
+          if [[ "$RUNNER_OS" = Linux ]]; then python3 tests/cleanup.py ./bloodtrees; fi
+          python3 tests/compat.py ./btree
+          python3 tests/compact_index.py ./btree
+          python3 tests/convert.py ./bloodtrees
+          python3 tests/convert_index.py ./bloodtrees
+          if [[ "$RUNNER_OS" = Linux ]]; then python3 tests/convert_handoff.py ./bloodtrees; fi
+          for profile in small medium mixed large; do
+            python3 bench/race.py ./btree --parent "$RUNNER_TEMP" --parallel-git --profile "$profile" > "race-$profile.json"
+          done
+          tar -czf "$BUNDLE" bloodtrees btree
+
+      - name: Build and test (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          Import-Module "$vs\Common7\Tools\Microsoft.VisualStudio.DevShell.dll"
+          Enter-VsDevShell -VsInstallPath $vs -Arch amd64 -HostArch amd64 -SkipAutomaticLocation
+          $env:PATH = "$env:ProgramFiles\LLVM\bin;$env:PATH"
+          $env:BLOOD_WIN_DIRECT_LLD = '1'
+          clang --version
+          lld-link --version
+          $root = "$env:RUNNER_TEMP\blood"
+          $archive = "$env:RUNNER_TEMP\$env:ASSET"
+          curl.exe -fsSL --retry 3 -o $archive "https://github.com/anomalyco/blood/releases/download/v0.0.23/$env:ASSET"
+          if ((Get-FileHash $archive -Algorithm SHA256).Hash -ne $env:SHA256) { throw "Blood checksum mismatch" }
+          Expand-Archive $archive -DestinationPath $root
+          & "$root\bin\blood.exe" test
+          & "$root\bin\blood.exe" build -o ./bloodtrees.exe
+          New-Item -ItemType HardLink -Path ./btree.exe -Target ./bloodtrees.exe | Out-Null
+          python tests/aliases.py ./bloodtrees.exe ./btree.exe
+          python tests/journey.py ./bloodtrees.exe
+          python tests/compat.py ./btree.exe
+          python tests/compact_index.py ./btree.exe
+          python tests/convert.py ./bloodtrees.exe
+          python tests/convert_index.py ./bloodtrees.exe
+          foreach ($profile in 'small','medium','mixed','large') {
+            python bench/race.py ./btree.exe --parent "$env:RUNNER_TEMP" --parallel-git --profile $profile > "race-$profile.json"
+          }
+          Compress-Archive -Path bloodtrees.exe,btree.exe -DestinationPath $env:BUNDLE
+
+      - name: Save native lifecycle timings
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: race-${{ matrix.os }}
+          path: race-*.json
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Save tested executable
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: ${{ matrix.bundle }}
+          archive: false
+          if-no-files-found: error
+          retention-days: 14

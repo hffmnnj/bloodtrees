@@ -1,0 +1,158 @@
+{
+  "medium": {
+    "host": "Linux-7.2.6-arch2-1-x86_64-with-glibc2.44",
+    "filesystem": "btrfs",
+    "git": "git version 2.55.0",
+    "twig": "git-twig 0.4.0",
+    "btree": "bloodtrees 0.1.0",
+    "binary_sha256": "b65d51974eb0ce6d633392ae46ced377f859f413a981007342465cd391e331f0",
+    "fixture": "3c13d0eaed17fba1e49b6e37a1506020acf02c71",
+    "mib": 4,
+    "profile": "medium",
+    "bytes": 4194653,
+    "data_bytes": 4194304,
+    "edit_bytes": 65536,
+    "copy": false,
+    "edits": 16,
+    "files": 161,
+    "exclusive_workfiles": [
+      {
+        "name": "Git",
+        "before_bytes": 4194304,
+        "after_bytes": 4194304
+      },
+      {
+        "name": "Git (4 workers)",
+        "before_bytes": 4194304,
+        "after_bytes": 4194304
+      },
+      {
+        "name": "git twig",
+        "before_bytes": 0,
+        "after_bytes": 65536
+      },
+      {
+        "name": "btree",
+        "before_bytes": 0,
+        "after_bytes": 65536
+      }
+    ]
+  },
+  "large": {
+    "host": "Linux-7.2.6-arch2-1-x86_64-with-glibc2.44",
+    "filesystem": "btrfs",
+    "git": "git version 2.55.0",
+    "twig": "git-twig 0.4.0",
+    "btree": "bloodtrees 0.1.0",
+    "binary_sha256": "b65d51974eb0ce6d633392ae46ced377f859f413a981007342465cd391e331f0",
+    "fixture": "40b6ff22ffa2a5c5d1a2878d541635467e078f7b",
+    "mib": 64,
+    "profile": "large",
+    "bytes": 67109213,
+    "data_bytes": 67108864,
+    "edit_bytes": 65536,
+    "copy": false,
+    "edits": 16,
+    "files": 97,
+    "exclusive_workfiles": [
+      {
+        "name": "Git",
+        "before_bytes": 67108864,
+        "after_bytes": 67108864
+      },
+      {
+        "name": "Git (4 workers)",
+        "before_bytes": 67108864,
+        "after_bytes": 67108864
+      },
+      {
+        "name": "git twig",
+        "before_bytes": 0,
+        "after_bytes": 65536
+      },
+      {
+        "name": "btree",
+        "before_bytes": 0,
+        "after_bytes": 65536
+      }
+    ]
+  },
+  "mixed": {
+    "host": "Linux-7.2.6-arch2-1-x86_64-with-glibc2.44",
+    "filesystem": "btrfs",
+    "git": "git version 2.55.0",
+    "twig": "git-twig 0.4.0",
+    "btree": "bloodtrees 0.1.0",
+    "binary_sha256": "b65d51974eb0ce6d633392ae46ced377f859f413a981007342465cd391e331f0",
+    "fixture": "b81b5630da153e530fe1a21a04054993c6e7aea4",
+    "mib": 8.48828125,
+    "profile": "mixed",
+    "bytes": 8900957,
+    "data_bytes": 8900608,
+    "edit_bytes": 36768,
+    "copy": false,
+    "edits": 16,
+    "files": 1065,
+    "exclusive_workfiles": [
+      {
+        "name": "Git",
+        "before_bytes": 8388608,
+        "after_bytes": 8388608
+      },
+      {
+        "name": "Git (4 workers)",
+        "before_bytes": 8388608,
+        "after_bytes": 8388608
+      },
+      {
+        "name": "git twig",
+        "before_bytes": 0,
+        "after_bytes": 32768
+      },
+      {
+        "name": "btree",
+        "before_bytes": 0,
+        "after_bytes": 32768
+      }
+    ]
+  },
+  "small": {
+    "host": "Linux-7.2.6-arch2-1-x86_64-with-glibc2.44",
+    "filesystem": "btrfs",
+    "git": "git version 2.55.0",
+    "twig": "git-twig 0.4.0",
+    "btree": "bloodtrees 0.1.0",
+    "binary_sha256": "b65d51974eb0ce6d633392ae46ced377f859f413a981007342465cd391e331f0",
+    "fixture": "2d34d5a2b38147da07a606130d963d2279b1c25b",
+    "mib": 0.48828125,
+    "profile": "small",
+    "bytes": 512349,
+    "data_bytes": 512000,
+    "edit_bytes": 8000,
+    "copy": false,
+    "edits": 16,
+    "files": 1057,
+    "exclusive_workfiles": [
+      {
+        "name": "Git",
+        "before_bytes": 0,
+        "after_bytes": 0
+      },
+      {
+        "name": "Git (4 workers)",
+        "before_bytes": 0,
+        "after_bytes": 0
+      },
+      {
+        "name": "git twig",
+        "before_bytes": 0,
+        "after_bytes": 0
+      },
+      {
+        "name": "btree",
+        "before_bytes": 0,
+        "after_bytes": 0
+      }
+    ]
+  }
+}

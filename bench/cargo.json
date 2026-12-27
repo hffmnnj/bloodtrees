@@ -1,0 +1,129 @@
+{
+  "host": "Linux-7.2.6-arch2-1-x86_64-with-glibc2.44",
+  "binary_sha256": "50b7b370e9919f49d67ecd9381947801b1180b3d2a495db2baeae9d118476a2a",
+  "rustc": "rustc 1.100.0 (0ef1bc386 2026-11-09)",
+  "cargo": "cargo 1.100.0 (3acc79c0c 2026-11-05)",
+  "fixture": "5189662d810de256caef5c085faf40fdfa613fa6",
+  "samples": [
+    {
+      "round": 1,
+      "mode": "default",
+      "stage": "initial",
+      "ms": 427.058,
+      "logical_bytes": 7875278,
+      "extent_bytes": 7983104,
+      "incremental_bytes": 2134016,
+      "executable_bytes": 4932256
+    },
+    {
+      "round": 1,
+      "mode": "default",
+      "stage": "noop",
+      "ms": 26.477,
+      "logical_bytes": 7875278,
+      "extent_bytes": 7983104,
+      "incremental_bytes": 2134016,
+      "executable_bytes": 4932256
+    },
+    {
+      "round": 1,
+      "mode": "default",
+      "stage": "edit",
+      "ms": 104.618,
+      "logical_bytes": 7888438,
+      "extent_bytes": 7999488,
+      "incremental_bytes": 2150400,
+      "executable_bytes": 4932256
+    },
+    {
+      "round": 1,
+      "mode": "lean",
+      "stage": "initial",
+      "ms": 193.7,
+      "logical_bytes": 664014,
+      "extent_bytes": 663552,
+      "incremental_bytes": 0,
+      "executable_bytes": 515008
+    },
+    {
+      "round": 1,
+      "mode": "lean",
+      "stage": "noop",
+      "ms": 25.057,
+      "logical_bytes": 664014,
+      "extent_bytes": 663552,
+      "incremental_bytes": 0,
+      "executable_bytes": 515008
+    },
+    {
+      "round": 1,
+      "mode": "lean",
+      "stage": "edit",
+      "ms": 96.207,
+      "logical_bytes": 663998,
+      "extent_bytes": 663552,
+      "incremental_bytes": 0,
+      "executable_bytes": 514992
+    },
+    {
+      "round": 2,
+      "mode": "lean",
+      "stage": "initial",
+      "ms": 187.226,
+      "logical_bytes": 664014,
+      "extent_bytes": 663552,
+      "incremental_bytes": 0,
+      "executable_bytes": 515008
+    },
+    {
+      "round": 2,
+      "mode": "lean",
+      "stage": "noop",
+      "ms": 25.585,
+      "logical_bytes": 664014,
+      "extent_bytes": 663552,
+      "incremental_bytes": 0,
+      "executable_bytes": 515008
+    },
+    {
+      "round": 2,
+      "mode": "lean",
+      "stage": "edit",
+      "ms": 85.936,
+      "logical_bytes": 663998,
+      "extent_bytes": 663552,
+      "incremental_bytes": 0,
+      "executable_bytes": 514992
+    },
+    {
+      "round": 2,
+      "mode": "default",
+      "stage": "initial",
+      "ms": 308.059,
+      "logical_bytes": 7875285,
+      "extent_bytes": 7983104,
+      "incremental_bytes": 2134016,
+      "executable_bytes": 4932256
+    },
+    {
+      "round": 2,
+      "mode": "default",
+      "stage": "noop",
+      "ms": 29.543,
+      "logical_bytes": 7875285,
+      "extent_bytes": 7983104,
+      "incremental_bytes": 2134016,
+      "executable_bytes": 4932256
+    },
+    {
+      "round": 2,
+      "mode": "default",
+      "stage": "edit",
+      "ms": 101.909,
+      "logical_bytes": 7888445,
+      "extent_bytes": 7999488,
+      "incremental_bytes": 2150400,
+      "executable_bytes": 4932256
+    }
+  ]
+}

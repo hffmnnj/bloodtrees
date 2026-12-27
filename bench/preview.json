@@ -1,0 +1,110 @@
+{
+  "host": "Linux-7.2.6-arch2-1-x86_64-with-glibc2.44",
+  "git": "git version 2.55.0",
+  "binaries": {
+    "previous": "10e7b1b7b6f08c8c32a059040ee10ef9895b2298c94e330b53edf0ea1faa3335",
+    "btree": "dd5b2be9c6761bc5f060835c89cff1565266727f8fbf8b0e6e873e576c9a76d9"
+  },
+  "columns": [
+    "round",
+    "tool",
+    "preview_ms",
+    "maxrss_kib",
+    "oublock"
+  ],
+  "cases": {
+    "clustered": {
+      "revision": "46896ef4465fe881278693cdfeadb3d4d02b04ee",
+      "paths": 3105,
+      "candidates": 3072,
+      "medians": {
+        "previous": {
+          "preview_ms": 81.027,
+          "maxrss_kib": 5210.0,
+          "oublock": 0.0
+        },
+        "btree": {
+          "preview_ms": 16.453,
+          "maxrss_kib": 5246.0,
+          "oublock": 0.0
+        }
+      },
+      "samples": [
+        [1,"previous",81.877,5284,0],
+        [1,"btree",16.69,5348,0],
+        [2,"btree",16.071,5116,0],
+        [2,"previous",87.676,5192,0],
+        [3,"previous",81.593,5092,0],
+        [3,"btree",15.682,5276,0],
+        [4,"btree",17.713,5300,0],
+        [4,"previous",80.461,5200,0],
+        [5,"previous",78.719,5232,0],
+        [5,"btree",18.031,5100,0],
+        [6,"btree",16.216,5216,0],
+        [6,"previous",80.095,5220,0]
+      ]
+    },
+    "scattered": {
+      "revision": "c774ccf1f65e6dd8682cd55068f0da513f946509",
+      "paths": 2081,
+      "candidates": 2048,
+      "medians": {
+        "previous": {
+          "preview_ms": 57.192,
+          "maxrss_kib": 5234.0,
+          "oublock": 0.0
+        },
+        "btree": {
+          "preview_ms": 19.058,
+          "maxrss_kib": 5204.0,
+          "oublock": 0.0
+        }
+      },
+      "samples": [
+        [1,"previous",62.135,5296,0],
+        [1,"btree",19.843,5240,0],
+        [2,"btree",18.659,5168,0],
+        [2,"previous",60.597,5172,0],
+        [3,"previous",56.615,5164,0],
+        [3,"btree",18.27,5124,0],
+        [4,"btree",19.475,5252,0],
+        [4,"previous",56.768,5504,0],
+        [5,"previous",55.878,5352,0],
+        [5,"btree",19.457,5164,0],
+        [6,"btree",18.536,5324,0],
+        [6,"previous",57.616,5104,0]
+      ]
+    },
+    "fragments": {
+      "revision": "ae15c349bf409a08e0655aa5014dac402fd77907",
+      "paths": 4129,
+      "candidates": 512,
+      "medians": {
+        "previous": {
+          "preview_ms": 62.3,
+          "maxrss_kib": 5318.0,
+          "oublock": 0.0
+        },
+        "btree": {
+          "preview_ms": 19.693,
+          "maxrss_kib": 5502.0,
+          "oublock": 0.0
+        }
+      },
+      "samples": [
+        [1,"previous",61.469,5332,0],
+        [1,"btree",19.02,5352,0],
+        [2,"btree",19.803,5108,0],
+        [2,"previous",62.187,5292,0],
+        [3,"previous",62.099,5304,0],
+        [3,"btree",20.946,6408,0],
+        [4,"btree",19.583,6392,0],
+        [4,"previous",62.414,5440,0],
+        [5,"previous",66.313,5256,0],
+        [5,"btree",20.407,5576,0],
+        [6,"btree",19.427,5428,0],
+        [6,"previous",70.399,5436,0]
+      ]
+    }
+  }
+}

@@ -1,0 +1,32 @@
+{
+  "version": 1,
+  "complete": true,
+  "matched_bytes": 11534336,
+  "worktrees": 2,
+  "scopes": [
+    {
+      "name": "tracked",
+      "matched_bytes": 6291456,
+      "candidates": 6,
+      "unavailable": 0
+    },
+    {
+      "name": "node_modules",
+      "matched_bytes": 3145728,
+      "candidates": 3,
+      "unavailable": 0
+    },
+    {
+      "name": "target",
+      "matched_bytes": 1048576,
+      "candidates": 1,
+      "unavailable": 0
+    },
+    {
+      "name": "build",
+      "matched_bytes": 1048576,
+      "candidates": 1,
+      "unavailable": 0
+    }
+  ]
+}

@@ -1,0 +1,392 @@
+namespace bloodtrees
+
+// A pure pass-through needs no supervising process. If PATH search or
+// decoding is ambiguous, keep the raw-byte fallback below.
+priv fn replace_git(argv: Vec<std.bytes.Bytes>) needs { Shell, std.sys.ProcSys } {
+    if std.os.target() is .Windows { return }
+    let path = std.sys.Env.var("PATH") ?? ""
+    for dir in path.split(":") {
+        if !dir.starts_with("/") { return }
+    }
+    let .Some(exe) = std.sys.which("git", .BinaryOnly) else { return }
+    let words: Vec<str> = []
+    for arg in argv {
+        let text = arg.to_str() catch { std.Malformed { .. } => return }
+        words.push(text)
+    }
+    let previous = std.sys.ProcSys.signal(std.os.SIGPIPE, std.os.SIG_DFL)
+    std.sys.exec_replace(exe, words, std.sys.Env.snapshot()) catch {
+        std.os.Errno { .. } => { let _ = std.sys.ProcSys.signal(std.os.SIGPIPE, previous) }
+    }
+}
+
+// Git owns the entire command contract, including the registry, hooks,
+// user configuration, terminal behavior and the caller's raw path bytes.
+priv fn forward_git(start: u64, worktree: bool, resume: bool) -> u8 needs { Shell, std.sys.ProcSys } fails { std.sys.IoError } {
+    let argv: Vec<std.bytes.Bytes> = []
+    let program = std.bytes.Bytes.new()
+    program.push_str("git")
+    argv.push(program)
+    if worktree {
+        let subcommand = std.bytes.Bytes.new()
+        subcommand.push_str("worktree")
+        argv.push(subcommand)
+    }
+    let i = start
+    while std.os.arg_bytes(i) is .Some(arg) {
+        argv.push(move arg)
+        i += 1
+    }
+    if !resume { replace_git(argv) }
+    let cmd = std.sys.RawCommand { argv, cwd: "" }
+    let opts = std.sys.SpawnOptions {
+        stdin: .Inherit, stdout: .Inherit, stderr: .Inherit,
+        own_group: false, reset_sigpipe: true
+    }
+    match std.sys.run_raw_inherit(cmd, opts)? {
+        .Code(code) => code,
+        .Signal(number) => if number < 128 { 128 + number } else { 1 },
+        .Unknown => 1,
+    }
+}
+
+priv struct Checkouts {
+    paths: Vec<str> = []
+    tips: Map<str, str> = Map.new()
+}
+
+priv fn registered(cwd: str) -> Checkouts needs { std.sys.Process } fails { Problem, std.sys.IoError } {
+    let registry = Checkouts {}
+    let path = ""
+    for field in git(cwd, ["--no-optional-locks", "-c", "core.fsmonitor=false",
+                           "worktree", "list", "--porcelain", "-z"])?.split("\0") {
+        if field.is_empty() { path = "" }
+        else if field.starts_with("worktree ") {
+            path = field[9..field.len()].clone()
+            registry.paths.push(path.clone())
+        } else if field.starts_with("HEAD ") && !path.is_empty() {
+            let _ = registry.tips.insert(path.clone(), field[5..field.len()].clone())
+        }
+    }
+    registry
+}
+
+priv fn listed(cwd: str) -> Vec<str> needs { std.sys.Process } fails { Problem, std.sys.IoError } {
+    registered(cwd)?.paths
+}
+
+priv fn different_heads(registry: Checkouts, base: str, dest: str) -> bool {
+    let original = registry.tips.get(base) ?? ""
+    let other = registry.tips.get(dest) ?? ""
+    !original.is_empty() && !other.is_empty() && other != original
+}
+
+priv fn share_file(from: str, to: str, guard: LinkGuard, scan: bool) -> i64 needs { Extents } {
+    provide { std.mem.Arena } {
+        let a = std.ffi.CStr.from_str(from) catch { std.Malformed { .. } => return -1 }
+        let b = std.ffi.CStr.from_str(to) catch { std.Malformed { .. } => return -1 }
+        Extents.dedupe(a, b, guard.dev, guard.inode, guard.links, if scan { 1 } else { 0 })
+    }
+}
+
+@derive(Copy)
+priv struct Sharing {
+    candidates: u64 = 0
+    matched: u64 = 0
+    unavailable: u64 = 0
+}
+
+priv fn compare_pair(from: str, to: str, guard: LinkGuard, apply: bool, mut report: Sharing) needs { Extents } {
+    report.candidates += 1
+    if !apply { return }
+    let matched = share_file(from, to, guard, false)
+    if matched < 0 { report.unavailable += 1 } else { report.matched += matched.to_u64() }
+}
+
+priv struct WorkingPair {
+    from: str
+    to: str
+    guard: LinkGuard
+    fallback: bool
+    local: bool
+    scan: bool
+}
+
+priv struct WorkingSources {
+    primary: Locations = Locations {}
+    local: Map<str, str> = Map.new()
+    external: Vec<WorkingPair> = []
+    copies: Vec<WorkingPair> = []
+}
+
+priv fn compare_batch(base: str, dest: str, paths: Vec<WorkingPair>, mut report: Sharing)
+    needs { Extents, std.tasks.Tasks } {
+    let results = std.tasks.for_n_bounded(paths.len(), 8, |i: u64| -> i64 {
+        let pair = paths[i]
+        let target = std.path.join(dest, pair.to)
+        let root = if pair.local { dest } else { base }
+        let matched = share_file(std.path.join(root, pair.from), target, pair.guard, pair.scan)
+        // A dirty or missing hint must not displace the ordinary pair.
+        if matched <= 0 && pair.fallback {
+            share_file(std.path.join(base, pair.to), target, pair.guard, false)
+        } else { matched }
+    })
+    for matched in results {
+        if matched < 0 { report.unavailable += 1 } else { report.matched += matched.to_u64() }
+    }
+}
+
+// A repeated blob can have one edited donor under a different name.
+// Finish every comparison against the source before borrowing those
+// blocks locally. Otherwise a copy could keep the old allocation alive.
+priv fn share_pending(base: str, dest: str, mut sources: WorkingSources, mut report: Sharing)
+    needs { Extents, std.tasks.Tasks } {
+    if !sources.external.is_empty() {
+        compare_batch(base, dest, sources.external, mut report)
+        sources.external.clear()
+    }
+    if !sources.copies.is_empty() {
+        compare_batch(base, dest, sources.copies, mut report)
+        sources.copies.clear()
+    }
+}
+
+// Pin each target to the identity observed in the scan. Unlike build
+// artifacts, tracked files must not have a second name anywhere.
+priv fn working_stats(base: str, dest: str, batch: Vec<Entry>, mut source: [i64], mut target: [u64]) -> bool needs { Extents } {
+    let names = std.bytes.Bytes.new()
+    for i in 0..batch.len() {
+        target[4 * i] = 1
+        names.push_str(batch[i].path)
+        names.push_byte(0)
+    }
+    provide { std.mem.Arena } {
+        let a = std.ffi.CStr.from_str(base) catch { std.Malformed { .. } => return false }
+        let b = std.ffi.CStr.from_str(dest) catch { std.Malformed { .. } => return false }
+        Extents.file_stats(b, names.view_of(), mut target) == 1 &&
+            Extents.source_lengths(a, names.view_of(), mut source) == 1
+    }
+}
+
+priv fn working_batch(base: str, dest: str, batch: Vec<Entry>, apply: bool, changes: bool, mut sources: WorkingSources,
+                      mut report: Sharing)
+    needs { std.sys.Fs, std.sys.Process, Extents, std.tasks.Tasks } {
+    let source: [i64; 512] = [0; 512]
+    let target: [u64; 2048] = [0; 2048]
+    let grouped = working_stats(base, dest, batch, mut source[0..batch.len()], mut target[0..4 * batch.len()])
+    for i in 0..batch.len() {
+        let e = batch[i]
+        let size = target[4 * i]
+        let guard = LinkGuard { dev: target[4 * i + 1], inode: target[4 * i + 2] }
+        if grouped {
+            if target[4 * i + 3] != 1 { continue }
+        } else {
+            size = regular_size(dest, e.path)
+            if size < 4096 { continue }
+            let st = std.sys.Fs.stat(std.path.join(dest, e.path)) catch { std.sys.IoError { .. } => continue }
+            if st.kind != .File || st.nlink != 1 || st.len != size { continue }
+            guard = LinkGuard { dev: st.dev, inode: st.inode }
+        }
+        if size < 4096 || guard.inode == 0 { continue }
+        let same = if grouped { source[i] >= 4096 } else { regular_size(base, e.path) >= 4096 }
+        let from = e.path.clone()
+        if changes && other_path(base, e.oid, mut sources.primary) is .Some(hint) &&
+           hint.path != e.path && (hint.unique || !same) && regular_size(base, hint.path) == size {
+            from = hint.path.clone()
+        }
+        // Only the default, cross-revision comparison can borrow a
+        // file in this checkout. An explicit --against stays literal.
+        let local = !same && from == e.path
+        let scan = false
+        if local {
+            if !changes { continue }
+            let first: Option<str> = try sources.local.get(e.oid)
+            if first is .Some(name) {
+                from = name.clone()
+            } else {
+                let _ = sources.local.insert(e.oid.clone(), e.path.clone())
+                let moved = moved_path(e, true, mut sources.primary)
+                if moved.is_empty() || moved == e.path || size > 134217728 { continue }
+                let bytes = regular_size(base, moved)
+                if bytes < 4096 || bytes > size * 2 || size > bytes * 2 { continue }
+                from = moved
+                local = false
+                scan = true
+            }
+        }
+        report.candidates += 1
+        if !apply { continue }
+        let fallback = same && from != e.path
+        let pair = WorkingPair { from, to: e.path.clone(), guard, fallback, local, scan }
+        if local { sources.copies.push(move pair) } else { sources.external.push(move pair) }
+        if sources.external.len() + sources.copies.len() == 128 { share_pending(base, dest, mut sources, mut report) }
+    }
+}
+
+priv fn compact_tree(base: str, dest: str, apply: bool, changes: bool) -> Sharing
+    needs { Shell, Extents, std.tasks.Tasks } fails { Problem, std.sys.IoError } {
+    let report = Sharing {}
+    let rows = git(dest, ["--no-optional-locks", "-c", "core.fsmonitor=false", "ls-files", "-stz", "--sparse"])?
+    if !rows.is_empty() && !rows.ends_with("\0") { fail Problem { message: "incomplete Git index listing" } }
+    let sources = WorkingSources {}
+    if changes && rows.len() <= 524288 { sources.primary.requested = rows.clone() }
+    let batch: Vec<Entry> = []
+    let at: u64 = 0
+    while at < rows.len() {
+        let end = std.bytes.find_byte(rows, at, rows.len(), 0)
+        let parsed = parse_entry(rows[at..end].clone(), false)
+        at = end + 1
+        let .Some(e) = parsed else { continue }
+        batch.push(e)
+        if batch.len() == 512 {
+            working_batch(base, dest, batch, apply, changes, mut sources, mut report)
+            batch.clear()
+        }
+    }
+    if !batch.is_empty() { working_batch(base, dest, batch, apply, changes, mut sources, mut report) }
+    share_pending(base, dest, mut sources, mut report)
+    report
+}
+
+priv fn build_state(repo: str) -> str needs { Shell } fails { Problem, std.sys.IoError } {
+    let admin = git_path(repo, ["rev-parse", "--absolute-git-dir"])?
+    let state = std.path.join(admin, "bloodtrees")
+    directory(admin)?
+    directory(state)?
+    directory(std.path.join(state, "build"))?
+    state
+}
+
+// Share only matching ranges; never reuse a possibly stale build result.
+// Nonblocking locks also make opposite-direction requests deadlock-free.
+priv fn compact_build(base: str, dest: str, apply: bool) -> Sharing
+    needs { Shell, Extents } fails { Problem, std.sys.IoError } {
+    let a = build_state(base)?
+    let b = build_state(dest)?
+    let first = std.sys.Fs.open(std.path.join(a, "busy"), .ReadWriteNoFollow)?
+    defer std.sys.Fs.close_quiet(move first)
+    std.sys.Fs.lock(first, .ExclusiveNonBlocking)?
+    let second = std.sys.Fs.open(std.path.join(b, "busy"), .ReadWriteNoFollow)?
+    defer std.sys.Fs.close_quiet(move second)
+    std.sys.Fs.lock(second, .ExclusiveNonBlocking)?
+    let from = std.path.join(a, "build")
+    let out = std.path.join(b, "build")
+    let report = Sharing {}
+    // Cargo and other builders may publish several names for one inode.
+    // Only compact it once, and only if every link is inside this build.
+    let files = inventory(out)?
+    let links: Map<str, u64> = Map.new()
+    for file in files {
+        let guard = file.info
+        if guard.nlink <= 1 { continue }
+        let key = "${guard.dev}:${guard.inode}"
+        let count = links.get(key) ?? 0
+        let _ = links.insert(key, count + 1)
+    }
+    for file in files {
+        let guard = file.info
+        if guard.len < 4096 || guard.nlink == 0 || guard.inode == 0 { continue }
+        let name = std.path.relative(out, file.path)
+        if !relative_name(name) || regular_size(from, name) < 4096 { continue }
+        if guard.nlink > 1 {
+            let count = links.remove("${guard.dev}:${guard.inode}") ?? 0
+            if count != guard.nlink { continue }
+        }
+        let info = LinkGuard { dev: guard.dev, inode_hi: guard.inode_hi, inode: guard.inode, links: guard.nlink }
+        compare_pair(std.path.join(from, name), file.path, info, apply, mut report)
+    }
+    report
+}
+
+priv fn compact(args: Vec<str>) needs { Shell, Extents, std.tasks.Tasks } fails { Problem, std.sys.IoError } {
+    if args.len() >= 2 && args[1] == "--pool" { return compact_pool(args)? }
+    if args.len() >= 2 && (args[1] == "--zstd" || args[1] == "--segments") { return pack_artifacts(args)? }
+    let dest = root()?
+    let apply = false
+    let builds = false
+    let base = ""
+    let i: u64 = 1
+    while i < args.len() {
+        if args[i] == "--apply" {
+            apply = true
+        } else if args[i] == "--build" {
+            builds = true
+        } else if args[i] == "--against" && i + 1 < args.len() && base.is_empty() {
+            i += 1
+            base = std.sys.Fs.resolve(args[i])?
+        } else {
+            fail Problem { message: "usage: bloodtrees compact [--against PATH] [--build] [--apply]" }
+        }
+        i += 1
+    }
+    let changes = false
+    if base.is_empty() {
+        let registry = registered(dest)?
+        if registry.paths.is_empty() { fail Problem { message: "no primary checkout; pass --against PATH" } }
+        base = std.sys.Fs.resolve(registry.paths[0])?
+        changes = different_heads(registry, base, dest)
+    }
+    directory(base)?
+    if std.sys.Fs.stat(base)?.file_id() == std.sys.Fs.stat(dest)?.file_id() {
+        fail Problem { message: "run compact from a linked checkout or specify a different --against PATH" }
+    }
+    if std.os.target() != .Linux {
+        fail Problem { message: "live comparison needs Linux FIDEDUPERANGE; use convert for a separate copy-on-write checkout" }
+    }
+    let report = if builds { compact_build(base, dest, apply)? } else { compact_tree(base, dest, apply, changes)? }
+    let unit = if report.candidates == 1 { "file" } else { "files" }
+    std.sys.Stdio.write_out("${report.candidates} candidate $unit against $base\n")?
+    if !apply {
+        std.sys.Stdio.write_out("Preview only. Use --apply to share matching ranges in place.\n")?
+    } else {
+        std.sys.Stdio.write_out("${report.matched} matching bytes (includes previously shared data); ${report.unavailable} files unavailable\n")?
+        if report.candidates > 0 && report.unavailable == report.candidates {
+            fail Problem { message: "no supported file pairs on this filesystem" }
+        }
+    }
+}
+
+priv fn share_added(cwd: str, before: Vec<str>) needs { Shell, Extents, std.tasks.Tasks }
+    fails { Problem, std.sys.IoError } {
+    let after = registered(cwd)?
+    if after.paths.len() != before.len() + 1 { return }
+    let added = ""
+    for path in after.paths {
+        if !before.contains(path) {
+            if !added.is_empty() { return }
+            added = path.clone()
+        }
+    }
+    if !after.tips.contains(added) { return }
+    let info = git(cwd, ["rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir"])?.split("\n")
+    if info.len() != 3 || !before.contains(info[0]) || !after.tips.contains(info[0]) { return }
+    pool_member(added, info[1])?
+    let _ = compact_tree(info[0], added, true, different_heads(after, info[0], added))?
+}
+
+// This is a post-success storage optimization, not a second option parser.
+// Unknown global options, ambiguous concurrent adds and unsupported volumes
+// fall through to the exact native behavior without touching any file.
+priv fn compatible(args: Vec<str>, start: u64, worktree: bool) -> u8
+    needs { Shell, Extents, std.sys.ProcSys, std.tasks.Tasks } fails { std.sys.IoError } {
+    let cwd = "."
+    let at = start
+    if !worktree {
+        if at + 1 < args.len() && args[at] == "-C" {
+            cwd = args[at + 1].clone()
+            at += 2
+        }
+        if at == args.len() || args[at] != "worktree" { return forward_git(start, false, false)? }
+        at += 1
+    }
+    if std.os.target() != .Linux || at == args.len() || args[at] != "add" || git_context().is_some() {
+        return forward_git(start, worktree, false)?
+    }
+    let before: Vec<str> = listed(cwd) ?? []
+    let code = forward_git(start, worktree, true)?
+    if code == 0 && !before.is_empty() {
+        // Storage work must never change Git's successful result.
+        share_added(cwd, before) catch { Problem { .. } => return code, std.sys.IoError { .. } => return code }
+    }
+    code
+}

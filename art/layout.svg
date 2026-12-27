@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1184 454" role="img" aria-labelledby="title desc">
+<title id="title">Insert 64 KiB. Allocate 64 KiB.</title>
+<desc id="desc">The new checkout shares the prefix and shifted suffix, including the final 73 bytes. Only the insertion uses private file data. Git used 4,164 KiB, btree before shifted clones 3,656 KiB, and btree now 64 KiB.</desc>
+<rect width="1184" height="454" rx="22" fill="#19120f"/>
+<g font-family="Helvetica Neue, Arial, sans-serif">
+<text x="42" y="60" font-size="37" fill="#f9ecdc" text-anchor="start">Insert 64 KiB. Allocate 64 KiB.</text>
+<text x="1142" y="57" font-size="21" fill="#c9a68e" text-anchor="end">LINUX  /  BTRFS</text>
+<text x="42" y="119" font-size="23" fill="#c9a68e" text-anchor="start">Source</text>
+<text x="42" y="210" font-size="23" fill="#c9a68e" text-anchor="start">Worktree</text>
+<path d="M236 123H394V189H236ZM402 123H1038L1142 189H506Z" fill="#3e2d25"/>
+<path d="M236 110H394M402 110H1038M236 201H394M506 201H1142" fill="none" stroke="#f9ecdc" stroke-width="22"/>
+<path d="M402 201H498" stroke="#ff704d" stroke-width="22"/>
+<path d="M394 126V183M407 126L497 183M1043 126L1134 183" fill="none" stroke="#c9a68e" stroke-width="1.5" stroke-dasharray="4 5"/>
+<path d="M42 253H1142" stroke="#543b2f"/>
+<text x="772" y="164" font-size="22" fill="#f9ecdc" text-anchor="middle">Shared through the last byte</text>
+<text x="450" y="237" font-size="19" fill="#ff704d" text-anchor="middle">insert</text>
+<text x="42" y="290" font-size="21" fill="#c9a68e" text-anchor="start">Exclusive working-file data</text>
+<text x="1142" y="290" font-size="19" fill="#c9a68e" text-anchor="end">6 RUNS EACH</text>
+<text x="42" y="330" font-size="24" fill="#f9ecdc" text-anchor="start">Git</text>
+<rect x="236" y="315" width="756" height="14" rx="3" fill="#39291f"/>
+<rect x="236" y="315" width="756.00" height="14" rx="3" fill="#f9ecdc"/>
+<text x="1142" y="330" font-size="23" fill="#f9ecdc" text-anchor="end">4,164 KiB</text>
+<text x="42" y="375" font-size="24" fill="#f9ecdc" text-anchor="start">btree before</text>
+<rect x="236" y="360" width="756" height="14" rx="3" fill="#39291f"/>
+<rect x="236" y="360" width="663.77" height="14" rx="3" fill="#f9ecdc"/>
+<text x="1142" y="375" font-size="23" fill="#f9ecdc" text-anchor="end">3,656 KiB</text>
+<text x="42" y="420" font-size="24" fill="#ff704d" text-anchor="start">btree now</text>
+<rect x="236" y="405" width="756" height="14" rx="3" fill="#39291f"/>
+<rect x="236" y="405" width="11.62" height="14" rx="3" fill="#ff704d"/>
+<text x="1142" y="420" font-size="23" fill="#ff704d" text-anchor="end">64 KiB</text>
+</g></svg>

@@ -1,0 +1,542 @@
+{
+  "host": "Linux-7.2.6-arch2-1-x86_64-with-glibc2.44",
+  "git": "git version 2.55.0",
+  "binaries": {
+    "previous": "59cdf044a4042748513bc8493049316b81a681b95d126add2261b6b289910445",
+    "btree": "e5d56942c69c772744dd1bab24d3824a0a86561728aa16d6770ca4198f7aecb5"
+  },
+  "columns": [
+    "tool",
+    "elapsed_ms",
+    "peak_process_kib",
+    "output_blocks"
+  ],
+  "existing_checkouts": [
+    {
+      "case": "pair",
+      "revision": "5b85732690a1df0225cd6aa06e8a5e6ef16ab513",
+      "previews": {
+        "previous": 0,
+        "btree": 4194304
+      },
+      "before": 8388608,
+      "after": 4194304
+    },
+    {
+      "case": "fanout",
+      "revision": "c194fc9213c26f5c9e38d7a706b25c1eddffaa41",
+      "previews": {
+        "previous": 0,
+        "btree": 15728640
+      },
+      "before": 16777216,
+      "after": 1048576
+    },
+    {
+      "case": "bundles",
+      "revision": "367bc028199eea134ef0b86b05a64c09c7b69390",
+      "previews": {
+        "previous": 0,
+        "btree": 14680064
+      },
+      "before": 16777216,
+      "after": 2097152
+    },
+    {
+      "case": "pairs",
+      "revision": "db04fe8e49bbedc19bd0fbd2af28bf8e61f3236e",
+      "previews": {
+        "previous": 0,
+        "btree": 4194304
+      },
+      "before": 8388608,
+      "after": 4194304
+    },
+    {
+      "case": "unique",
+      "revision": "4844b5c64b72c596cf90c5d853914cfb5eaff2f6",
+      "previews": {
+        "previous": 0,
+        "btree": 0
+      },
+      "before": 8388608,
+      "after": 8388608
+    }
+  ],
+  "results": [
+    {
+      "revision": "c2f8b46cec05c3993c5ea68f860b7c149fd5807e",
+      "paths_per_tree": 4096,
+      "present_per_tree": 4096,
+      "unique_before": 50331648,
+      "unique_after": 16777216,
+      "first": {
+        "matched": 33554432,
+        "medians": {
+          "previous": [
+            268.273,
+            6516.0
+          ],
+          "btree": [
+            248.731,
+            5730.0
+          ]
+        },
+        "distinct_donors_opened": {
+          "previous": 512,
+          "btree": 512
+        },
+        "samples": [
+          [
+            "previous",
+            489.344,
+            6488,
+            0
+          ],
+          [
+            "btree",
+            244.064,
+            5760,
+            0
+          ],
+          [
+            "btree",
+            246.241,
+            5700,
+            0
+          ],
+          [
+            "previous",
+            266.149,
+            6492,
+            0
+          ],
+          [
+            "previous",
+            270.401,
+            6444,
+            0
+          ],
+          [
+            "btree",
+            253.896,
+            5696,
+            0
+          ],
+          [
+            "btree",
+            251.22,
+            5964,
+            0
+          ],
+          [
+            "previous",
+            265.815,
+            6544,
+            0
+          ],
+          [
+            "previous",
+            267.385,
+            6676,
+            0
+          ],
+          [
+            "btree",
+            245.133,
+            5472,
+            0
+          ],
+          [
+            "btree",
+            262.228,
+            5804,
+            0
+          ],
+          [
+            "previous",
+            269.161,
+            6540,
+            0
+          ]
+        ]
+      },
+      "repeat": {
+        "matched": 0,
+        "medians": {
+          "previous": [
+            268.643,
+            6340.0
+          ],
+          "btree": [
+            243.668,
+            5660.0
+          ]
+        },
+        "distinct_donors_opened": {
+          "previous": 512,
+          "btree": 0
+        },
+        "samples": [
+          [
+            "previous",
+            304.469,
+            6332,
+            0
+          ],
+          [
+            "btree",
+            256.547,
+            5484,
+            0
+          ],
+          [
+            "btree",
+            245.334,
+            5580,
+            0
+          ],
+          [
+            "previous",
+            267.816,
+            6556,
+            0
+          ],
+          [
+            "previous",
+            269.47,
+            6196,
+            0
+          ],
+          [
+            "btree",
+            241.299,
+            5740,
+            0
+          ],
+          [
+            "btree",
+            240.691,
+            5468,
+            0
+          ],
+          [
+            "previous",
+            261.963,
+            6340,
+            0
+          ],
+          [
+            "previous",
+            266.272,
+            6340,
+            0
+          ],
+          [
+            "btree",
+            242.001,
+            5836,
+            0
+          ],
+          [
+            "btree",
+            247.099,
+            5844,
+            0
+          ],
+          [
+            "previous",
+            278.54,
+            6508,
+            0
+          ]
+        ]
+      }
+    },
+    {
+      "revision": "1c0bba4010cef1a00e35db52acf2f9a33f202f51",
+      "paths_per_tree": 131072,
+      "present_per_tree": 512,
+      "unique_before": 6291456,
+      "unique_after": 2097152,
+      "first": {
+        "matched": 4194304,
+        "medians": {
+          "previous": [
+            770.356,
+            42304.0
+          ],
+          "btree": [
+            167.163,
+            31636.0
+          ]
+        },
+        "distinct_donors_opened": {
+          "previous": 512,
+          "btree": 512
+        },
+        "samples": [
+          [
+            "previous",
+            789.795,
+            41852,
+            0
+          ],
+          [
+            "btree",
+            167.021,
+            31624,
+            0
+          ],
+          [
+            "btree",
+            164.257,
+            31792,
+            0
+          ],
+          [
+            "previous",
+            763.558,
+            42336,
+            0
+          ],
+          [
+            "previous",
+            796.286,
+            41936,
+            0
+          ],
+          [
+            "btree",
+            196.337,
+            31460,
+            0
+          ],
+          [
+            "btree",
+            167.305,
+            31648,
+            0
+          ],
+          [
+            "previous",
+            765.004,
+            42272,
+            0
+          ],
+          [
+            "previous",
+            775.708,
+            44868,
+            0
+          ],
+          [
+            "btree",
+            166.61,
+            31476,
+            0
+          ],
+          [
+            "btree",
+            169.637,
+            31784,
+            0
+          ],
+          [
+            "previous",
+            753.738,
+            44436,
+            0
+          ]
+        ]
+      },
+      "repeat": {
+        "matched": 0,
+        "medians": {
+          "previous": [
+            755.382,
+            42312.0
+          ],
+          "btree": [
+            169.255,
+            31698.0
+          ]
+        },
+        "distinct_donors_opened": {
+          "previous": 512,
+          "btree": 0
+        },
+        "samples": [
+          [
+            "previous",
+            753.059,
+            42380,
+            0
+          ],
+          [
+            "btree",
+            174.952,
+            31636,
+            0
+          ],
+          [
+            "btree",
+            169.01,
+            31780,
+            0
+          ],
+          [
+            "previous",
+            753.944,
+            42036,
+            0
+          ],
+          [
+            "previous",
+            759.203,
+            42244,
+            0
+          ],
+          [
+            "btree",
+            168.129,
+            31496,
+            0
+          ],
+          [
+            "btree",
+            185.987,
+            31796,
+            0
+          ],
+          [
+            "previous",
+            754.431,
+            41884,
+            0
+          ],
+          [
+            "previous",
+            756.334,
+            44216,
+            0
+          ],
+          [
+            "btree",
+            169.501,
+            31728,
+            0
+          ],
+          [
+            "btree",
+            165.268,
+            31668,
+            0
+          ],
+          [
+            "previous",
+            756.849,
+            44108,
+            0
+          ]
+        ]
+      }
+    },
+    {
+      "revision": "1c0bba4010cef1a00e35db52acf2f9a33f202f51",
+      "paths_per_tree": 131072,
+      "present_per_tree": 0,
+      "unique_before": 0,
+      "unique_after": 0,
+      "first": {
+        "matched": 0,
+        "medians": {
+          "previous": [
+            715.43,
+            41974.0
+          ],
+          "btree": [
+            137.185,
+            31708.0
+          ]
+        },
+        "distinct_donors_opened": {},
+        "samples": [
+          [
+            "previous",
+            707.283,
+            41956,
+            0
+          ],
+          [
+            "btree",
+            141.717,
+            31508,
+            0
+          ],
+          [
+            "btree",
+            138.185,
+            31784,
+            0
+          ],
+          [
+            "previous",
+            714.444,
+            41992,
+            0
+          ],
+          [
+            "previous",
+            726.942,
+            41864,
+            0
+          ],
+          [
+            "btree",
+            136.121,
+            31716,
+            0
+          ],
+          [
+            "btree",
+            136.186,
+            31668,
+            0
+          ],
+          [
+            "previous",
+            931.712,
+            41884,
+            0
+          ],
+          [
+            "previous",
+            716.417,
+            43928,
+            0
+          ],
+          [
+            "btree",
+            138.917,
+            31736,
+            0
+          ],
+          [
+            "btree",
+            135.244,
+            31700,
+            0
+          ],
+          [
+            "previous",
+            709.734,
+            43848,
+            0
+          ]
+        ]
+      },
+      "repeat": null
+    }
+  ]
+}

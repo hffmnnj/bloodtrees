@@ -1,0 +1,651 @@
+namespace bloodtrees
+
+// Check the marker without starting Git in a potentially stale directory.
+// Git supports both absolute and relative links in these files.
+priv fn registry_link(dir: str, file: str, prefix: str) -> str needs { std.sys.Fs }
+    fails { Problem, std.sys.IoError } {
+    let path = std.path.join(dir, file)
+    if std.sys.Fs.stat(path)?.kind != .File { fail Problem { message: "invalid registration file: $path" } }
+    let data = std.sys.Fs.read_regular_bounded_nofollow(path, 8192)?
+    let line = data.to_str() ?? ""
+    if !line.starts_with(prefix) || !line.ends_with("\n") || line.len() <= prefix.len() + 1 {
+        fail Problem { message: "invalid registration link: $path" }
+    }
+    let value = line[prefix.len()..line.len() - 1].clone()
+    std.sys.Fs.resolve(std.path.join_in(std.path.host_flavor(), dir, value))?
+}
+
+// Git for Windows prints forward slashes even for a native drive path.
+priv fn registered_path(left: str, right: str) -> bool {
+    left == right || (std.os.target() == .Windows &&
+        std.path.normalize_in(.Windows, left) == std.path.normalize_in(.Windows, right))
+}
+
+// Only named, registered worktrees can be destinations. Check both ends
+// of each registration before any file in the group is eligible to change.
+priv fn pool_member(path: str, common: str) needs { std.sys.Fs, std.sys.Process } fails { Problem, std.sys.IoError } {
+    directory(path)?
+    let flavor = std.path.host_flavor()
+    let marker = std.path.join_in(flavor, path, ".git")
+    let admin = registry_link(path, ".git", "gitdir: ")?
+    if !registered_path(std.path.parent_in(flavor, admin) ?? "", std.path.join_in(flavor, common, "worktrees")) ||
+       !registered_path(registry_link(admin, "commondir", "")?, common) ||
+       !registered_path(registry_link(admin, "gitdir", "")?, marker) {
+        fail Problem { message: "unregistered or foreign checkout: $path" }
+    }
+    let info = git(path, ["--no-optional-locks", "-c", "core.fsmonitor=false",
+                          "rev-parse", "--path-format=absolute", "--git-common-dir",
+                          "--absolute-git-dir", "--show-toplevel"])?.split("\n")
+    if info.len() != 4 || !registered_path(info[0], common) ||
+       !registered_path(info[1], admin) || !registered_path(info[2], path) {
+        fail Problem { message: "worktree registration mismatch: $path" }
+    }
+}
+
+priv struct PoolFile {
+    primary: str
+    peer: str
+    dest: str
+    dev: u64
+    inode: u64
+}
+
+priv fn pool_file(file: PoolFile, apply: bool) -> i64 needs { Extents } {
+    provide { std.mem.Arena } {
+        let primary = std.ffi.CStr.from_str(file.primary) catch { std.Malformed { .. } => return -1 }
+        let peer = std.ffi.CStr.from_str(file.peer) catch { std.Malformed { .. } => return -1 }
+        let dest = std.ffi.CStr.from_str(file.dest) catch { std.Malformed { .. } => return -1 }
+        Extents.pool(primary, peer, dest, file.dev, file.inode, if apply { 1 } else { 0 })
+    }
+}
+
+priv fn pool_batch(files: Vec<PoolFile>, apply: bool, mut result: Sharing)
+    needs { Extents, std.tasks.Tasks } {
+    let sizes = std.tasks.for_n_bounded(files.len(), 4, |i: u64| -> i64 {
+        pool_file(files[i], apply)
+    })
+    for n in sizes {
+        result.candidates += 1
+        if n < 0 { result.unavailable += 1 } else { result.matched += n.to_u64() }
+    }
+}
+
+priv struct Tracked {
+    path: str
+    oid: str
+    dev: u64
+    inode: u64
+}
+
+// The index may name far more files than are on disk. Inspect a packet
+// at a time, retaining only potential donors and their file identities.
+priv fn collect_tracked(path: str, packet: str, mut listing: Listing)
+    needs { Extents } fails { Problem } {
+    listing.retained += packet.len()
+    if listing.retained > 134217728 { fail Problem { message: "Git output exceeded 128 MiB" } }
+    let stats: [u64; 2048] = [0; 2048]
+    let at: u64 = 0
+    while at < packet.len() {
+        let batch: Vec<Entry> = []
+        let names = std.bytes.Bytes.new()
+        while batch.len() < 512 && at < packet.len() {
+            let end = std.bytes.find_byte(packet, at, packet.len(), 0)
+            if end == at || end - at > 65536 || end == packet.len() { fail Problem { message: "invalid git ls-files record" } }
+            let row = packet[at..end].clone()
+            at = end + 1
+            let .Some(e) = parse_entry(row, false) else { continue }
+            if path.len() + e.path.len() + 1 >= 4096 { continue }
+            stats[4 * batch.len()] = 1
+            names.push_str(e.path)
+            names.push_byte(0)
+            batch.push(move e)
+        }
+        if batch.is_empty() { continue }
+        provide { std.mem.Arena } {
+            let root = std.ffi.CStr.from_str(path) catch { std.Malformed { .. } => fail Problem { message: "invalid worktree path" } }
+            // A missing path has a zero size. A redirected parent, an
+            // unreadable directory or a failed walk invalidates the scan.
+            if Extents.file_stats(root, names.view_of(), mut stats[0..4 * batch.len()]) != 1 {
+                fail Problem { message: "cannot safely inspect tracked entries in $path" }
+            }
+        }
+        for i in 0..batch.len() {
+            let e = batch[i]
+            let dev = stats[4 * i + 1]
+            let inode = stats[4 * i + 2]
+            if stats[4 * i] == 0 || inode == 0 || stats[4 * i + 3] != 1 { continue }
+            listing.tracked.push(Tracked { path: e.path.clone(), oid: e.oid.clone(), dev, inode })
+        }
+    }
+}
+
+priv fn pool_index(path: str) -> Vec<Tracked> needs { std.sys.Process, Extents, std.tasks.Tasks } fails { Problem, std.sys.IoError } {
+    let args: Vec<str> = ["--no-optional-locks", "-c", "core.fsmonitor=false", "ls-files", "-stz", "--sparse"]
+    let listing = Listing {}
+    let pairs = PackPairs {}
+    read_listing(path, args, [], 0, mut pairs, mut listing)?
+    listing.tracked
+}
+
+priv struct Donors {
+    by_oid: Map<str, str> = Map.new()
+    by_path: Map<str, str> = Map.new()
+}
+
+priv struct InstalledFile {
+    path: str
+    dev: u64
+    inode: u64
+    size: u64
+}
+
+@derive(Copy, Eq, Hash)
+priv struct FileSize { dev: u64, size: u64 }
+
+@derive(Copy, Eq, Hash)
+priv struct Region { group: FileSize, key: u64 }
+
+@derive(Eq, Hash)
+priv struct Leaf { group: FileSize, name: str }
+
+priv struct Versions {
+    by_contents: Map<Region, str> = Map.new()
+    // A shared file has no private allocation to reclaim. Keep one donor
+    // per simple mapping. Primary donors can wait for a size match too.
+    shared: Set<Region> = Set.new()
+    waiting: Map<FileSize, Vec<InstalledFile>> = Map.new()
+    probe: bool = true
+    from_primary: bool = false
+    primary_names: Map<Leaf, str> = Map.new()
+    by_name: Map<Leaf, str> = Map.new()
+    variants: Map<str, str> = Map.new()
+    pending: Map<FileSize, InstalledFile> = Map.new()
+    repeated: Set<FileSize> = Set.new()
+}
+
+// Negative hints: -1 failed, -2 fully shared (zero address if fragmented).
+priv fn content_hint(file: InstalledFile, probe: bool) -> (i64, u64) needs { Extents } {
+    provide { std.mem.Arena } {
+        let path = std.ffi.CStr.from_str(file.path) catch { std.Malformed { .. } => return (-1, 0) }
+        let id: [u64; 1] = [0]
+        let count: u64 = if probe { 1 } else { 0 }
+        let hash = Extents.pool_hint(path, file.dev, file.inode, mut id[0..count])
+        (hash, id[0])
+    }
+}
+
+// Deferred files can become read-only sources, never remap destinations.
+// In particular, don't put a primary file in pending: a second file of
+// that size would then promote both of them to a comparison batch.
+priv fn defer_donor(size: FileSize, file: InstalledFile, mut sources: Versions) {
+    let pending: Vec<InstalledFile> = sources.waiting.remove(size) ?? []
+    pending.push(file.clone())
+    let _ = sources.waiting.insert(size, move pending)
+}
+
+priv fn load_donors(size: FileSize, mut sources: Versions, mut result: Sharing)
+    needs { Extents, std.tasks.Tasks } {
+    let .Some(files) = sources.waiting.remove(size) else { return }
+    let hints = std.tasks.for_n_bounded(files.len(), 4, |i: u64| -> i64 { content_hint(files[i], false).0 })
+    for i in 0..files.len() {
+        let hint = hints[i]
+        if hint < 0 { result.candidates += 1; result.unavailable += 1; continue }
+        let key = Region { group: size, key: hint.to_u64() }
+        if !sources.by_contents.contains(key) {
+            let _ = sources.by_contents.insert(key, files[i].path.clone())
+        }
+    }
+}
+
+priv fn version_batch(batch: Vec<InstalledFile>, mut sources: Versions, apply: bool, mut result: Sharing)
+    needs { Extents, std.tasks.Tasks } {
+    // On an unshared install the map query is extra work. Sample the
+    // next batch of small files until we see sharing again. Skipped
+    // probes take the ordinary content comparison path.
+    let probe = sources.probe
+    let hints = std.tasks.for_n_bounded(batch.len(), 4, |i: u64| -> (i64, u64) {
+        content_hint(batch[i], probe || i % 16 == 0 || batch[i].size >= 262144)
+    })
+    sources.probe = false
+    let matches: Vec<PoolFile> = []
+    for i in 0..batch.len() {
+        let file = batch[i]
+        let (hint, physical) = hints[i]
+        if hint == -1 { result.candidates += 1; result.unavailable += 1; continue }
+        let size = FileSize { dev: file.dev, size: file.size }
+        let name = Leaf { group: size, name: std.path.file_name(file.path) ?? "" }
+        if hint == -2 {
+            sources.probe = true
+            let known = physical != 0 && !sources.shared.insert(Region { group: size, key: physical })
+            let seen = sources.by_name.contains(name)
+            if known || seen { result.candidates += 1 }
+            if !seen { let _ = sources.by_name.insert(name, file.path.clone()) }
+            if !known { defer_donor(size, file, mut sources) }
+            continue
+        }
+        let key = Region { group: size, key: hint.to_u64() }
+        if !sources.by_contents.contains(key) { load_donors(size, mut sources, mut result) }
+        let exact = sources.by_contents.get(key) ?? ""
+        if !exact.is_empty() {
+            matches.push(PoolFile { primary: exact.clone(), peer: "", dest: file.path.clone(),
+                                    dev: file.dev, inode: file.inode })
+            if !sources.by_name.contains(name) { let _ = sources.by_name.insert(name, exact) }
+            continue
+        }
+        // The primary and a sibling can cover different parts of a new
+        // version. Compare both in one pass, then offer it as a donor.
+        let original = sources.by_name.get(name) ?? ""
+        let base = if sources.from_primary { sources.primary_names.get(name) ?? "" } else { "" }
+        if base == original { base = "" }
+        let first = original.is_empty()
+        if !base.is_empty() || !first {
+            let n = pool_file(PoolFile { primary: base, peer: original, dest: file.path.clone(),
+                                         dev: file.dev, inode: file.inode }, apply)
+            result.candidates += 1
+            if n < 0 { result.unavailable += 1; continue }
+            result.matched += n.to_u64()
+        }
+        if first { let _ = sources.by_name.insert(name, file.path.clone()) }
+        let _ = sources.by_contents.insert(key, file.path.clone())
+    }
+    if !matches.is_empty() { pool_batch(matches, apply, mut result) }
+}
+
+// Cargo appends a build fingerprint to library names. Strip only the
+// expected suffix; keep the crate name and artifact type distinct.
+priv fn rust_library(name: str) -> str {
+    if !name.ends_with(".rmeta") && !name.ends_with(".rlib") { return "" }
+    let leaf = std.path.file_name(name) ?? ""
+    let dot = std.text.rfind(leaf, ".") ?? 0
+    if !leaf.starts_with("lib") || dot <= 20 || leaf.byte(dot - 17) != 45 { return "" }
+    for i in 3..dot - 17 {
+        if !std.text.is_ascii_alnum(leaf.byte(i)) && leaf.byte(i) != 95 { return "" }
+    }
+    for i in dot - 16..dot {
+        if !std.text.is_ascii_hexdigit(leaf.byte(i)) { return "" }
+    }
+    "${leaf[0..dot - 17]}${leaf[dot..leaf.len()]}"
+}
+
+// Compare consecutive variants. Finish the remap before using the new
+// file as a donor. Names only select candidates, never authorize sharing.
+priv fn variant(file: InstalledFile, key: str, mut sources: Versions, apply: bool, mut result: Sharing)
+    needs { Extents } {
+    let previous = sources.variants.get(key) ?? ""
+    if !previous.is_empty() {
+        let n = pool_file(PoolFile { primary: previous, peer: "", dest: file.path.clone(),
+                                     dev: file.dev, inode: file.inode }, apply)
+        result.candidates += 1
+        if n < 0 { result.unavailable += 1; return }
+        result.matched += n.to_u64()
+    }
+    let _ = sources.variants.insert(key.clone(), file.path.clone())
+}
+
+// Git must classify the path as untracked and ignored. At any nesting
+// depth the priority is node_modules, target, build, then web. Each file is
+// eligible in exactly one pass, even in target/debug/build or build/target.
+priv fn in_scope(name: str, scope: str) -> bool {
+    if scope == "web" {
+        for other in ["node_modules", "target", "build"] {
+            if name.starts_with("$other/") || name.contains("/$other/") { return false }
+        }
+        let asset = for suffix in [".js", ".mjs", ".cjs", ".css", ".html", ".json", ".map",
+                                   ".svg", ".wasm", ".d.ts", ".rsc", ".xml", ".txt"] {
+            if name.ends_with(suffix) { break true }
+        } else { false }
+        if !asset { return false }
+        for folder in web_folders() {
+            if name.starts_with("$folder/") || name.contains("/$folder/") { return true }
+        }
+        return false
+    }
+    if !name.starts_with("$scope/") && !name.contains("/$scope/") { return false }
+    if scope == "node_modules" { return true }
+    if name.starts_with("node_modules/") || name.contains("/node_modules/") ||
+       name.ends_with(".lock") || name.ends_with(".part.bin") { return false }
+    if scope == "build" && (name.starts_with("target/") || name.contains("/target/")) { return false }
+    true
+}
+
+priv fn web_folders() -> Vec<str> {
+    ["dist", ".next", ".svelte-kit", ".nuxt", ".output", ".vite", ".astro"]
+}
+
+// Git can print millions of paths. Drop ineligible files as the listing
+// arrives, but don't use any donor or modify a file until Git succeeds.
+priv fn pool_paths(path: str, scopes: Vec<str>) -> Vec<Vec<InstalledFile>>
+    needs { std.sys.Process, Extents, std.tasks.Tasks } fails { Problem, std.sys.IoError } {
+    let pairs = PackPairs {}
+    pool_entries(path, scopes, 2048, mut pairs)?
+}
+
+priv struct Listing {
+    groups: Vec<Vec<InstalledFile>> = []
+    tracked: Vec<Tracked> = []
+    retained: u64 = 0
+}
+
+priv fn metadata_chunk(path: str, names: str, offsets: [u64; 513], first: u64, end: u64)
+    -> Option<[u64; 512]> needs { Extents } {
+    let stats: [u64; 512] = [0; 512]
+    for i in first..end {
+        let name = names[offsets[i]..offsets[i + 1] - 1]
+        if path.len() + name.len() + 1 < 4096 && relative_name(name) { stats[4 * (i - first)] = 1 }
+    }
+    provide { std.mem.Arena } {
+        let root = std.ffi.CStr.from_str(path) catch { std.Malformed { .. } => return .None }
+        if Extents.file_stats(root, names[offsets[first]..offsets[end]], mut stats[0..4 * (end - first)]) != 1 {
+            return .None
+        }
+    }
+    .Some(stats)
+}
+
+// Borrow a packet of complete records. Validate all paths, even when
+// most are too small to retain. Only selected files need owned strings.
+priv fn collect_listing(path: str, names: str, scopes: Vec<str>, minimum: u64, mut pairs: PackPairs, mut listing: Listing)
+    needs { Extents, std.tasks.Tasks } fails { Problem } {
+    let offsets: [u64; 513] = [0; 513]
+    let at: u64 = 0
+    while at < names.len() {
+        let count: u64 = 0
+        offsets[0] = at
+        while count < 512 && at < names.len() {
+            let end = std.bytes.find_byte(names, at, names.len(), 0)
+            if end == at || end - at > 65536 || end == names.len() {
+                fail Problem { message: "invalid git ls-files record" }
+            }
+            count += 1
+            at = end + 1
+            offsets[count] = at
+        }
+        // Keep adjacent paths together for parent descriptor reuse, but
+        // allow several independent directory walks on a cold checkout.
+        let chunks = std.tasks.for_n_bounded((count + 127) / 128, 4, |j: u64| -> Option<[u64; 512]> {
+            metadata_chunk(path, names, offsets, j * 128, std.num.min((j + 1) * 128, count))
+        })
+        for i in 0..count {
+            let .Some(stats) = chunks[i / 128] else { fail Problem { message: "cannot inspect ignored entries in $path" } }
+            let slot = 4 * (i % 128)
+            let size = stats[slot]
+            let inode = stats[slot + 2]
+            let links = stats[slot + 3]
+            if size < minimum || inode == 0 { continue }
+            let pair = pairs.enabled && links == 2 && pack_size(size, pairs.minimum)
+            if !pair && links != 1 { continue }
+            let name = names[offsets[i]..offsets[i + 1] - 1]
+            for scope in 0..scopes.len() {
+                if !in_scope(name, scopes[scope]) { continue }
+                if pair && (scopes[scope] == "node_modules" || scopes[scope] == "web") { break }
+                listing.retained += name.len() + 1
+                if listing.retained > 134217728 { fail Problem { message: "eligible ignored paths exceeded 128 MiB" } }
+                let file = InstalledFile { path: name.clone(), dev: stats[slot + 1], inode, size }
+                if pair { collect_pair(path, scope, file, mut pairs)? }
+                else { listing.groups[scope].push(move file) }
+                break
+            }
+        }
+    }
+}
+
+priv fn pool_entries(path: str, scopes: Vec<str>, minimum: u64, mut pairs: PackPairs) -> Vec<Vec<InstalledFile>>
+    needs { std.sys.Process, Extents, std.tasks.Tasks } fails { Problem, std.sys.IoError } {
+    let args: Vec<str> = ["--no-optional-locks", "-c", "core.fsmonitor=false", "ls-files",
+                          "-z", "--others", "--ignored", "--exclude-standard", "--"]
+    let listing = Listing {}
+    for scope in scopes {
+        if scope == "web" {
+            for folder in web_folders() { args.push(":(glob)**/$folder/**") }
+        } else { args.push(":(glob)**/$scope/**") }
+        listing.groups.push([])
+    }
+    read_listing(path, args, scopes, minimum, mut pairs, mut listing)?
+    listing.groups
+}
+
+// An empty scope list selects tracked records, never an ignored group.
+// Do not expose any candidate to the pool until Git exits successfully.
+priv fn read_listing(path: str, args: Vec<str>, scopes: Vec<str>, minimum: u64, mut pairs: PackPairs, mut listing: Listing)
+    needs { std.sys.Process, Extents, std.tasks.Tasks } fails { Problem, std.sys.IoError } {
+    let child = git_reader(path, args)?
+    {
+        errdefer child.abort()
+        let buf = std.bytes.Bytes.with_capacity(65536)
+        loop {
+            let done = child.read_some(mut buf)? == 0
+            if !done && !scopes.is_empty() && buf.len() < 65536 { continue }
+            if std.bytes.rfind_byte(buf.view_of(), 0) is .Some(last) {
+                let packet = std.text.from_utf8_slice(buf.view_range(0, last + 1)) catch {
+                    std.Malformed { .. } => fail Problem { message: "expected UTF-8 paths from git ls-files" }
+                }
+                if scopes.is_empty() { collect_tracked(path, packet, mut listing)? }
+                else { collect_listing(path, packet, scopes, minimum, mut pairs, mut listing)? }
+                buf.consume(last + 1)
+            }
+            if buf.len() > 65536 { fail Problem { message: "oversized git ls-files record" } }
+            if done { break }
+        }
+        if !buf.is_empty() { fail Problem { message: "incomplete git ls-files record" } }
+    }
+    match child.close()? {
+        .Code(code) => {
+            if code != 0 { fail Problem { message: "git ls-files exited $code; see stderr" } }
+        },
+        .Signal(number) => fail Problem { message: "git ls-files stopped by signal $number" },
+        .Unknown => fail Problem { message: "unknown git ls-files exit status" },
+    }
+}
+
+priv fn library_key(st: InstalledFile) -> str {
+    if st.size < 262144 || st.size > 16777216 { return "" }
+    let lib = rust_library(st.path)
+    if lib.is_empty() { return "" }
+    "${st.dev}:lib:${st.size / 256}:$lib"
+}
+
+priv fn cache_key(st: InstalledFile, root: str) -> str {
+    if !st.path.contains("/incremental/") ||
+       (!st.path.ends_with("/query-cache.bin") && !st.path.ends_with("/dep-graph.bin")) { return "" }
+    let crate = std.path.parent(std.path.parent(st.path) ?? "") ?? ""
+    let leaf = std.path.file_name(st.path) ?? ""
+    "${st.dev}:cache:$root/$crate/$leaf"
+}
+
+priv fn defer_size(scope: str, size: u64) -> bool {
+    // Preserve the sampled mapping order in dense installs, where most
+    // small dependencies repeat and deferring them buys little.
+    scope != "node_modules" || size >= 262144
+}
+
+// Read metadata up front, but only read primary contents when a selected
+// checkout has a candidate. There are no working targets in this pass.
+priv fn ignored_sources(base: str, rows: Vec<InstalledFile>, scope: str, mut sources: Versions) {
+    if rows.is_empty() { return }
+    sources.from_primary = true
+    for st in rows {
+        let file = InstalledFile { path: std.path.join(base, st.path), dev: st.dev, inode: st.inode, size: st.size }
+        if scope == "target" {
+            let cache = cache_key(st, "")
+            if !cache.is_empty() {
+                let _ = sources.variants.insert(cache, file.path.clone())
+                continue
+            }
+            let library = library_key(st)
+            if !library.is_empty() { let _ = sources.variants.insert(library, file.path.clone()) }
+        }
+        let size = FileSize { dev: st.dev, size: st.size }
+        let name = Leaf { group: size, name: std.path.file_name(st.path) ?? "" }
+        if !sources.primary_names.contains(name) { let _ = sources.primary_names.insert(name, file.path.clone()) }
+        if defer_size(scope, st.size) { let _ = sources.repeated.insert(size) }
+        defer_donor(size, file, mut sources)
+    }
+}
+
+priv fn pool_ignored(path: str, rows: Vec<InstalledFile>, scope: str, mut sources: Versions, apply: bool) -> Sharing
+    needs { Extents, std.tasks.Tasks } {
+    let files: Vec<InstalledFile> = []
+    let result = Sharing {}
+    for st in rows {
+        let name = st.path
+        let file = InstalledFile { path: std.path.join(path, name), dev: st.dev, inode: st.inode, size: st.size }
+        if scope == "target" {
+            // Only connect incremental sessions across trees when the
+            // primary has the corresponding cache for this crate.
+            let key = cache_key(st, "")
+            if !key.is_empty() {
+                if !sources.variants.contains(key) { key = cache_key(st, path) }
+                variant(file, key, mut sources, apply, mut result)
+                continue
+            }
+        }
+        // Both ordinary matching keys require the same device and size.
+        // Defer reads until a second candidate exists. The first
+        // file is still the donor, even if it came from an earlier tree.
+        let size = FileSize { dev: st.dev, size: st.size }
+        if defer_size(scope, st.size) && !sources.repeated.contains(size) {
+            let .Some(first) = sources.pending.remove(size) else {
+                // Only the first of a size has no equal-length donor.
+                // A narrow bucket avoids reading unrelated large builds.
+                if scope == "target" {
+                    let key = library_key(st)
+                    if !key.is_empty() { variant(file, key, mut sources, apply, mut result) }
+                }
+                let _ = sources.pending.insert(size, move file)
+                continue
+            }
+            let _ = sources.repeated.insert(size)
+            files.push(first)
+        }
+        files.push(move file)
+        if files.len() >= 128 {
+            version_batch(files, mut sources, apply, mut result)
+            files.clear()
+        }
+    }
+    if !files.is_empty() { version_batch(files, mut sources, apply, mut result) }
+    result
+}
+
+// An OID only selects a possible donor. A dirty or staged file can
+// disagree with it, so compare real blocks and let the kernel verify
+// them again. A path with no donor can seed identical blobs immediately:
+// it is not a target. Publish all other donors only after the scan.
+priv fn pool_tree(base: str, path: str, names: Set<str>, originals: Map<str, str>,
+                  mut donors: Donors, apply: bool) -> Sharing
+    needs { Shell, Extents, std.tasks.Tasks } fails { Problem, std.sys.IoError } {
+    let entries = pool_index(path)?
+    let files: Vec<PoolFile> = []
+    let result = Sharing {}
+    for e in entries {
+        let dest = std.path.join(path, e.path)
+        let primary = if names.contains(e.path) { std.path.join(base, e.path) } else { "" }
+        // Keep a sibling even when the primary index names the same
+        // blob. The primary's actual bytes could have local edits.
+        let peer = donors.by_oid.get(e.oid) ?? (originals.get(e.oid) ?? "")
+        if peer == primary { peer = "" }
+        // Independent branches can still have matching blocks in a
+        // file that never existed in the primary checkout.
+        if peer.is_empty() { peer = donors.by_path.get(e.path) ?? "" }
+        if primary.is_empty() && peer.is_empty() {
+            let _ = donors.by_oid.insert(e.oid.clone(), dest)
+            continue
+        }
+        files.push(PoolFile { primary, peer, dest, dev: e.dev, inode: e.inode })
+        if files.len() == 512 {
+            pool_batch(files, apply, mut result)
+            files.clear()
+        }
+    }
+    if !files.is_empty() { pool_batch(files, apply, mut result) }
+    for e in entries {
+        if !donors.by_oid.contains(e.oid) { let _ = donors.by_oid.insert(e.oid.clone(), std.path.join(path, e.path)) }
+        if !donors.by_path.contains(e.path) { let _ = donors.by_path.insert(e.path.clone(), std.path.join(path, e.path)) }
+    }
+    result
+}
+
+// Donor keys are scoped to one repository and one kind of file. Never
+// mix a version from an ignored directory with a tracked candidate.
+priv struct Pool {
+    scope: str
+    names: Set<str> = Set.new()
+    originals: Map<str, str> = Map.new()
+    donors: Donors = Donors {}
+    versions: Versions = Versions {}
+}
+
+priv fn start_pool(base: str, scope: str) -> Pool
+    needs { std.sys.Process, Extents, std.tasks.Tasks } fails { Problem, std.sys.IoError } {
+    let pool = Pool { scope: scope.clone() }
+    if !scope.is_empty() { return pool }
+    for e in pool_index(base)? {
+        let source = std.path.join(base, e.path)
+        let _ = pool.names.insert(e.path.clone())
+        if !pool.originals.contains(e.oid) { let _ = pool.originals.insert(e.oid.clone(), source) }
+    }
+    pool
+}
+
+priv fn pool_scan(base: str, path: str, mut pool: Pool, apply: bool) -> Sharing
+    needs { Shell, Extents, std.tasks.Tasks } fails { Problem, std.sys.IoError } {
+    if pool.scope.is_empty() {
+        pool_tree(base, path, pool.names, pool.originals, mut pool.donors, apply)?
+    } else {
+        let rows = pool_paths(path, [pool.scope.clone()])?
+        pool_ignored(path, rows[0], pool.scope, mut pool.versions, apply)
+    }
+}
+
+priv fn compact_pool(args: Vec<str>) needs { Shell, Extents, std.tasks.Tasks } fails { Problem, std.sys.IoError } {
+    if std.os.target() != .Linux { fail Problem { message: "pool compaction needs Linux Btrfs" } }
+    let base = root()?
+    let paths = listed(base)?
+    if paths.is_empty() || paths[0] != base { fail Problem { message: "run --pool from the primary checkout" } }
+    let common = git_path(base, ["rev-parse", "--path-format=absolute", "--git-common-dir"])?
+    let targets: Vec<str> = []
+    let apply = false
+    let from_primary = false
+    let scope = ""
+    for i in 2..args.len() {
+        let arg = args[i]
+        if arg == "--apply" && !apply { apply = true; continue }
+        if arg == "--from-primary" && !from_primary { from_primary = true; continue }
+        if arg == "--dependencies" && scope.is_empty() { scope = "node_modules"; continue }
+        if arg == "--web" && scope.is_empty() { scope = "web"; continue }
+        if arg == "--artifacts" && scope.is_empty() { scope = "target"; continue }
+        if arg == "--artifacts=build" && scope.is_empty() { scope = "build"; continue }
+        if arg.starts_with("-") || arg.is_empty() {
+            fail Problem { message: "usage: bloodtrees compact --pool PATH [PATH...] [--dependencies|--web|--artifacts[=build]] [--from-primary] [--apply]" }
+        }
+        let path = std.sys.Fs.resolve(arg)?
+        if path == base || !paths.contains(path) || targets.contains(path) {
+            fail Problem { message: "expected a distinct linked checkout of $base: $path" }
+        }
+        pool_member(path, common)?
+        targets.push(path)
+    }
+    if targets.is_empty() { fail Problem { message: "--pool needs at least one linked checkout path" } }
+    if from_primary && scope.is_empty() {
+        fail Problem { message: "--from-primary needs --dependencies, --web or --artifacts; tracked files already use the primary" }
+    }
+    let pool = start_pool(base, scope)?
+    if from_primary {
+        let rows = pool_paths(base, [scope.clone()])?
+        ignored_sources(base, rows[0], scope, mut pool.versions)
+    }
+    let total: u64 = 0
+    let unavailable: u64 = 0
+    for path in targets {
+        if apply { pool_member(path, common)? }
+        let result = pool_scan(base, path, mut pool, apply)?
+        total += result.matched
+        unavailable += result.unavailable
+        std.sys.Stdio.write_out("${result.matched} private bytes; ${result.candidates} candidates; ${result.unavailable} unavailable: $path\n")?
+    }
+    let action = if apply { "Remapped" } else { "Preview only:" }
+    std.sys.Stdio.write_out("$action $total matching private bytes across ${targets.len()} worktrees\n")?
+    if unavailable > 0 {
+        fail Problem { message: "$unavailable files unavailable; pool results are partial" }
+    }
+}

@@ -1,0 +1,159 @@
+namespace bloodtrees
+
+test "an early listing must agree with every pinned regular file, path, mode and object ID" {
+    let a = "abcdef0123456789abcdef0123456789abcdef01"
+    let b = "1234567890abcdef1234567890abcdef12345678"
+    let first = "100644 blob $a\tfolder/one\tname\0"
+    let second = "100755 blob $b\tfolder/two\nname\0"
+    let batch = draft_batch("$first$second", 40)
+    assert batch.len() == 2
+    assert same_batch(.Some("100644 blob $a   16384\tfolder/one\tname\0$second"), 40, mut batch)
+    assert batch[0].blob_size == 16384
+    assert !same_batch(.Some("100755 blob $a\tfolder/one\tname\0$second"), 40, mut batch)
+    assert !same_batch(.Some("100644 blob $b\tfolder/one\tname\0$second"), 40, mut batch)
+    assert !same_batch(.Some("100644 blob $a\tfolder/one\0$second"), 40, mut batch)
+    assert !same_batch(.Some("$first$second$second"), 40, mut batch)
+    assert !same_batch(.Some(first), 40, mut batch)
+    assert !same_batch(.None, 40, mut batch)
+    assert draft_batch("100644 blob $a\tfolder/.gitattributes\0", 40).is_empty()
+    assert draft_batch("120000 blob $a\tlink\0", 40).is_empty()
+}
+
+test "LF preflight declines conversions and incomplete attribute records" {
+    assert lf_rules("")
+    assert lf_rules("a\0text\0set\0a\0eol\0lf\0b\0text\0unset\0")
+    assert lf_rules("c\0text\0auto\0c\0linguist-generated\0true\0")
+    assert !lf_rules("a\0text\0set\0a\0eol\0crlf\0")
+    assert !lf_rules("a\0text\0auto\0a\0filter\0unspecified\0")
+    assert !lf_rules("a\0crlf\0set\0")
+    assert !lf_rules("a\0ident\0set\0")
+    assert !lf_rules("a\0working-tree-encoding\0UTF-16\0")
+    assert !lf_rules("a\0other\0set\0")
+    assert !lf_rules("a\0text\0")
+    assert !lf_rules("a\0text\0set")
+}
+
+test "Git's line protocol keeps each hash path in a single record" {
+    let line = std.bytes.Bytes.new()
+    hash_path("\"quoted\\path\r\n", mut line)
+    assert line.to_str()? == "\"\\\"quoted\\\\path\\r\\n\"\n"
+    hash_path("siblings-2/a\tname", mut line)
+    assert line.to_str()? == "siblings-2/a\tname\n"
+    hash_path("candidate-7", mut line)
+    assert line.to_str()? == "candidate-7\n"
+}
+
+test "verification lanes cover every clone once without rounding whole blobs into one lane" {
+    let jobs: Vec<CloneJob> = []
+    for i in 0..97 {
+        let bytes: u64 = if i == 0 || i > 64 { 11 } else { 1048576 }
+        jobs.push(CloneJob { index: i, from: "", temp: "", name: "", bytes, mode: 0o666, moved: false })
+    }
+    let seen: Set<u64> = Set.new()
+    for lane in verification_lanes(jobs, 8) {
+        let large: u64 = 0
+        for i in lane.indices {
+            assert i < jobs.len() && !seen.contains(i)
+            let _ = seen.insert(i)
+            if jobs[i].bytes >= 1048576 { large += 1 }
+        }
+        assert large == 8
+        assert lane.indices.len() == 12 || lane.indices.len() == 13
+    }
+    assert seen.len() == jobs.len()
+    let single = verification_lanes(jobs, 1)
+    assert single.len() == 1 && single[0].indices.len() == jobs.len()
+}
+
+test "uneven blob sizes cannot overfill one reader or lose a request" {
+    let lanes: Vec<Lane> = []
+    for _ in 0..8 { lanes.push(Lane {}) }
+    for i in 0..256 {
+        assign_lane(mut lanes, i, if i < 7 { 134217728 } else { 262144 }, 32)
+    }
+    let seen: Set<u64> = Set.new()
+    for lane in lanes {
+        assert lane.indices.len() == 32
+        for i in lane.indices { assert i < 256 && seen.insert(i) }
+    }
+    assert seen.len() == 256
+}
+
+test "index parser preserves whitespace and accepts both Git object formats" {
+    let short = "abcdef0123456789abcdef0123456789abcdef01"
+    let long = "${short}abcdef0123456789abcdef01"
+    for oid in [short, long] {
+        let path = "sub/-a file\twith\nspaces"
+        let row = "H 100755 $oid 0\t$path"
+        let .Some(e) = parse_entry(row, false) else { fail std.Malformed { at: 0 } }
+        assert e.executable && e.oid == oid && e.path == path
+    }
+}
+
+test "skip-worktree, symlinks and gitlinks are never clone candidates" {
+    let suffix = "abcdef0123456789abcdef0123456789abcdef01 0\tfile"
+    for mode in ["S 100644", "H 120000", "H 160000"] {
+        assert parse_entry("$mode $suffix", false).is_none()
+    }
+}
+
+test "a growing blob can cross the patch threshold" {
+    assert patchable(262143, 262144)
+    assert patchable(131072, 134217728)
+    // A whole reusable sector below either former threshold is enough.
+    assert patchable(131071, 262144)
+    assert patchable(262144, 262143)
+    assert !patchable(262144, 134217729)
+}
+
+test "a partial block is not enough for a private repair" {
+    assert !patchable(4095, 262144)
+    assert !patchable(262144, 4095)
+    assert !patchable(4096, 4096)
+    assert patchable(4096, 4097)
+    assert patchable(4097, 4096)
+    assert patchable(4096, 134217728)
+    assert !patchable(4096, 134217729)
+}
+
+test "tree sizes use the target blob and preserve embedded tabs" {
+    let short = "abcdef0123456789abcdef0123456789abcdef01"
+    for oid in [short, "${short}abcdef0123456789abcdef01"] {
+        let .Some(a) = tree_entry("100755 blob $oid    2047\tname\t1\n", oid.len()) else { fail std.Malformed { at: 0 } }
+        assert a.blob_size == 2047 && a.executable && a.oid == oid && a.path == "name\t1\n"
+        let .Some(b) = tree_entry("100644 blob $oid    2048\tdata", oid.len()) else { fail std.Malformed { at: 0 } }
+        assert b.blob_size == 2048 && !b.executable && b.oid == oid && b.path == "data"
+        // Copy-only listings omit the size column. The tab in the
+        // path must not be mistaken for a second metadata delimiter.
+        let .Some(c) = tree_entry("100644 blob $oid\tname\t2", oid.len()) else { fail std.Malformed { at: 0 } }
+        assert c.blob_size >= 2048 && c.path == "name\t2" && c.oid == oid
+        assert tree_entry("100644 blob $oid    bad\tname", oid.len()).is_none()
+        assert tree_entry("100644 blob $oid    18446744073709551616\tname", oid.len()).is_none()
+        assert tree_entry("120000 blob $oid    3\tlink", oid.len()).is_none()
+        assert tree_entry("160000 commit $oid   -\tmodule", oid.len()).is_none()
+    }
+}
+
+test "clone and cone paths exclude traversal and Git administration" {
+    for path in ["", ".", "../a", "a/../b", "/absolute", "x//y", "D:relative", "a\\.git",
+                 "a/.GiT/config", "a/.git./objects", "git~1/HEAD", "name:stream",
+                 "trailing/", "x/./y", "a/soft /b", "a/x./b", ".GIT", "a/GiT~11/config",
+                 "π/🦊/.", "x/y\\z", "☃/.git/info", "space ", "dir/file:fork"] {
+        assert !relative_name(path)
+    }
+    for path in ["dir/.github/workflows/native.yml", "☃/🦊/π", "a~b/aπ~", "dir/git-name",
+                 "a/b/c/.gitignore", "dir/a b", "tab\tline\nnext", "dir/.gît/x", "🦊~"] {
+        assert relative_name(path)
+    }
+}
+
+test "an option never becomes a revision or missing directory argument" {
+    assert (try parse_add(["add", "dir", "--invalid"])).is_err()
+    assert (try parse_add(["add", "dir", "--only", "--copy"])).is_err()
+    assert (try parse_add(["add", "dir", "a", "b"])).is_err()
+    assert (try parse_add(["add", "--linked"])).is_err()
+    let before = parse_add(["add", "--linked", "--branch", "new", "dir", "HEAD"])?
+    assert before.linked && before.path == "dir" && before.branch == "new" && before.rev == "HEAD"
+    let opt = parse_add(["add", "dir", "HEAD~2", "--only", "a", "--only", "b/c", "--copy"])?
+    assert opt.copy && opt.rev == "HEAD~2" && opt.cones.len() == 2 && opt.cones[1] == "b/c"
+}

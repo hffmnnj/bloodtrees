@@ -1,0 +1,355 @@
+{
+  "host": "Linux-7.2.6-arch2-1-x86_64-with-glibc2.44",
+  "filesystem": "btrfs",
+  "git": "git version 2.55.0",
+  "arguments": {
+    "btree": [
+      "add",
+      "--linked",
+      "PATH",
+      "REV"
+    ],
+    "previous": [
+      "add",
+      "--linked",
+      "PATH",
+      "REV"
+    ],
+    "git-4": [
+      "-c",
+      "checkout.workers=4",
+      "-c",
+      "checkout.thresholdForParallelism=16",
+      "worktree",
+      "add",
+      "--detach",
+      "PATH",
+      "REV"
+    ]
+  },
+  "binary_sha256": "0e083b22d24dcbc230da366e627a070de31ac47a413efee1dd2f94cca96e5a8e",
+  "baseline_sha256": "ea21f4916e05ab10e480b386801ba6bce1a396ed6d8984bde89ebc92797c7e97",
+  "fixtures": {
+    "insert": {
+      "files": 128,
+      "target_revision": "8dafb942e4896e2d077ea04a1baf5e59ed4257a3",
+      "donor_revision": "b5b964cf218fa84371b98f3b26114235dc94d029",
+      "target_bytes": 4194304,
+      "donor_bytes": 4718592
+    },
+    "remove": {
+      "files": 128,
+      "target_revision": "bfcb574222119a0d1ced83ae7ee089299f09ef0d",
+      "donor_revision": "3fcbada8f59ce29d445c7ffc1cd1c7abf8c81975",
+      "target_bytes": 2097152,
+      "donor_bytes": 1572864
+    },
+    "changed": {
+      "files": 64,
+      "target_revision": "cd871d77fd6cfc61aa0ab7aee505c64fa7786df0",
+      "donor_revision": "5d4b8af020950c4eae629c18fdcf3ae39d7b4fc8",
+      "target_bytes": 4194304,
+      "donor_bytes": 4194304
+    },
+    "pair": {
+      "files": 256,
+      "target_revision": "2a4b9abd32e159713af56dd2b735e2a26a9b7847",
+      "donor_revision": "1a88ac55fd1ac0721dbf2b5dfe7be10dddfef25b",
+      "target_bytes": 2097152,
+      "donor_bytes": 2097152
+    },
+    "unrelated": {
+      "files": 64,
+      "target_revision": "dc4cb91ce92009bdb2d5f94f0a8172208d18a88f",
+      "donor_revision": "748de017991d35545cbf4de07135047fc3bae583",
+      "target_bytes": 4194304,
+      "donor_bytes": 4194304
+    },
+    "clean": {
+      "files": 128,
+      "target_revision": "853b1fb834548cfe0952715833fe180bedaa2bac",
+      "donor_revision": "4005e80e83df8a83d41b2883e458bceeacebc12a",
+      "target_bytes": 4194304,
+      "donor_bytes": 4194304
+    }
+  },
+  "columns": [
+    "fixture",
+    "round",
+    "tool",
+    "create_ms",
+    "first_status_ms",
+    "ready_ms",
+    "maxrss_kib",
+    "oublock",
+    "exclusive_file_bytes"
+  ],
+  "medians": {
+    "insert": {
+      "btree": {
+        "create_ms": 64.0055,
+        "first_status_ms": 23.92,
+        "ready_ms": 87.7145,
+        "maxrss_kib": 9680.0,
+        "oublock": 512.0,
+        "exclusive_file_bytes": 0.0
+      },
+      "previous": {
+        "create_ms": 49.052,
+        "first_status_ms": 23.6315,
+        "ready_ms": 73.5235,
+        "maxrss_kib": 9700.0,
+        "oublock": 8720.0,
+        "exclusive_file_bytes": 4194304.0
+      },
+      "git-4": {
+        "create_ms": 25.883,
+        "first_status_ms": 24.0205,
+        "ready_ms": 50.0545,
+        "maxrss_kib": 6430.0,
+        "oublock": 8720.0,
+        "exclusive_file_bytes": 4194304.0
+      }
+    },
+    "remove": {
+      "btree": {
+        "create_ms": 93.193,
+        "first_status_ms": 17.845,
+        "ready_ms": 110.63,
+        "maxrss_kib": 7578.0,
+        "oublock": 1600.0,
+        "exclusive_file_bytes": 524288.0
+      },
+      "previous": {
+        "create_ms": 50.847,
+        "first_status_ms": 17.7435,
+        "ready_ms": 69.9545,
+        "maxrss_kib": 7534.0,
+        "oublock": 4560.0,
+        "exclusive_file_bytes": 2097152.0
+      },
+      "git-4": {
+        "create_ms": 23.9435,
+        "first_status_ms": 17.3495,
+        "ready_ms": 41.44,
+        "maxrss_kib": 7858.0,
+        "oublock": 4560.0,
+        "exclusive_file_bytes": 2097152.0
+      }
+    },
+    "changed": {
+      "btree": {
+        "create_ms": 57.4675,
+        "first_status_ms": 20.086,
+        "ready_ms": 77.7145,
+        "maxrss_kib": 8628.0,
+        "oublock": 808.0,
+        "exclusive_file_bytes": 262144.0
+      },
+      "previous": {
+        "create_ms": 36.8025,
+        "first_status_ms": 19.9555,
+        "ready_ms": 56.7775,
+        "maxrss_kib": 8532.0,
+        "oublock": 8488.0,
+        "exclusive_file_bytes": 4194304.0
+      },
+      "git-4": {
+        "create_ms": 18.939,
+        "first_status_ms": 21.0545,
+        "ready_ms": 40.0655,
+        "maxrss_kib": 6310.0,
+        "oublock": 8472.0,
+        "exclusive_file_bytes": 4194304.0
+      }
+    },
+    "pair": {
+      "btree": {
+        "create_ms": 236.7375,
+        "first_status_ms": 25.155,
+        "ready_ms": 261.7215,
+        "maxrss_kib": 7708.0,
+        "oublock": 3104.0,
+        "exclusive_file_bytes": 1048576.0
+      },
+      "previous": {
+        "create_ms": 76.5895,
+        "first_status_ms": 25.5575,
+        "ready_ms": 106.1375,
+        "maxrss_kib": 7784.0,
+        "oublock": 4944.0,
+        "exclusive_file_bytes": 2097152.0
+      },
+      "git-4": {
+        "create_ms": 38.3435,
+        "first_status_ms": 25.5315,
+        "ready_ms": 64.0225,
+        "maxrss_kib": 8142.0,
+        "oublock": 5024.0,
+        "exclusive_file_bytes": 2097152.0
+      }
+    },
+    "unrelated": {
+      "btree": {
+        "create_ms": 41.3455,
+        "first_status_ms": 19.959,
+        "ready_ms": 61.0465,
+        "maxrss_kib": 7806.0,
+        "oublock": 8488.0,
+        "exclusive_file_bytes": 4194304.0
+      },
+      "previous": {
+        "create_ms": 37.4545,
+        "first_status_ms": 20.4595,
+        "ready_ms": 57.421,
+        "maxrss_kib": 7832.0,
+        "oublock": 8488.0,
+        "exclusive_file_bytes": 4194304.0
+      },
+      "git-4": {
+        "create_ms": 17.853,
+        "first_status_ms": 20.0445,
+        "ready_ms": 38.2445,
+        "maxrss_kib": 6408.0,
+        "oublock": 8456.0,
+        "exclusive_file_bytes": 4194304.0
+      }
+    },
+    "clean": {
+      "btree": {
+        "create_ms": 69.9775,
+        "first_status_ms": 24.0915,
+        "ready_ms": 94.301,
+        "maxrss_kib": 6078.0,
+        "oublock": 528.0,
+        "exclusive_file_bytes": 0.0
+      },
+      "previous": {
+        "create_ms": 69.3695,
+        "first_status_ms": 23.9585,
+        "ready_ms": 93.088,
+        "maxrss_kib": 6006.0,
+        "oublock": 496.0,
+        "exclusive_file_bytes": 0.0
+      },
+      "git-4": {
+        "create_ms": 37.072,
+        "first_status_ms": 23.304,
+        "ready_ms": 60.674,
+        "maxrss_kib": 6096.0,
+        "oublock": 8688.0,
+        "exclusive_file_bytes": 4194304.0
+      }
+    }
+  },
+  "samples": [
+    ["insert", 1, "btree", 74.146, 31.207, 105.353, 9684, 848, 0],
+    ["insert", 1, "previous", 48.175, 23.405, 71.58, 9712, 8720, 4194304],
+    ["insert", 1, "git-4", 26.474, 28.598, 55.072, 6500, 8720, 4194304],
+    ["insert", 2, "btree", 138.97, 23.808, 162.778, 9724, 528, 0],
+    ["insert", 2, "git-4", 27.344, 23.501, 50.845, 6188, 8752, 4194304],
+    ["insert", 2, "previous", 48.982, 23.163, 72.145, 9612, 8720, 4194304],
+    ["insert", 3, "previous", 50.173, 23.602, 73.775, 9696, 8848, 4194304],
+    ["insert", 3, "btree", 61.248, 24.032, 85.28, 9448, 528, 0],
+    ["insert", 3, "git-4", 24.649, 23.232, 47.881, 6380, 8656, 4194304],
+    ["insert", 4, "previous", 49.742, 23.661, 73.403, 9744, 8688, 4194304],
+    ["insert", 4, "git-4", 25.411, 24.78, 50.191, 6620, 8688, 4194304],
+    ["insert", 4, "btree", 61.553, 23.684, 85.237, 9676, 464, 0],
+    ["insert", 5, "git-4", 25.735, 24.183, 49.918, 6480, 8720, 4194304],
+    ["insert", 5, "btree", 66.458, 23.691, 90.149, 9588, 496, 0],
+    ["insert", 5, "previous", 48.647, 26.671, 75.318, 9704, 8720, 4194304],
+    ["insert", 6, "git-4", 26.031, 23.858, 49.889, 6148, 8720, 4194304],
+    ["insert", 6, "previous", 49.122, 24.522, 73.644, 9624, 8688, 4194304],
+    ["insert", 6, "btree", 59.478, 24.844, 84.322, 9692, 496, 0],
+    ["remove", 1, "btree", 75.905, 18.313, 94.218, 7640, 1616, 524288],
+    ["remove", 1, "previous", 54.827, 18.565, 73.392, 7680, 4592, 2097152],
+    ["remove", 1, "git-4", 24.037, 17.784, 41.821, 7844, 4560, 2097152],
+    ["remove", 2, "btree", 108.39, 17.298, 125.688, 7480, 1584, 524288],
+    ["remove", 2, "git-4", 26.325, 16.831, 43.156, 7816, 4624, 2097152],
+    ["remove", 2, "previous", 50.706, 20.427, 71.133, 7468, 4560, 2097152],
+    ["remove", 3, "previous", 53.935, 16.472, 70.407, 7576, 4528, 2097152],
+    ["remove", 3, "btree", 57.692, 17.918, 75.61, 7416, 1584, 524288],
+    ["remove", 3, "git-4", 25.214, 17.198, 42.412, 8180, 4560, 2097152],
+    ["remove", 4, "previous", 49.572, 19.93, 69.502, 7492, 4528, 2097152],
+    ["remove", 4, "git-4", 23.85, 17.209, 41.059, 7872, 4560, 2097152],
+    ["remove", 4, "btree", 114.916, 17.772, 132.688, 7668, 1584, 524288],
+    ["remove", 5, "git-4", 22.717, 17.665, 40.382, 7776, 4560, 2097152],
+    ["remove", 5, "btree", 77.996, 17.576, 95.572, 7516, 1616, 524288],
+    ["remove", 5, "previous", 50.988, 16.922, 67.91, 7468, 4592, 2097152],
+    ["remove", 6, "git-4", 23.489, 17.49, 40.979, 7872, 4624, 2097152],
+    ["remove", 6, "previous", 47.934, 16.253, 64.187, 7636, 4560, 2097152],
+    ["remove", 6, "btree", 132.359, 19.205, 151.564, 7640, 1680, 524288],
+    ["changed", 1, "btree", 82.021, 20.138, 102.159, 9152, 696, 262144],
+    ["changed", 1, "previous", 36.615, 19.917, 56.532, 8540, 8440, 4194304],
+    ["changed", 1, "git-4", 19.136, 20.782, 39.918, 6444, 8504, 4194304],
+    ["changed", 2, "btree", 71.588, 20.46, 92.048, 8672, 824, 262144],
+    ["changed", 2, "git-4", 18.138, 19.999, 38.137, 6272, 8440, 4194304],
+    ["changed", 2, "previous", 36.472, 20.099, 56.571, 8368, 8664, 4194304],
+    ["changed", 3, "previous", 36.99, 19.994, 56.984, 8456, 8472, 4194304],
+    ["changed", 3, "btree", 94.435, 19.95, 114.385, 8652, 888, 262144],
+    ["changed", 3, "git-4", 18.214, 22.39, 40.604, 6236, 8472, 4194304],
+    ["changed", 4, "previous", 42.737, 20.187, 62.924, 8524, 8440, 4194304],
+    ["changed", 4, "git-4", 18.886, 21.327, 40.213, 6348, 8440, 4194304],
+    ["changed", 4, "btree", 39.172, 20.002, 59.174, 8480, 792, 262144],
+    ["changed", 5, "git-4", 19.418, 24.188, 43.606, 6148, 8472, 4194304],
+    ["changed", 5, "btree", 43.347, 20.034, 63.381, 8604, 792, 262144],
+    ["changed", 5, "previous", 35.218, 19.645, 54.863, 8616, 8504, 4194304],
+    ["changed", 6, "git-4", 18.992, 20.297, 39.289, 6560, 8504, 4194304],
+    ["changed", 6, "previous", 37.737, 19.691, 57.428, 8664, 8536, 4194304],
+    ["changed", 6, "btree", 37.712, 20.468, 58.18, 8564, 824, 262144],
+    ["pair", 1, "btree", 255.772, 25.261, 281.033, 7204, 3232, 1048576],
+    ["pair", 1, "previous", 78.139, 26.232, 104.371, 7716, 4832, 2097152],
+    ["pair", 1, "git-4", 38.826, 25.471, 64.297, 8144, 4864, 2097152],
+    ["pair", 2, "btree", 265.764, 25.049, 290.813, 7788, 3296, 1048576],
+    ["pair", 2, "git-4", 38.285, 40.259, 78.544, 8140, 4960, 2097152],
+    ["pair", 2, "previous", 77.136, 30.768, 107.904, 7852, 4800, 2097152],
+    ["pair", 3, "previous", 76.043, 34.044, 110.087, 7864, 4960, 2097152],
+    ["pair", 3, "btree", 256.682, 26.039, 282.721, 7588, 3040, 1048576],
+    ["pair", 3, "git-4", 39.6, 25.619, 65.219, 8180, 5120, 2097152],
+    ["pair", 4, "previous", 74.541, 24.883, 99.424, 7868, 4960, 2097152],
+    ["pair", 4, "git-4", 37.296, 25.592, 62.888, 8164, 5088, 2097152],
+    ["pair", 4, "btree", 217.703, 24.707, 242.41, 7864, 3104, 1048576],
+    ["pair", 5, "git-4", 38.402, 25.346, 63.748, 7988, 5088, 2097152],
+    ["pair", 5, "btree", 147.699, 23.848, 171.547, 7628, 3072, 1048576],
+    ["pair", 5, "previous", 75.264, 24.418, 99.682, 7668, 4960, 2097152],
+    ["pair", 6, "git-4", 37.605, 25.351, 62.956, 8008, 4896, 2097152],
+    ["pair", 6, "previous", 93.029, 24.517, 117.546, 7568, 4928, 2097152],
+    ["pair", 6, "btree", 142.694, 25.416, 168.11, 7812, 3104, 1048576],
+    ["unrelated", 1, "btree", 57.043, 20.103, 77.146, 7948, 8504, 4194304],
+    ["unrelated", 1, "previous", 35.528, 20.505, 56.033, 7776, 8536, 4194304],
+    ["unrelated", 1, "git-4", 20.499, 19.814, 40.313, 6572, 8440, 4194304],
+    ["unrelated", 2, "btree", 82.912, 20.007, 102.919, 7808, 8472, 4194304],
+    ["unrelated", 2, "git-4", 17.273, 19.814, 37.087, 6408, 8472, 4194304],
+    ["unrelated", 2, "previous", 51.981, 21.08, 73.061, 7692, 8472, 4194304],
+    ["unrelated", 3, "previous", 37.603, 20.473, 58.076, 7800, 8440, 4194304],
+    ["unrelated", 3, "btree", 42.154, 19.911, 62.065, 7696, 8472, 4194304],
+    ["unrelated", 3, "git-4", 18.212, 21.636, 39.848, 6320, 8440, 4194304],
+    ["unrelated", 4, "previous", 43.153, 19.994, 63.147, 7864, 8536, 4194304],
+    ["unrelated", 4, "git-4", 16.899, 19.791, 36.69, 6264, 8440, 4194304],
+    ["unrelated", 4, "btree", 40.537, 19.491, 60.028, 7804, 8504, 4194304],
+    ["unrelated", 5, "git-4", 17.819, 20.508, 38.327, 6464, 8504, 4194304],
+    ["unrelated", 5, "btree", 36.738, 21.008, 57.746, 7788, 8472, 4194304],
+    ["unrelated", 5, "previous", 35.95, 20.446, 56.396, 8000, 8440, 4194304],
+    ["unrelated", 6, "git-4", 17.887, 20.275, 38.162, 6408, 8472, 4194304],
+    ["unrelated", 6, "previous", 37.306, 19.46, 56.766, 7964, 8504, 4194304],
+    ["unrelated", 6, "btree", 35.292, 19.351, 54.643, 7928, 8504, 4194304],
+    ["clean", 1, "btree", 77.841, 23.552, 101.393, 6200, 624, 0],
+    ["clean", 1, "previous", 122.402, 24.678, 147.08, 6104, 400, 0],
+    ["clean", 1, "git-4", 39.342, 23.823, 63.165, 6136, 8688, 4194304],
+    ["clean", 2, "btree", 70.532, 24.49, 95.022, 6040, 528, 0],
+    ["clean", 2, "git-4", 57.993, 8.403, 66.396, 6056, 8688, 4194304],
+    ["clean", 2, "previous", 69.072, 22.88, 91.952, 5908, 496, 0],
+    ["clean", 3, "previous", 68.864, 24.486, 93.35, 6032, 528, 0],
+    ["clean", 3, "btree", 69.423, 24.157, 93.58, 6100, 464, 0],
+    ["clean", 3, "git-4", 37.288, 23.311, 60.599, 5900, 8624, 4194304],
+    ["clean", 4, "previous", 69.719, 23.107, 92.826, 5980, 464, 0],
+    ["clean", 4, "git-4", 36.856, 23.893, 60.749, 6356, 8688, 4194304],
+    ["clean", 4, "btree", 71.21, 25.798, 97.008, 6056, 400, 0],
+    ["clean", 5, "git-4", 36.365, 19.135, 55.5, 6048, 8592, 4194304],
+    ["clean", 5, "btree", 68.617, 23.666, 92.283, 6244, 528, 0],
+    ["clean", 5, "previous", 68.019, 23.61, 91.629, 5872, 528, 0],
+    ["clean", 6, "git-4", 35.474, 23.297, 58.771, 6196, 8688, 4194304],
+    ["clean", 6, "previous", 69.667, 24.307, 93.974, 6188, 496, 0],
+    ["clean", 6, "btree", 66.931, 24.026, 90.957, 5968, 560, 0]
+  ]
+}
