@@ -85,32 +85,76 @@ priv struct InstalledFile {
 
 priv struct Versions {
     by_contents: Map<str, str> = Map.new()
+    // A shared file has no private allocation to reclaim. Keep one
+    // donor per simple mapping until a private file needs its contents.
+    shared: Set<str> = Set.new()
+    waiting: Map<str, Vec<InstalledFile>> = Map.new()
+    probe: bool = true
     by_name: Map<str, str> = Map.new()
     variants: Map<str, str> = Map.new()
     pending: Map<str, InstalledFile> = Map.new()
     repeated: Set<str> = Set.new()
 }
 
-priv fn content_hint(file: InstalledFile) -> i64 needs { Extents } {
+// Negative hints: -1 failed, -2 fully shared (zero address if fragmented).
+priv fn content_hint(file: InstalledFile, probe: bool) -> (i64, u64) needs { Extents } {
     provide { std.mem.Arena } {
-        let path = std.ffi.CStr.from_str(file.path) catch { std.Malformed { .. } => return -1 }
-        Extents.pool_hint(path, file.dev, file.inode)
+        let path = std.ffi.CStr.from_str(file.path) catch { std.Malformed { .. } => return (-1, 0) }
+        let id: [u64; 1] = [0]
+        let count: u64 = if probe { 1 } else { 0 }
+        let hash = Extents.pool_hint(path, file.dev, file.inode, mut id[0..count])
+        (hash, id[0])
+    }
+}
+
+priv fn load_donors(size: str, mut sources: Versions, mut result: Sharing)
+    needs { Extents, std.tasks.Tasks } {
+    let .Some(files) = sources.waiting.remove(size) else { return }
+    let hints = std.tasks.for_n_bounded(files.len(), 4, |i: u64| -> i64 { content_hint(files[i], false).0 })
+    for i in 0..files.len() {
+        let hint = hints[i]
+        if hint < 0 { result.candidates += 1; result.unavailable += 1; continue }
+        let key = "$size:$hint"
+        if !sources.by_contents.contains(key) {
+            let _ = sources.by_contents.insert(key, files[i].path.clone())
+        }
     }
 }
 
 priv fn version_batch(batch: Vec<InstalledFile>, mut sources: Versions, apply: bool, mut result: Sharing)
     needs { Extents, std.tasks.Tasks } {
-    let hints = std.tasks.for_n_bounded(batch.len(), 4, |i: u64| -> i64 { content_hint(batch[i]) })
+    // On an unshared install the map query is extra work. Sample the
+    // next batch of small files until we see sharing again. Skipped
+    // probes take the ordinary content comparison path.
+    let probe = sources.probe
+    let hints = std.tasks.for_n_bounded(batch.len(), 4, |i: u64| -> (i64, u64) {
+        content_hint(batch[i], probe || i % 16 == 0 || batch[i].size >= 262144)
+    })
+    sources.probe = false
     let matches: Vec<PoolFile> = []
     for i in 0..batch.len() {
         let file = batch[i]
-        let hint = hints[i]
-        if hint < 0 { result.candidates += 1; result.unavailable += 1; continue }
+        let (hint, physical) = hints[i]
+        if hint == -1 { result.candidates += 1; result.unavailable += 1; continue }
         let leaf = std.path.file_name(file.path) ?? ""
-        let key = "${file.dev}:${file.size}:$hint"
-        let name = "${file.dev}:${file.size}:$leaf"
-        let exact = sources.by_contents.get(key) ?? ""
+        let size = "${file.dev}:${file.size}"
+        let name = "$size:$leaf"
         let original = sources.by_name.get(name) ?? ""
+        if hint == -2 {
+            sources.probe = true
+            let known = physical != 0 && !sources.shared.insert("$size:$physical")
+            if known || !original.is_empty() { result.candidates += 1 }
+            if original.is_empty() { let _ = sources.by_name.insert(name, file.path.clone()) }
+            if !known {
+                let pending: Vec<InstalledFile> = sources.waiting.remove(size) ?? []
+                pending.push(file.clone())
+                let _ = sources.waiting.insert(size.clone(), move pending)
+            }
+            continue
+        }
+        let key = "$size:$hint"
+        if !sources.by_contents.contains(key) { load_donors(size, mut sources, mut result) }
+        let exact = sources.by_contents.get(key) ?? ""
         if !exact.is_empty() {
             matches.push(PoolFile { primary: exact.clone(), peer: "", dest: file.path.clone(),
                                     dev: file.dev, inode: file.inode })
@@ -176,24 +220,66 @@ priv fn in_scope(name: str, scope: str) -> bool {
     true
 }
 
-priv fn pool_paths(path: str, scopes: Vec<str>) -> Vec<str>
-    needs { std.sys.Process } fails { Problem, std.sys.IoError } {
+// Git can print millions of paths. Drop ineligible files as the listing
+// arrives, but don't use any donor or modify a file until Git succeeds.
+priv fn pool_paths(path: str, scopes: Vec<str>) -> Vec<Vec<InstalledFile>>
+    needs { std.sys.Process, std.sys.Fs } fails { Problem, std.sys.IoError } {
     let args: Vec<str> = ["--no-optional-locks", "-c", "core.fsmonitor=false", "ls-files",
                           "-z", "--others", "--ignored", "--exclude-standard", "--"]
-    for scope in scopes { args.push(":(glob)**/$scope/**") }
-    git(path, move args)?.split("\0")
+    let groups: Vec<Vec<InstalledFile>> = []
+    for scope in scopes { args.push(":(glob)**/$scope/**"); groups.push([]) }
+    let child = git_reader(path, args)?
+    {
+        errdefer child.abort()
+        let buf = std.bytes.Bytes.with_capacity(65536)
+        let retained: u64 = 0
+        while child.read_some(mut buf)? > 0 {
+            let start: u64 = 0
+            while start < buf.len() {
+                let end = std.bytes.find_byte(buf.view_of(), start, buf.len(), 0)
+                if end == buf.len() { break }
+                if end == start || end - start > 65536 { fail Problem { message: "invalid git ls-files record" } }
+                let name = std.text.from_utf8_slice(buf.view_range(start, end)) catch {
+                    std.Malformed { .. } => fail Problem { message: "expected UTF-8 paths from git ls-files" }
+                }
+                start = end + 1
+                if !relative_name(name) { continue }
+                for i in 0..scopes.len() {
+                    if !in_scope(name, scopes[i]) { continue }
+                    let dest = std.path.join(path, name)
+                    let st = std.sys.Fs.stat(dest) catch { std.sys.IoError { .. } => break }
+                    if st.kind == .File && st.len >= 2048 && st.nlink == 1 && st.inode != 0 {
+                        // Keep the capture limit for retained records, not
+                        // for names already discarded from the stream.
+                        retained += name.len() + 1
+                        if retained > 134217728 { fail Problem { message: "eligible ignored paths exceeded 128 MiB" } }
+                        groups[i].push(InstalledFile { path: name.clone(), dev: st.dev, inode: st.inode, size: st.len })
+                    }
+                    break
+                }
+            }
+            buf.consume(start)
+            if buf.len() > 65536 { fail Problem { message: "oversized git ls-files record" } }
+        }
+        if !buf.is_empty() { fail Problem { message: "incomplete git ls-files record" } }
+    }
+    match child.close()? {
+        .Code(code) => {
+            if code != 0 { fail Problem { message: "git ls-files exited $code; see stderr" } }
+        },
+        .Signal(number) => fail Problem { message: "git ls-files stopped by signal $number" },
+        .Unknown => fail Problem { message: "unknown git ls-files exit status" },
+    }
+    groups
 }
 
-priv fn pool_ignored(path: str, rows: Vec<str>, scope: str, mut sources: Versions, apply: bool) -> Sharing
-    needs { std.sys.Fs, Extents, std.tasks.Tasks } {
+priv fn pool_ignored(path: str, rows: Vec<InstalledFile>, scope: str, mut sources: Versions, apply: bool) -> Sharing
+    needs { Extents, std.tasks.Tasks } {
     let files: Vec<InstalledFile> = []
     let result = Sharing {}
-    for name in rows {
-        if !in_scope(name, scope) || !relative_name(name) { continue }
-        let dest = std.path.join(path, name)
-        let st = std.sys.Fs.stat(dest) catch { std.sys.IoError { .. } => continue }
-        if st.kind != .File || st.len < 2048 || st.nlink != 1 || st.inode == 0 { continue }
-        let file = InstalledFile { path: dest, dev: st.dev, inode: st.inode, size: st.len }
+    for st in rows {
+        let name = st.path
+        let file = InstalledFile { path: std.path.join(path, name), dev: st.dev, inode: st.inode, size: st.size }
         if scope == "target" && name.contains("/incremental/") &&
            (name.ends_with("/query-cache.bin") || name.ends_with("/dep-graph.bin")) {
             let leaf = std.path.file_name(file.path) ?? ""
@@ -204,16 +290,16 @@ priv fn pool_ignored(path: str, rows: Vec<str>, scope: str, mut sources: Version
         // Both ordinary matching keys require the same device and size.
         // Defer large reads until a second candidate exists. The first
         // file is still the donor, even if it came from an earlier tree.
-        if st.len >= 262144 {
-            let size = "${st.dev}:${st.len}"
+        if st.size >= 262144 {
+            let size = "${st.dev}:${st.size}"
             if !sources.repeated.contains(size) {
                 let .Some(first) = sources.pending.remove(size) else {
                     // Only the first of a size has no equal-length donor.
                     // A narrow bucket avoids reading unrelated large builds.
-                    if scope == "target" && st.len <= 16777216 {
+                    if scope == "target" && st.size <= 16777216 {
                         let lib = rust_library(name)
                         if !lib.is_empty() {
-                            variant(file, "${st.dev}:lib:${st.len / 256}:$lib", mut sources, apply, mut result)
+                            variant(file, "${st.dev}:lib:${st.size / 256}:$lib", mut sources, apply, mut result)
                         }
                     }
                     let _ = sources.pending.insert(size, move file)
@@ -303,7 +389,7 @@ priv fn pool_scan(base: str, path: str, mut pool: Pool, apply: bool) -> Sharing
         pool_tree(base, path, pool.names, pool.originals, mut pool.donors, apply)?
     } else {
         let rows = pool_paths(path, [pool.scope.clone()])?
-        pool_ignored(path, rows, pool.scope, mut pool.versions, apply)
+        pool_ignored(path, rows[0], pool.scope, mut pool.versions, apply)
     }
 }
 

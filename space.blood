@@ -103,7 +103,7 @@ priv fn survey_tree(primary: str, common: str, mut tree: TreeUsage, mut tracked:
     if scopes.is_empty() { return }
     let rows = pool_paths(path, scopes)?
     for i in 0..scopes.len() {
-        let counts = pool_ignored(path, rows, scopes[i], mut versions[i], false)
+        let counts = pool_ignored(path, rows[i], scopes[i], mut versions[i], false)
         record_scope(mut tree, scopes[i], counts)
     }
 }

@@ -555,16 +555,45 @@ int bt_delta_finish(int in, int fd, int parent, const char *name, uint64_t size)
 #endif
 }
 
+#if defined(__linux__)
+// Only a complete run of ordinary, shared mappings can skip the read.
+// A fragmented file can still supply a donor but never group it using
+// just its first physical address. Long or uncertain maps fall through.
+static int wholly_shared(int fd, uint64_t size, uint64_t *physical) {
+    enum { limit = 32 };
+    _Alignas(struct fiemap) unsigned char raw[sizeof(struct fiemap) + limit * sizeof(struct fiemap_extent)];
+    struct fiemap *map = (void *)raw;
+    memset(map, 0, sizeof(*map));
+    map->fm_length = size;
+    map->fm_extent_count = limit;
+    if (ioctl(fd, FS_IOC_FIEMAP, map) || !map->fm_mapped_extents) return 0;
+    uint64_t offset = 0;
+    for (unsigned i = 0; i < map->fm_mapped_extents; i++) {
+        const struct fiemap_extent *e = &map->fm_extents[i];
+        if (offset != e->fe_logical || !e->fe_length || e->fe_length > UINT64_MAX - offset ||
+            (e->fe_flags & ~FIEMAP_EXTENT_LAST) != FIEMAP_EXTENT_SHARED) return 0;
+        offset += e->fe_length;
+    }
+    if (offset < size) return 0;
+    *physical = map->fm_mapped_extents == 1 ? map->fm_extents[0].fe_physical : 0;
+    return 1;
+}
+#endif
+
 // A word-at-a-time fingerprint partitions dependency versions even when
 // filenames change. It's only a hint. Both pool_extent and the kernel
 // still compare the actual bytes before any remap.
-int64_t bt_pool_hint(const char *path, uint64_t dev, uint64_t inode) {
+int64_t bt_pool_hint(const char *path, uint64_t dev, uint64_t inode, uint64_t *mapped, size_t count) {
 #if defined(__linux__)
     struct stat st;
     int fd = pool_open(path, 0, &st);
     if (fd < 0) return -1;
     int64_t result = -1;
     if (st.st_dev == dev && st.st_ino == inode) {
+        if (count && st.st_size > 0 && wholly_shared(fd, st.st_size, mapped)) {
+            close(fd);
+            return -2;
+        }
         unsigned char buf[32768];
         uint64_t hash = st.st_size;
         off_t off = 0;
@@ -587,7 +616,7 @@ int64_t bt_pool_hint(const char *path, uint64_t dev, uint64_t inode) {
     close(fd);
     return result;
 #else
-    (void)path; (void)dev; (void)inode;
+    (void)path; (void)dev; (void)inode; (void)mapped; (void)count;
     return -1;
 #endif
 }

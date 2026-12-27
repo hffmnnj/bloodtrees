@@ -94,10 +94,15 @@ test "tree sizes use the target blob and preserve embedded tabs" {
 
 test "clone and cone paths exclude traversal and Git administration" {
     for path in ["", ".", "../a", "a/../b", "/absolute", "x//y", "D:relative", "a\\.git",
-                 "a/.GiT/config", "a/.git./objects", "git~1/HEAD", "name:stream"] {
+                 "a/.GiT/config", "a/.git./objects", "git~1/HEAD", "name:stream",
+                 "trailing/", "x/./y", "a/soft /b", "a/x./b", ".GIT", "a/GiT~11/config",
+                 "π/🦊/.", "x/y\\z", "☃/.git/info", "space ", "dir/file:fork"] {
         assert !relative_name(path)
     }
-    assert relative_name("dir/.github/workflows/native.yml")
+    for path in ["dir/.github/workflows/native.yml", "☃/🦊/π", "a~b/aπ~", "dir/git-name",
+                 "a/b/c/.gitignore", "dir/a b", "tab\tline\nnext", "dir/.gît/x", "🦊~"] {
+        assert relative_name(path)
+    }
 }
 
 test "an option never becomes a revision or missing directory argument" {

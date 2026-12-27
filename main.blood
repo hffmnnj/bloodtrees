@@ -12,7 +12,7 @@ priv shareable extern service Extents {
     fn delta_close(input: i32, fd: i32, parent: i32) -> i32 = "bt_delta_close"
     fn dedupe(src: std.ffi.CStr, dest: std.ffi.CStr, dev: u64, inode: u64, links: u64) -> i64 = "bt_dedupe"
     fn pool(primary: std.ffi.CStr, peer: std.ffi.CStr, dest: std.ffi.CStr, dev: u64, inode: u64, apply: i32) -> i64 = "bt_pool"
-    fn pool_hint(path: std.ffi.CStr, dev: u64, inode: u64) -> i64 = "bt_pool_hint"
+    fn pool_hint(path: std.ffi.CStr, dev: u64, inode: u64, mut mapped: [u64]) -> i64 = "bt_pool_hint"
     fn pool_volume(path: std.ffi.CStr) -> i32 = "bt_pool_volume"
     fn zstd(path: std.ffi.CStr, dev: u64, inode: u64, enable: i32) -> i32 = "bt_zstd"
     fn link(target: std.ffi.CStr, dest: std.ffi.CStr, directory: i32) -> i32 = "bt_symlink"
