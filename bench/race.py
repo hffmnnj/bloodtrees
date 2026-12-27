@@ -28,6 +28,14 @@ def apply_blocks(tree, blocks):
 
 
 def seed_profile(root, profile):
+    if profile == "bloodtrees":
+        checkout = root / "source"
+        revision = "b155bd783d7e0699ff429400bbc260a207856c2e"
+        run(root, "git", "clone", "--no-local", "-q", "--no-checkout", "--", Path.cwd(), checkout)
+        run(checkout, "git", "checkout", "-q", "--detach", revision)
+        require(run(checkout, "git", "rev-parse", "HEAD") == revision, "wrong project checkout")
+        require(len(run(checkout, "git", "ls-files").splitlines()) == 237, "not the whole project")
+        return checkout
     if profile == "large":
         return seed(root)
     if profile == "medium":
@@ -58,7 +66,10 @@ def filesystem(root):
 
 
 def planned_edits(profile, sizes):
-    if profile == "large":
+    if profile == "bloodtrees":
+        names = sorted(n for n in sizes if n.endswith(".blood") or
+                       (n.startswith("native/") and n.endswith(".c")))
+    elif profile == "large":
         names = [f"data/{4 * i:02}.bin" for i in range(16)]
     elif profile == "small":
         names = [f"data/{directory:02}/00.bin" for directory in range(16)]
@@ -86,6 +97,8 @@ def trial(root, binary, tools, profile="large", copy=False, space_only=False):
     sizes = {p: (source / p).stat().st_size for p in original}
     tracked_bytes = sum(sizes.values())
     data_bytes = sum(size for name, size in sizes.items() if name.startswith("data/"))
+    if profile == "bloodtrees":
+        data_bytes = tracked_bytes
     mib = data_bytes // 1024**2 if data_bytes % 1024**2 == 0 else data_bytes / 1024**2
     before, after, changed = {}, {}, original.copy()
     for i, (name, offset, length) in enumerate(planned_edits(profile, sizes)):
@@ -186,7 +199,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
     parser.add_argument("--parent", type=Path, default=Path.cwd())
-    parser.add_argument("--profile", choices=["large", "small", "medium", "mixed"], default="large")
+    parser.add_argument("--profile", choices=["large", "small", "medium", "mixed", "bloodtrees"], default="large")
     parser.add_argument("--copy", action="store_true",
                         help="pass --copy to btree --linked (fallback measurement)")
     parser.add_argument("--space-only", action="store_true",

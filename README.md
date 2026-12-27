@@ -3,20 +3,33 @@
   <img src="art/press/cover-wide.webp" alt="Bloodtrees: Git worktrees that share disk blocks, not edits. Separate red maple trees stand above ground and share one root system below. One tree has a single gold cluster: one private edit.">
 </picture>
 
-<p align="center"><strong>Open another branch in your editor, run a build, or give an agent its own repository.</strong><br>
-Checkouts share unchanged disk blocks, never edits. You get ordinary files.<br>
-No daemon, mount or editor plugin.</p>
+<p align="center"><strong>Give every branch its own directory without paying for every copy.</strong><br>
+Bloodtrees creates ordinary Git checkouts that share unchanged disk blocks on supported filesystems.<br>
+Edit one, build in another, and let your agents work in parallel. No daemon or mount.</p>
+
+<p align="center">
+<a href="https://github.com/hffmnnj/bloodtrees/releases/latest"><strong>Download Bloodtrees</strong></a> ·
+<a href="#install">Install with a package manager</a> ·
+<a href="art/lifecycle.gif">Watch the race</a> ·
+<a href="LICENSE">MIT</a>
+</p>
+
+**We cut 25.06 GiB of file data from 58 existing worktrees.** Fifty-three had local changes. Every checkout stayed in place. We checked 637,817 file contents along the way. [Read the field report](bench/field.md)
+
+| Linux Btrfs workload | Before | With Bloodtrees |
+| --- | ---: | ---: |
+| [Check out and build Bloodtrees itself](bench/field.md#building-bloodtrees-itself) | 7.13 MiB added by Git | **1.22 MiB** |
+| [Four Cargo builds](#compress-existing-builds) | 320.33 MiB | **30.95 MiB** |
+| [Four TypeScript installs](#when-dependencies-outweigh-the-source) | 93.40 MiB | **5.06 MiB** |
+
+These are separate measurements of file data with compression and sharing enabled. Try a new worktree from any trusted Git repository:
 
 ```sh
-# a Git worktree on a new branch
 btree add ../fix --linked --branch fix
-
-# independent repo, even on main
-btree add ../experiment --branch main
-
-# Git's list of registered worktrees
-btree wt list
+git -C ../fix status
 ```
+
+Already have worktrees on Linux Btrfs? Run `btree space` to preview savings without changing files. For an independent repository with its own refs, use `btree add ../experiment`.
 
 <p align="center">
 <a href="#install">Install</a> ·
@@ -49,7 +62,7 @@ btree wt list
 
 Ready includes creation **and the first `git status`**. Stage columns are medians. The plate replays the measured phases back to back, restores included, without the validation gaps. Git handled every removal. We ran all six orders and kept every sample. With reduced motion turned on, you see the finished chart.
 
-**Where Git won.** The [measured build](https://github.com/hffmnnj/bloodtrees/tree/e89582aa25a1362ac3f7101744870b47443e497a) beat stock Git in all ten comparisons and git twig in all six they ran together. Git with four checkout workers won two of four, by 700 ms on large files and 3.3 ms on small files. Overall, `btree` won **8 of 10 comparisons** and **46 of 60 rounds**.
+**Bloodtrees won 8 of 10 comparisons and 46 of 60 rounds.** In this synthetic suite the [measured build](https://github.com/hffmnnj/bloodtrees/tree/e89582aa25a1362ac3f7101744870b47443e497a) beat stock Git in all ten comparisons and git twig in all six they ran together. Four-worker Git won two of four, by 700 ms on large files and 3.3 ms on small files. Stock Git was also quicker on [our own source tree](bench/field.md#building-bloodtrees-itself).
 
 [GIF with live counts](art/lifecycle.gif) · [Raw timings](bench/lifecycle.json) · [All ten races and outliers](bench/README.md#ten-lifecycle-comparisons) · [Where the time went](bench/README.md#finding-the-bottleneck) · [Reproduce](bench/README.md)
 
@@ -169,7 +182,40 @@ btree compact --zstd --web --small-files ../review ../feature
 
 ## Install
 
-Requires Git 2.37+. The [native workflow](.github/workflows/native.yml) packages `bloodtrees` and `btree` together. If using an archive, extract both names into the same directory on your `PATH`.
+Requires **Git 2.37+**. Choose a [release archive](https://github.com/hffmnnj/bloodtrees/releases/latest) or a package manager. Both command names are included. For a manual install, verify the archive against [SHA256SUMS](https://github.com/hffmnnj/bloodtrees/releases/latest/download/SHA256SUMS) and extract both executables into a directory on your `PATH`.
+
+| Download | Requirements | Tested on |
+| --- | --- | --- |
+| [Linux x64](https://github.com/hffmnnj/bloodtrees/releases/latest/download/bloodtrees-linux-x64.tar.gz) | glibc 2.34+, x86-64-v3 | Native Linux |
+| [macOS arm64](https://github.com/hffmnnj/bloodtrees/releases/latest/download/bloodtrees-macos-arm64.tar.gz) | Apple Silicon, macOS 15+ | Cross-compiled only |
+| [Windows x64](https://github.com/hffmnnj/bloodtrees/releases/latest/download/bloodtrees-windows-x64.zip) | x86-64-v3 | Wine with Git for Windows |
+
+**npm** · With Node.js 18+, run `npx bloodtrees --help` to try it, or install both commands:
+
+```sh
+npm install -g bloodtrees
+```
+
+You can also install the [v0.1.0 npm tarball](https://github.com/hffmnnj/bloodtrees/releases/download/v0.1.0/bloodtrees-0.1.0.tgz) directly with `npm install -g ./bloodtrees-0.1.0.tgz`. It bundles the native executables without a postinstall download.
+
+**Homebrew** · macOS or Linux
+
+```sh
+brew tap hffmnnj/bloodtrees https://github.com/hffmnnj/bloodtrees.git
+brew install hffmnnj/bloodtrees/bloodtrees
+```
+
+**Scoop** · Windows PowerShell
+
+```powershell
+scoop bucket add bloodtrees https://github.com/hffmnnj/bloodtrees.git
+scoop install bloodtrees/bloodtrees
+```
+
+Run `btree --version` to check the install. See [platforms](#platforms) for filesystem requirements.
+
+<details>
+<summary>Build from source · Linux or macOS</summary>
 
 To build from source, install [Anomaly Blood 0.0.23](https://github.com/anomalyco/blood/releases/tag/v0.0.23) and its [host toolchain](https://github.com/anomalyco/blood/tree/v0.0.23#get-started). From the repository root on Linux or macOS:
 
@@ -182,6 +228,8 @@ btree --help
 ```
 
 Keep the symlink outside the source directory. Blood rejects symlinks when loading a package. Make sure `~/.local/bin` is on your `PATH`. On upgrades, replace only `bloodtrees`.
+
+</details>
 
 <details>
 <summary>Windows · Developer PowerShell</summary>

@@ -1,5 +1,7 @@
 # Reproduce the measurements
 
+[58 real worktrees and a self-build](field.md) · [Ten lifecycle comparisons](#ten-lifecycle-comparisons) · [Four Cargo builds](#smaller-build-outputs) · [Dependency storage](#compress-installed-dependencies)
+
 Run from the project root with Python 3.11+, Git 2.37+ and a built `./bloodtrees`. Pick a writable directory with room for the sources, Git history and temporary full copies. The scripts make new fixture directories, print their locations and leave the sources for inspection. They never use the caller’s working tree for edits.
 
 ```sh
