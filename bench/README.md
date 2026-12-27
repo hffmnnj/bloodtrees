@@ -506,6 +506,34 @@ To reproduce, prepare the same `--serde --rolling` fixture and capture the combi
 python3 -B bench/pack.py ./bloodtrees --apply "$root" --compare-preview /path/to/previous/btree
 ```
 
+### Cargo hard-link pairs
+
+[Raw measurements](pack-links.json) · [Reproduction script](pack_links.py) · [Ownership checks](../tests/pack_links.py) · [Mount change test](../tests/pack_mount.py)
+
+Cargo can give one executable two names, for example `target/debug/extent-report` and a path under `target/debug/build/`. The standard pass skips hard links. **`--link-pairs` treats two eligible names as one file**, preserving the link rather than copying, replacing or removing either name.
+
+We used the same four Cargo checkouts and the same 1,132 output paths for every step, with no rebuild between measurements. One `compsize -xb` invocation covered all four `target/` directories at each step.
+
+| Step | Stored bytes | MiB |
+| --- | ---: | ---: |
+| After a source edit and rebuild | 335,879,927 | 320.32 |
+| Standard `compact --zstd` | 78,647,031 | 75.00 |
+| Also include `--link-pairs` | **54,791,927** | **52.25** |
+
+The extra pass compressed eight files with 16 names, one executable and one library per checkout. It saved another **30.3%** after standard compression, or **83.7%** from the original size. It estimated 22,446,080 bytes and the measured reduction was 23,855,104 bytes. There were no new matches between checkouts: the additional saving came from compression alone. The script verified contents, inode IDs, link counts, permissions, timestamps, Git indexes and status, and ran all four executables after each step. Default and repeat previews both found zero remaining files to process.
+
+Both names must be ignored, untracked and in the same `target/` or `build/` scope in one named, registered worktree. A third link, one external name, a staged name or a link across scopes disqualifies the pair. The scanner checks the checkout mount, rejects symlink traversal, and reopens both names before remapping. A change during remapping can still leave completed ranges shared. **Stop all writers before `--apply`.** Writes through either name will still change both names of that inode.
+
+The mount test changes the mount ID reported for both names after staging the compressed clone. It checks that no remap request reaches the kernel, repeats with the ID missing and then runs an unmodified control. It does not require mount privileges.
+
+Run the [combined measurement](#share-compressed-builds) first. Keep its `root` and `targets` variables, along with the original `combined-before.txt` and `combined-after.txt`. Then:
+
+```bash
+python3 -B bench/pack_links.py ./bloodtrees --apply "$root" || exit 1
+sudo compsize -xb "${targets[@]}" > "$root/combined-links.txt"
+python3 -B bench/pack_links.py --report "$root" > local-links.json
+```
+
 ### Compression preview cost
 
 [48 samples](pack-scan.json) · [Harness](pack_scan.py)

@@ -346,12 +346,22 @@ btree compact --zstd ../review ../feature --apply   # compress outputs
 
 With three older builds, the [new preview](bench/README.md#previewing-the-next-build) took **58 ms instead of 132 ms**. It read 66% fewer bytes and found the same matches. Those timings are for the scan, not the build or the write.
 
+**Cargo left two names for the same file?** An executable and its entry in a build subdirectory can be hard links. The default skips both. In a [four-checkout test](bench/README.md#cargo-hard-link-pairs), compressing eight such files took the builds from **75.00 to 52.25 MiB**, another 30.3% after standard compression. To opt in:
+
+```sh
+btree space --include-ignored --zstd --link-pairs
+btree compact --zstd ../review --link-pairs
+btree compact --zstd ../review --link-pairs --apply
+```
+
+Only pairs with **both names ignored in the same checkout and build scope** qualify. Bloodtrees counts the file once and keeps both names. An edit through either name still changes both, just as before. A tracked name, a link outside the checkout or a third name disqualifies the pair. Ordinary block pooling never includes hard links.
+
 <details>
 <summary>What changes on disk?</summary>
 
 Bloodtrees compresses an unnamed copy-on-write clone, not the original. If an identical compressed output is available, Bloodtrees checks the entire file and Btrfs compares each range again before sharing. Directory settings stay unchanged. Use `add --zstd` or `run --zstd` for future writes.
 
-Requires Linux Btrfs with 4 KiB blocks, `openat2`, unnamed temporary files and `libzstd.so.1`. Files must be fully allocated, writable by their owner and between 128 KiB and 1 GiB. Only private, uncompressed files can change. Existing files with at least half their data compressed can supply blocks, even when already shared. Hard links, symlinks, `node_modules`, `.lock` and `.part.bin` files are excluded.
+Requires Linux Btrfs with 4 KiB blocks, `openat2`, unnamed temporary files and `libzstd.so.1`. Files must be fully allocated, writable by their owner and between 128 KiB and 1 GiB. Only private, uncompressed files can change. Existing files with at least half their data compressed can supply blocks, even when already shared. Symlinks, `node_modules`, `.lock` and `.part.bin` files are excluded. Hard links are excluded unless you request `--link-pairs`, which also requires `statx` mount IDs.
 
 `--apply` rechecks the worktree registrations and Git's ignored-file lists. It stages one file at a time and checks for more than twice that file's size in available space before making a clone. If the kernel only compresses part of the clone, Bloodtrees checks for progress before continuing. On interruption, completed ranges stay compressed. Let pending writes settle before previewing again. Bloodtrees won't recompress files that are already shared or partly compressed.
 
