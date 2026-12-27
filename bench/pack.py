@@ -64,7 +64,7 @@ def configure(root):
             ENV.pop(key)
 
 
-def prepare(parent, binary, deps):
+def prepare(parent, binary, deps, together):
     require(run(parent, "stat", "-f", "-c", "%T", ".") == "btrfs", "choose a Btrfs parent")
     root = Path(tempfile.mkdtemp(prefix="bloodtrees-pack-bench-", dir=parent))
     print("Retained fixture:", root, file=sys.stderr)
@@ -112,6 +112,7 @@ def prepare(parent, binary, deps):
         fixture=run(src, "git", "rev-parse", "HEAD"),
         lock_sha256=digest((src / "Cargo.lock").read_bytes()).hex(),
         serde=deps,
+        together=together,
         samples=samples,
     )
     (root / "before.json").write_text(json.dumps(data, indent=2))
@@ -134,7 +135,10 @@ def load(root, phase):
     for row in data["samples"]:
         tree = root / row["name"]
         require(tree.resolve() == tree and fingerprint(tree)["sha256"] == row["sha256"], "output changed")
-        row[phase] = usage(root / f"{row['name']}-{phase}.txt", phase == "after")
+        if not data.get("together"):
+            row[phase] = usage(root / f"{row['name']}-{phase}.txt", phase == "after")
+    if data.get("together"):
+        data[phase] = usage(root / f"combined-{phase}.txt", phase == "after")
     return data
 
 
@@ -142,22 +146,29 @@ def measure(root, binary):
     data = load(root, "before")
     require(not (root / "after.json").exists(), "already measured")
     require(digest(binary.read_bytes()).hex() == data["binary_sha256"], "binary changed")
-    for row in data["samples"]:
-        tree = root / row["name"]
+    samples = data["samples"]
+    groups = [(data, samples)] if data.get("together") else [(s, [s]) for s in samples]
+    for row, group in groups:
+        trees = [root / s["name"] for s in group]
         for step in ("preview", "apply", "repeat"):
             args = ["--apply"] if step == "apply" else []
-            raw = run(root / "source", root / "meter", binary, "compact", "--zstd", tree, "--json", *args)
+            raw = run(root / "source", root / "meter", binary, "compact", "--zstd", *trees, "--json", *args)
             report, meter = (json.loads(line) for line in raw.splitlines() if line.strip())
-            (only,) = report.pop("worktrees")
+            checkouts = report.pop("worktrees")
             require(
-                only["path"] == str(tree) and report["apply"] == bool(args) and report["complete"],
+                [t.pop("path") for t in checkouts] == list(map(str, trees))
+                and report["apply"] == bool(args)
+                and report["complete"],
                 "unexpected scope or incomplete pass",
             )
             require((report["files"] == 0) == (step == "repeat"), "unexpected file count")
             ms, rss, blocks = meter
             require(args or blocks == 0, "preview wrote data")
             row[step] = dict(ms=ms, maxrss_kib=rss, output_blocks=blocks, **report)
-            require(fingerprint(tree)["sha256"] == row["sha256"], "output or index changed")
+            for tree, sample, summary in zip(trees, group, checkouts, strict=True):
+                require(fingerprint(tree)["sha256"] == sample["sha256"], "output or index changed")
+                if data.get("together"):
+                    sample[step] = summary
     (root / "after.json").write_text(json.dumps(data, indent=2))
 
 
@@ -170,12 +181,15 @@ if __name__ == "__main__":
     phase.add_argument("--apply", type=Path, metavar="FIXTURE")
     phase.add_argument("--report", type=Path, metavar="FIXTURE")
     cli.add_argument("--serde", action="store_true", help="use locally cached serde and serde_json")
+    cli.add_argument("--together", action="store_true", help="prepare a single pass across all four outputs")
     args = cli.parse_args()
+    if args.together and not args.parent:
+        cli.error("--together is only valid with --parent; later steps read the saved setting")
     if args.report:
         print(json.dumps(load(args.report.resolve(strict=True), "after"), indent=2))
     elif args.binary and args.apply:
         measure(args.apply.resolve(strict=True), args.binary.resolve(strict=True))
     elif args.binary and args.parent:
-        prepare(args.parent.resolve(strict=True), args.binary.resolve(strict=True), args.serde)
+        prepare(args.parent.resolve(strict=True), args.binary.resolve(strict=True), args.serde, args.together)
     else:
         cli.error("provide BINARY with --parent or --apply, or use --report")

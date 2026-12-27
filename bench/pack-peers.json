@@ -1,0 +1,770 @@
+{
+  "control": "9c589869f86a26f2e74c2561353167c7f639caa3479156386843d3a6fbf8a12f",
+  "current": "c73ed9a265b3252ca340724f4a793080bdc3bea557ab3dc6bc3a5f22154da3c9",
+  "runs": [
+    {
+      "host": "Linux-7.2.6-arch2-1-x86_64-with-glibc2.44",
+      "git": "git version 2.55.0",
+      "cargo": "cargo 1.100.0 (3acc79c0c 2026-11-05)",
+      "rustc": "rustc 1.100.0 (0ef1bc386 2026-11-09)",
+      "binary_sha256": "c73ed9a265b3252ca340724f4a793080bdc3bea557ab3dc6bc3a5f22154da3c9",
+      "fixture": "ef1c8a544d8a432e6f24999b8b34bc8a6483894e",
+      "lock_sha256": "a61bc872afa6bee2d28f0011e0c37f297251a8bda067ea99498f5eca32c9e82c",
+      "serde": true,
+      "together": true,
+      "samples": [
+        {
+          "name": "one",
+          "sha256": "d6de04b128dcde262ebf5d42994877692ba792c106f5ecf353b94e34ff865967",
+          "names": 283,
+          "preview": {
+            "candidates": 29,
+            "files": 29,
+            "input_bytes": 73968504,
+            "reused_files": 0,
+            "reused_bytes": 0,
+            "estimated_savings_bytes": 51351552,
+            "unavailable": 0,
+            "error": ""
+          },
+          "apply": {
+            "candidates": 29,
+            "files": 29,
+            "input_bytes": 73968504,
+            "reused_files": 0,
+            "reused_bytes": 0,
+            "estimated_savings_bytes": 51351552,
+            "unavailable": 0,
+            "error": ""
+          },
+          "repeat": {
+            "candidates": 29,
+            "files": 0,
+            "input_bytes": 0,
+            "reused_files": 0,
+            "reused_bytes": 0,
+            "estimated_savings_bytes": 0,
+            "unavailable": 0,
+            "error": ""
+          }
+        },
+        {
+          "name": "two",
+          "sha256": "d101dce4352ce914a540956f8f53f4beb6f396b082e72fafd3af6aee625e616a",
+          "names": 283,
+          "preview": {
+            "candidates": 29,
+            "files": 29,
+            "input_bytes": 73968502,
+            "reused_files": 18,
+            "reused_bytes": 53485458,
+            "estimated_savings_bytes": 67207168,
+            "unavailable": 0,
+            "error": ""
+          },
+          "apply": {
+            "candidates": 29,
+            "files": 29,
+            "input_bytes": 73968502,
+            "reused_files": 18,
+            "reused_bytes": 53485458,
+            "estimated_savings_bytes": 67207168,
+            "unavailable": 0,
+            "error": ""
+          },
+          "repeat": {
+            "candidates": 29,
+            "files": 0,
+            "input_bytes": 0,
+            "reused_files": 0,
+            "reused_bytes": 0,
+            "estimated_savings_bytes": 0,
+            "unavailable": 0,
+            "error": ""
+          }
+        },
+        {
+          "name": "three",
+          "sha256": "da909ad5ef95aeec3a76873ab2e6d2328e4b79dca8ebc5782f4b28cc69f20e8f",
+          "names": 283,
+          "preview": {
+            "candidates": 29,
+            "files": 29,
+            "input_bytes": 73968533,
+            "reused_files": 18,
+            "reused_bytes": 53485458,
+            "estimated_savings_bytes": 67207168,
+            "unavailable": 0,
+            "error": ""
+          },
+          "apply": {
+            "candidates": 29,
+            "files": 29,
+            "input_bytes": 73968533,
+            "reused_files": 18,
+            "reused_bytes": 53485458,
+            "estimated_savings_bytes": 67207168,
+            "unavailable": 0,
+            "error": ""
+          },
+          "repeat": {
+            "candidates": 29,
+            "files": 0,
+            "input_bytes": 0,
+            "reused_files": 0,
+            "reused_bytes": 0,
+            "estimated_savings_bytes": 0,
+            "unavailable": 0,
+            "error": ""
+          }
+        },
+        {
+          "name": "four",
+          "sha256": "2cf1c8a0c00abc417243419685da09bfed4746c1ba57f72f9606d371a7232418",
+          "names": 283,
+          "preview": {
+            "candidates": 29,
+            "files": 29,
+            "input_bytes": 73968520,
+            "reused_files": 18,
+            "reused_bytes": 53485458,
+            "estimated_savings_bytes": 67207168,
+            "unavailable": 0,
+            "error": ""
+          },
+          "apply": {
+            "candidates": 29,
+            "files": 29,
+            "input_bytes": 73968520,
+            "reused_files": 18,
+            "reused_bytes": 53485458,
+            "estimated_savings_bytes": 67207168,
+            "unavailable": 0,
+            "error": ""
+          },
+          "repeat": {
+            "candidates": 29,
+            "files": 0,
+            "input_bytes": 0,
+            "reused_files": 0,
+            "reused_bytes": 0,
+            "estimated_savings_bytes": 0,
+            "unavailable": 0,
+            "error": ""
+          }
+        }
+      ],
+      "before": {
+        "disk_bytes": 335879187,
+        "zstd_bytes": 0
+      },
+      "preview": {
+        "ms": 162.591,
+        "maxrss_kib": 9396,
+        "output_blocks": 0,
+        "version": 1,
+        "complete": true,
+        "apply": false,
+        "candidates": 116,
+        "files": 116,
+        "input_bytes": 295874059,
+        "reused_files": 54,
+        "reused_bytes": 160456374,
+        "estimated_savings_bytes": 252973056,
+        "unavailable": 0
+      },
+      "apply": {
+        "ms": 2562.59,
+        "maxrss_kib": 6296,
+        "output_blocks": 266304,
+        "version": 1,
+        "complete": true,
+        "apply": true,
+        "candidates": 116,
+        "files": 116,
+        "input_bytes": 295874059,
+        "reused_files": 54,
+        "reused_bytes": 160456374,
+        "estimated_savings_bytes": 252973056,
+        "unavailable": 0
+      },
+      "repeat": {
+        "ms": 40.442,
+        "maxrss_kib": 5472,
+        "output_blocks": 0,
+        "version": 1,
+        "complete": true,
+        "apply": false,
+        "candidates": 116,
+        "files": 0,
+        "input_bytes": 0,
+        "reused_files": 0,
+        "reused_bytes": 0,
+        "estimated_savings_bytes": 0,
+        "unavailable": 0
+      },
+      "after": {
+        "disk_bytes": 78650387,
+        "zstd_bytes": 38809600
+      }
+    },
+    {
+      "host": "Linux-7.2.6-arch2-1-x86_64-with-glibc2.44",
+      "git": "git version 2.55.0",
+      "cargo": "cargo 1.100.0 (3acc79c0c 2026-11-05)",
+      "rustc": "rustc 1.100.0 (0ef1bc386 2026-11-09)",
+      "binary_sha256": "9c589869f86a26f2e74c2561353167c7f639caa3479156386843d3a6fbf8a12f",
+      "fixture": "ef1c8a544d8a432e6f24999b8b34bc8a6483894e",
+      "lock_sha256": "a61bc872afa6bee2d28f0011e0c37f297251a8bda067ea99498f5eca32c9e82c",
+      "serde": true,
+      "together": true,
+      "samples": [
+        {
+          "name": "one",
+          "sha256": "f2c0426652df0845bf82e9307dbe992db81fa005e834fb5cc6c429b9a5382b9e",
+          "names": 283,
+          "preview": {
+            "candidates": 29,
+            "files": 29,
+            "input_bytes": 73968505,
+            "estimated_savings_bytes": 51351552,
+            "unavailable": 0,
+            "error": ""
+          },
+          "apply": {
+            "candidates": 29,
+            "files": 29,
+            "input_bytes": 73968505,
+            "estimated_savings_bytes": 51351552,
+            "unavailable": 0,
+            "error": ""
+          },
+          "repeat": {
+            "candidates": 29,
+            "files": 0,
+            "input_bytes": 0,
+            "estimated_savings_bytes": 0,
+            "unavailable": 0,
+            "error": ""
+          }
+        },
+        {
+          "name": "two",
+          "sha256": "ddbdd7df2384be86bb3c3eb6ba849bf169a0798563c22e0f72d223b7a958fadf",
+          "names": 283,
+          "preview": {
+            "candidates": 29,
+            "files": 29,
+            "input_bytes": 73968504,
+            "estimated_savings_bytes": 51351552,
+            "unavailable": 0,
+            "error": ""
+          },
+          "apply": {
+            "candidates": 29,
+            "files": 29,
+            "input_bytes": 73968504,
+            "estimated_savings_bytes": 51351552,
+            "unavailable": 0,
+            "error": ""
+          },
+          "repeat": {
+            "candidates": 29,
+            "files": 0,
+            "input_bytes": 0,
+            "estimated_savings_bytes": 0,
+            "unavailable": 0,
+            "error": ""
+          }
+        },
+        {
+          "name": "three",
+          "sha256": "c12bb180032c6ebaff73fddcb454942a6ec4198fe1f0fa02187ff48c9d3e4df2",
+          "names": 283,
+          "preview": {
+            "candidates": 29,
+            "files": 29,
+            "input_bytes": 73968537,
+            "estimated_savings_bytes": 51351552,
+            "unavailable": 0,
+            "error": ""
+          },
+          "apply": {
+            "candidates": 29,
+            "files": 29,
+            "input_bytes": 73968537,
+            "estimated_savings_bytes": 51351552,
+            "unavailable": 0,
+            "error": ""
+          },
+          "repeat": {
+            "candidates": 29,
+            "files": 0,
+            "input_bytes": 0,
+            "estimated_savings_bytes": 0,
+            "unavailable": 0,
+            "error": ""
+          }
+        },
+        {
+          "name": "four",
+          "sha256": "0fb4a2037862c9f1d5dbf799abcdc8ed75a4dcc5d1f3886e20eb2ca65729c6c9",
+          "names": 283,
+          "preview": {
+            "candidates": 29,
+            "files": 29,
+            "input_bytes": 73968526,
+            "estimated_savings_bytes": 51351552,
+            "unavailable": 0,
+            "error": ""
+          },
+          "apply": {
+            "candidates": 29,
+            "files": 29,
+            "input_bytes": 73968526,
+            "estimated_savings_bytes": 51351552,
+            "unavailable": 0,
+            "error": ""
+          },
+          "repeat": {
+            "candidates": 29,
+            "files": 0,
+            "input_bytes": 0,
+            "estimated_savings_bytes": 0,
+            "unavailable": 0,
+            "error": ""
+          }
+        }
+      ],
+      "before": {
+        "disk_bytes": 335879187,
+        "zstd_bytes": 0
+      },
+      "preview": {
+        "ms": 264.49,
+        "maxrss_kib": 8980,
+        "output_blocks": 0,
+        "version": 1,
+        "complete": true,
+        "apply": false,
+        "candidates": 116,
+        "files": 116,
+        "input_bytes": 295874072,
+        "estimated_savings_bytes": 205406208,
+        "unavailable": 0
+      },
+      "apply": {
+        "ms": 7095.873,
+        "maxrss_kib": 5024,
+        "output_blocks": 580512,
+        "version": 1,
+        "complete": true,
+        "apply": true,
+        "candidates": 116,
+        "files": 116,
+        "input_bytes": 295874072,
+        "estimated_savings_bytes": 205406208,
+        "unavailable": 0
+      },
+      "repeat": {
+        "ms": 39.681,
+        "maxrss_kib": 4888,
+        "output_blocks": 0,
+        "version": 1,
+        "complete": true,
+        "apply": false,
+        "candidates": 116,
+        "files": 0,
+        "input_bytes": 0,
+        "estimated_savings_bytes": 0,
+        "unavailable": 0
+      },
+      "after": {
+        "disk_bytes": 120069139,
+        "zstd_bytes": 80216064
+      }
+    },
+    {
+      "host": "Linux-7.2.6-arch2-1-x86_64-with-glibc2.44",
+      "git": "git version 2.55.0",
+      "cargo": "cargo 1.100.0 (3acc79c0c 2026-11-05)",
+      "rustc": "rustc 1.100.0 (0ef1bc386 2026-11-09)",
+      "binary_sha256": "9c589869f86a26f2e74c2561353167c7f639caa3479156386843d3a6fbf8a12f",
+      "fixture": "ef1c8a544d8a432e6f24999b8b34bc8a6483894e",
+      "lock_sha256": "a61bc872afa6bee2d28f0011e0c37f297251a8bda067ea99498f5eca32c9e82c",
+      "serde": true,
+      "together": true,
+      "samples": [
+        {
+          "name": "one",
+          "sha256": "0d59a18e5a1d618010671b2ba632b1a161cc3d269ec20ce5d0ae3ab6d050fb09",
+          "names": 283,
+          "preview": {
+            "candidates": 29,
+            "files": 29,
+            "input_bytes": 73968504,
+            "estimated_savings_bytes": 51351552,
+            "unavailable": 0,
+            "error": ""
+          },
+          "apply": {
+            "candidates": 29,
+            "files": 29,
+            "input_bytes": 73968504,
+            "estimated_savings_bytes": 51351552,
+            "unavailable": 0,
+            "error": ""
+          },
+          "repeat": {
+            "candidates": 29,
+            "files": 0,
+            "input_bytes": 0,
+            "estimated_savings_bytes": 0,
+            "unavailable": 0,
+            "error": ""
+          }
+        },
+        {
+          "name": "two",
+          "sha256": "c67df626c35c7927358921ac3df4772961a9a597eda356a18d1b961dc682f71c",
+          "names": 283,
+          "preview": {
+            "candidates": 29,
+            "files": 29,
+            "input_bytes": 73968503,
+            "estimated_savings_bytes": 51351552,
+            "unavailable": 0,
+            "error": ""
+          },
+          "apply": {
+            "candidates": 29,
+            "files": 29,
+            "input_bytes": 73968503,
+            "estimated_savings_bytes": 51351552,
+            "unavailable": 0,
+            "error": ""
+          },
+          "repeat": {
+            "candidates": 29,
+            "files": 0,
+            "input_bytes": 0,
+            "estimated_savings_bytes": 0,
+            "unavailable": 0,
+            "error": ""
+          }
+        },
+        {
+          "name": "three",
+          "sha256": "eed1d7470751fcd8ef923da8578411ca907a081ba339b8903204b16da2a066d1",
+          "names": 283,
+          "preview": {
+            "candidates": 29,
+            "files": 29,
+            "input_bytes": 73968539,
+            "estimated_savings_bytes": 51351552,
+            "unavailable": 0,
+            "error": ""
+          },
+          "apply": {
+            "candidates": 29,
+            "files": 29,
+            "input_bytes": 73968539,
+            "estimated_savings_bytes": 51351552,
+            "unavailable": 0,
+            "error": ""
+          },
+          "repeat": {
+            "candidates": 29,
+            "files": 0,
+            "input_bytes": 0,
+            "estimated_savings_bytes": 0,
+            "unavailable": 0,
+            "error": ""
+          }
+        },
+        {
+          "name": "four",
+          "sha256": "7f9924036229a9aeb4de2fdc265ab6a75a0e41424d10fe0b1591bc903e3d6146",
+          "names": 283,
+          "preview": {
+            "candidates": 29,
+            "files": 29,
+            "input_bytes": 73968526,
+            "estimated_savings_bytes": 51351552,
+            "unavailable": 0,
+            "error": ""
+          },
+          "apply": {
+            "candidates": 29,
+            "files": 29,
+            "input_bytes": 73968526,
+            "estimated_savings_bytes": 51351552,
+            "unavailable": 0,
+            "error": ""
+          },
+          "repeat": {
+            "candidates": 29,
+            "files": 0,
+            "input_bytes": 0,
+            "estimated_savings_bytes": 0,
+            "unavailable": 0,
+            "error": ""
+          }
+        }
+      ],
+      "before": {
+        "disk_bytes": 335887379,
+        "zstd_bytes": 0
+      },
+      "preview": {
+        "ms": 316.302,
+        "maxrss_kib": 6920,
+        "output_blocks": 0,
+        "version": 1,
+        "complete": true,
+        "apply": false,
+        "candidates": 116,
+        "files": 116,
+        "input_bytes": 295874072,
+        "estimated_savings_bytes": 205406208,
+        "unavailable": 0
+      },
+      "apply": {
+        "ms": 9409.684,
+        "maxrss_kib": 5040,
+        "output_blocks": 582752,
+        "version": 1,
+        "complete": true,
+        "apply": true,
+        "candidates": 116,
+        "files": 116,
+        "input_bytes": 295874072,
+        "estimated_savings_bytes": 205406208,
+        "unavailable": 0
+      },
+      "repeat": {
+        "ms": 40.63,
+        "maxrss_kib": 4812,
+        "output_blocks": 0,
+        "version": 1,
+        "complete": true,
+        "apply": false,
+        "candidates": 116,
+        "files": 0,
+        "input_bytes": 0,
+        "estimated_savings_bytes": 0,
+        "unavailable": 0
+      },
+      "after": {
+        "disk_bytes": 120069139,
+        "zstd_bytes": 80216064
+      }
+    },
+    {
+      "host": "Linux-7.2.6-arch2-1-x86_64-with-glibc2.44",
+      "git": "git version 2.55.0",
+      "cargo": "cargo 1.100.0 (3acc79c0c 2026-11-05)",
+      "rustc": "rustc 1.100.0 (0ef1bc386 2026-11-09)",
+      "binary_sha256": "c73ed9a265b3252ca340724f4a793080bdc3bea557ab3dc6bc3a5f22154da3c9",
+      "fixture": "ef1c8a544d8a432e6f24999b8b34bc8a6483894e",
+      "lock_sha256": "a61bc872afa6bee2d28f0011e0c37f297251a8bda067ea99498f5eca32c9e82c",
+      "serde": true,
+      "together": true,
+      "samples": [
+        {
+          "name": "one",
+          "sha256": "2af955f234f427fceba410494722244075d38ab53981e6c22688e25b43329994",
+          "names": 283,
+          "preview": {
+            "candidates": 29,
+            "files": 29,
+            "input_bytes": 73968499,
+            "reused_files": 0,
+            "reused_bytes": 0,
+            "estimated_savings_bytes": 51351552,
+            "unavailable": 0,
+            "error": ""
+          },
+          "apply": {
+            "candidates": 29,
+            "files": 29,
+            "input_bytes": 73968499,
+            "reused_files": 0,
+            "reused_bytes": 0,
+            "estimated_savings_bytes": 51351552,
+            "unavailable": 0,
+            "error": ""
+          },
+          "repeat": {
+            "candidates": 29,
+            "files": 0,
+            "input_bytes": 0,
+            "reused_files": 0,
+            "reused_bytes": 0,
+            "estimated_savings_bytes": 0,
+            "unavailable": 0,
+            "error": ""
+          }
+        },
+        {
+          "name": "two",
+          "sha256": "ccba64f9ef7031926908ad64a69136309594338fb946d02521be42d08dbb0218",
+          "names": 283,
+          "preview": {
+            "candidates": 29,
+            "files": 29,
+            "input_bytes": 73968505,
+            "reused_files": 18,
+            "reused_bytes": 53485458,
+            "estimated_savings_bytes": 67207168,
+            "unavailable": 0,
+            "error": ""
+          },
+          "apply": {
+            "candidates": 29,
+            "files": 29,
+            "input_bytes": 73968505,
+            "reused_files": 18,
+            "reused_bytes": 53485458,
+            "estimated_savings_bytes": 67207168,
+            "unavailable": 0,
+            "error": ""
+          },
+          "repeat": {
+            "candidates": 29,
+            "files": 0,
+            "input_bytes": 0,
+            "reused_files": 0,
+            "reused_bytes": 0,
+            "estimated_savings_bytes": 0,
+            "unavailable": 0,
+            "error": ""
+          }
+        },
+        {
+          "name": "three",
+          "sha256": "a2c23513a1c84ed378a1a8aaa4e5eddf18e1abc2d5fb2f9ebce243ecc20fc8e5",
+          "names": 283,
+          "preview": {
+            "candidates": 29,
+            "files": 29,
+            "input_bytes": 73968537,
+            "reused_files": 18,
+            "reused_bytes": 53485458,
+            "estimated_savings_bytes": 67207168,
+            "unavailable": 0,
+            "error": ""
+          },
+          "apply": {
+            "candidates": 29,
+            "files": 29,
+            "input_bytes": 73968537,
+            "reused_files": 18,
+            "reused_bytes": 53485458,
+            "estimated_savings_bytes": 67207168,
+            "unavailable": 0,
+            "error": ""
+          },
+          "repeat": {
+            "candidates": 29,
+            "files": 0,
+            "input_bytes": 0,
+            "reused_files": 0,
+            "reused_bytes": 0,
+            "estimated_savings_bytes": 0,
+            "unavailable": 0,
+            "error": ""
+          }
+        },
+        {
+          "name": "four",
+          "sha256": "e2773758476dd306698191c2c4ff67bcb430128cb9c23bd719afae471b74aace",
+          "names": 283,
+          "preview": {
+            "candidates": 29,
+            "files": 29,
+            "input_bytes": 73968523,
+            "reused_files": 18,
+            "reused_bytes": 53485458,
+            "estimated_savings_bytes": 67207168,
+            "unavailable": 0,
+            "error": ""
+          },
+          "apply": {
+            "candidates": 29,
+            "files": 29,
+            "input_bytes": 73968523,
+            "reused_files": 18,
+            "reused_bytes": 53485458,
+            "estimated_savings_bytes": 67207168,
+            "unavailable": 0,
+            "error": ""
+          },
+          "repeat": {
+            "candidates": 29,
+            "files": 0,
+            "input_bytes": 0,
+            "reused_files": 0,
+            "reused_bytes": 0,
+            "estimated_savings_bytes": 0,
+            "unavailable": 0,
+            "error": ""
+          }
+        }
+      ],
+      "before": {
+        "disk_bytes": 335879187,
+        "zstd_bytes": 0
+      },
+      "preview": {
+        "ms": 214.279,
+        "maxrss_kib": 5948,
+        "output_blocks": 0,
+        "version": 1,
+        "complete": true,
+        "apply": false,
+        "candidates": 116,
+        "files": 116,
+        "input_bytes": 295874064,
+        "reused_files": 54,
+        "reused_bytes": 160456374,
+        "estimated_savings_bytes": 252973056,
+        "unavailable": 0
+      },
+      "apply": {
+        "ms": 3602.49,
+        "maxrss_kib": 7476,
+        "output_blocks": 267136,
+        "version": 1,
+        "complete": true,
+        "apply": true,
+        "candidates": 116,
+        "files": 116,
+        "input_bytes": 295874064,
+        "reused_files": 54,
+        "reused_bytes": 160456374,
+        "estimated_savings_bytes": 252973056,
+        "unavailable": 0
+      },
+      "repeat": {
+        "ms": 39.304,
+        "maxrss_kib": 4948,
+        "output_blocks": 0,
+        "version": 1,
+        "complete": true,
+        "apply": false,
+        "candidates": 116,
+        "files": 0,
+        "input_bytes": 0,
+        "reused_files": 0,
+        "reused_bytes": 0,
+        "estimated_savings_bytes": 0,
+        "unavailable": 0
+      },
+      "after": {
+        "disk_bytes": 78650387,
+        "zstd_bytes": 38809600
+      }
+    }
+  ]
+}

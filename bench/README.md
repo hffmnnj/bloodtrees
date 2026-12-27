@@ -223,6 +223,17 @@ btree space --under /var/tmp --include-ignored --json > estimate.json
 
 The version 1 JSON object reports `complete`, `matched_bytes`, `worktrees` (the selected count), `scopes` and `repositories`. Each repository includes its primary and an array of worktrees. Each worktree includes a path, matched bytes and scope results. Each scope reports `name`, `matched_bytes`, `candidates` and `unavailable`. `error` on a repository or worktree explains a skipped scan. Check **both** the exit code and `complete` before using the totals. Bad arguments can fail before producing JSON.
 
+### Compare two storage plans
+
+```sh
+btree space --include-ignored --from-primary --zstd --json > plans.json
+jq 'select(.complete) | {share: .pool.matched_bytes, combined: .estimated_savings_bytes}' plans.json
+```
+
+With `--zstd`, the version 1 response wraps the ordinary report in `pool` and includes a `compression` preview. The outer `estimated_savings_bytes` adds only the `tracked` and `node_modules` matches to the compression estimate. It **replaces** the `target` and `build` matches. Either plan can win. `--from-primary` affects pooling, never compression.
+
+The [combined survey test](../tests/space_zstd.py) compares both parts against separate previews in two repositories. It checks the worktree filter, duplicate scope, missing directories and the no-write contract. For the ordinary [chart renderer](../art/space.d), pass `jq .pool plans.json` as input.
+
 This is a live scan, not a snapshot. It does not flush pending writes, prune stale entries or run a build. A file can change or disappear between enumeration and comparison. Inline data, hard links, shared or compressed destination mappings and metadata are outside this estimate. Snapshots can keep even a matched extent allocated.
 
 Run `TMPDIR=/path/on/btrfs python3 tests/space.py ./bloodtrees`. This [test](../tests/space.py) compares the report with all four explicit previews, checks that data, inodes, timestamps, indexes and extents haven't changed, then applies only to a disposable fixture. Its predicted 11 MiB matches the measured reduction in the union of file extents including donors. A second survey finds zero remaining matches.
@@ -406,6 +417,40 @@ for tree in one two three four; do
   sudo compsize -xb "$root/$tree/target" > "$root/$tree-after.txt"
 done
 python3 -B bench/pack.py --report "$root" > local-pack.json
+```
+
+### Share compressed builds
+
+[Four runs](pack-peers.json) · [Harness](pack.py) · [Compression only](https://github.com/hffmnnj/bloodtrees/tree/3ea545b9a1865c5441c9a439a44d9b3339a90fcb) · [Compression with sharing](https://github.com/hffmnnj/bloodtrees/tree/1b9ce928e7687b6a5995f95f39ec12a679807c40) · [Isolation test](../tests/pack_peers.py)
+
+![The same workload used 320.32 MiB before, 114.51 MiB with compression alone, and 75.01 MiB with compression and sharing.](../art/peers.svg)
+
+Each run uses four fresh linked checkouts of the project above. We pass all four `target/` directories to **one** `compsize -xb` invocation before compaction and one afterward. Summing four separate reports would count shared extents more than once. Each run checks all 1,132 files, Git indexes, edits and executable results after preview, apply and repeat preview.
+
+| Mean of two runs per version | Compression only | Compression + sharing |
+| --- | ---: | ---: |
+| Before | 320.32 MiB | 320.32 MiB |
+| After | 114.51 MiB | **75.01 MiB** |
+| Estimated reduction | 195.89 MiB | 241.25 MiB |
+| Measured reduction | 64.3% | **76.6%** |
+| Preview | 290 ms | 188 ms |
+| Apply | 8.25 s | 3.08 s |
+| Apply peak RSS | 5,032 KiB | 6,886 KiB |
+| Apply output blocks | 581,632 | 266,720 |
+
+Order: new, previous, previous, new. Both new runs reused **54 of 116 files**, or 160,456,374 logical bytes. All repeat previews returned zero; all previews wrote zero output blocks. The new version used more peak memory. These timings are from a shared machine doing other work and varied widely: 2.56–3.60 s for the new apply, 7.10–9.41 s for the previous one. Output blocks are Linux process accounting, not physical disk usage.
+
+Size and fingerprint only select candidates. Before counting an exact match, Bloodtrees compares the entire file. During apply, only successfully compressed files can supply blocks. The kernel compares again before each remap. Different repositories, `target/` and `build/` have separate sets of donors. A later write remains private to its checkout. In JSON, `reused_bytes` is the logical size of duplicates, **already included** in `input_bytes`. Neither field measures the extra savings over compression alone.
+
+Replay one run in Bash with the same prerequisites as above. Use `--together` only at creation. To compare versions, repeat with each executable and a fresh fixture.
+
+```bash
+root=$(python3 -B bench/pack.py ./bloodtrees --parent /path/on/btrfs --serde --together) || exit 1
+targets=("$root"/{one,two,three,four}/target)
+sudo compsize -xb "${targets[@]}" > "$root/combined-before.txt"
+python3 -B bench/pack.py ./bloodtrees --apply "$root" || exit 1
+sudo compsize -xb "${targets[@]}" > "$root/combined-after.txt"
+python3 -B bench/pack.py --report "$root" > local-combined.json
 ```
 
 ## Unchanged builds and cleanup
@@ -639,4 +684,5 @@ Run these from the repository root. The cover and replay use Instrument Serif Re
 - `ldc2 -run art/builds.d` checks four rounds for each Cargo setting and draws [build directory sizes](../art/builds.svg) using a separate baseline for each project.
 - `ldc2 -run art/field.d` draws the [field test](../art/field.svg) and [tuned Git comparison](../art/parallel.svg) from the eight Btrfs races.
 - `ldc2 -run art/packing.d` draws the [before and after](../art/packing.svg) from the four existing Cargo build directories.
+- `ldc2 -run art/peers.d` compares the [combined size](../art/peers.svg) of four builds in each of four runs.
 - `ldc2 -run art/repeat.d` draws the [two-run comparison](../art/repeat.svg). Its bars show (fastest rival time − btree time) / fastest rival time.

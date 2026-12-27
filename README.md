@@ -74,12 +74,15 @@ On Linux Btrfs, run `btree space` from a primary or linked checkout. It compares
 btree space                              # tracked files
 btree space --include-ignored            # also node_modules, target and build
 btree space --include-ignored --from-primary  # use the primary's ignored files as donors too
+btree space --include-ignored --zstd     # compare sharing alone with compressing builds
 btree space --repo ~/src/api --repo ~/src/web --under /var/tmp --json
 ```
 
 `--under` filters **where the worktrees live**, not which files to check inside them. Repeat it to include multiple locations. Bloodtrees asks each repository for its worktrees rather than searching a shared temporary directory.
 
-The estimate counts matching private allocations, not guaranteed free space. If a registration is stale or a comparison fails, the report flags the partial result and exits nonzero. [How the report works](bench/README.md#estimate-savings)
+`--zstd` shows **two alternatives**. Both share tracked files and dependencies. One shares matching build blocks; the other compresses build files and shares exact duplicates. Compare the totals, don't add them.
+
+These are estimates, not guaranteed free space. If a registration is stale or a comparison fails, the report flags the partial result and exits nonzero. [How the report works](bench/README.md#estimate-savings)
 
 **Already shared?** On a [repeat scan of 6,144 build outputs](bench/README.md#repeat-scans), `btree space --include-ignored` took **116 ms instead of 233 ms**. When 192 files in the last checkout got a private block again, Bloodtrees read those 192 files there instead of all 1,536.
 
@@ -131,9 +134,9 @@ Pause builds and installs before adding `--apply`. Ignored-file pooling starts a
 
 ### Compress existing builds
 
-Even a unique file can take less space. In [four Cargo builds](bench/README.md#compress-existing-builds), `btree compact --zstd` reduced the median `target/` directory from **80.08 to 28.63 MiB**. The same 283 files kept their bytes, inodes, permissions and timestamps. No rebuild needed.
+Four worktrees built the same Rust project. They used **320.32 MiB** after an edit and rebuild. Compression alone took that to **114.51 MiB**. Sharing the compressed copies of 54 duplicates took it to **75.01 MiB**. All 1,132 files kept their contents, inodes, permissions and timestamps. [Measurements and replay](bench/README.md#share-compressed-builds)
 
-![Disk usage fell by 64.2% on Linux Btrfs. The height of the wood grain at each end represents the median size on disk.](art/packing.svg)
+![Disk usage on Linux Btrfs: compressing and sharing the four Cargo output directories reduced stored data by 76.6%.](art/peers.svg)
 
 ```sh
 # From the primary checkout, with builds stopped
@@ -141,16 +144,20 @@ btree compact --zstd ../review ../feature           # read-only estimate
 btree compact --zstd ../review ../feature --apply   # compress existing outputs
 ```
 
-This scans ignored, untracked `target/` and `build/` files in the named linked worktrees. **Don't add this estimate to the pool estimate for the same files.** You can combine it with tracked-file and dependency savings.
+Name the worktrees together so Bloodtrees can share identical files between them. It only considers ignored, untracked `target/` and `build/` outputs, keeping the two categories separate. The primary checkout never supplies compressed files.
 
 <details>
 <summary>What changes on disk?</summary>
 
-Bloodtrees compresses an unnamed copy-on-write clone, not the original. Btrfs compares every byte before sharing the compressed blocks back. Directory settings stay unchanged. Use `add --zstd` or `run --zstd` for future writes.
+Bloodtrees compresses an unnamed copy-on-write clone, not the original. If a file matches a previously compressed output in this pass, it reuses those blocks instead of making another clone. Btrfs compares every byte before remapping. Directory settings stay unchanged. Use `add --zstd` or `run --zstd` for future writes.
 
 Requires Linux Btrfs with 4 KiB blocks, `openat2`, unnamed temporary files and `libzstd.so.1`. Files must be private, uncompressed, fully allocated, writable by their owner and between 128 KiB and 1 GiB. Hard links, symlinks, `node_modules`, `.lock` and `.part.bin` files are excluded.
 
-`--apply` stages one file at a time and checks for more than twice that file's size in available space. The estimate isn't a guarantee. On interruption, completed ranges stay compressed. Run the preview again; partially compressed files are skipped.
+`--apply` stages one file at a time and checks for more than twice that file's size in available space before making a clone. The estimate isn't a guarantee. On interruption, completed ranges stay compressed. Run the preview again; partially compressed files are skipped.
+
+Even a single checkout can benefit. In [four individual runs](bench/README.md#compress-existing-builds), the median `target/` went from 80.08 to 28.63 MiB.
+
+![Before and after compressing one Cargo build directory, a median reduction of 64.2%.](art/packing.svg)
 
 </details>
 
