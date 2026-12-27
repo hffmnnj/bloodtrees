@@ -1,0 +1,18 @@
+{
+  "name": "bloodtrees",
+  "version": "0.1.0",
+  "description": "Copy-on-write Git worktrees for parallel development. Share disk blocks, not edits.",
+  "license": "MIT",
+  "repository": "github:hffmnnj/bloodtrees",
+  "homepage": "https://github.com/hffmnnj/bloodtrees#readme",
+  "keywords": ["git", "git-worktree", "worktrees", "copy-on-write", "reflink", "btrfs", "cli"],
+  "bin": {
+    "bloodtrees": "cli.cjs",
+    "btree": "cli.cjs"
+  },
+  "files": ["cli.cjs", "linux-x64", "macos-arm64", "windows-x64.exe", "NOTICES.txt"],
+  "os": ["linux", "darwin", "win32"],
+  "cpu": ["x64", "arm64"],
+  "engines": { "node": ">=18" },
+  "publishConfig": { "access": "public" }
+}
