@@ -497,6 +497,7 @@ static int pool_open(const char *path, int write_access, struct stat *st) {
 enum { pool_block = 4096 };
 
 struct donor {
+    const char *path;
     int fd;
     struct stat st;
 };
@@ -524,7 +525,13 @@ static int64_t pool_extent(struct donor donors[2], int dst, const struct stat *s
         int pick[blocks];
         for (size_t i = 0; i < left; i++) pick[i] = -1;
         for (int i = 0; i < 2 && left; i++) {
-            const struct donor *d = &donors[i];
+            // Inline, pending and shared extents don't need a donor at
+            // all. Open the second only if the first leaves a gap.
+            struct donor *d = &donors[i];
+            if (d->path) {
+                d->fd = pool_open(d->path, 0, &d->st);
+                d->path = NULL;
+            }
             if (d->fd < 0 || d->st.st_dev != st->st_dev || d->st.st_ino == st->st_ino ||
                 d->st.st_size <= pos) continue;
             size_t have = d->st.st_size - pos < (off_t)n ? (size_t)(d->st.st_size - pos) : n;
@@ -540,6 +547,7 @@ static int64_t pool_extent(struct donor donors[2], int dst, const struct stat *s
                 }
             }
         }
+        if (donors[0].fd < 0 && donors[1].fd < 0) return -1;
         for (size_t j = 0; j < n; j += pool_block) {
             off_t at = pos + (off_t)j;
             if (pick[j / pool_block] == donor && at - run < 16 * 1024 * 1024) continue;
@@ -935,15 +943,11 @@ int64_t bt_pool(const char *primary, const char *peer, const char *to,
     int64_t total = -1;
     if (inode && st.st_dev == dev && st.st_ino == inode && !fstatfs(dst, &fs) &&
         fs.f_type == BTRFS_SUPER_MAGIC && fs.f_bsize == pool_block) {
-        struct donor donors[2];
-        donors[0].fd = pool_open(primary, 0, &donors[0].st);
-        donors[1].fd = pool_open(peer, 0, &donors[1].st);
-        if (donors[0].fd >= 0 || donors[1].fd >= 0) {
-            total = pool_private(donors, dst, &st, apply);
-            if (fstat(dst, &after) || after.st_nlink != 1 || after.st_size != st.st_size ||
-                after.st_mtim.tv_sec != st.st_mtim.tv_sec ||
-                after.st_mtim.tv_nsec != st.st_mtim.tv_nsec) total = -1;
-        }
+        struct donor donors[2] = { { .path = primary, .fd = -1 }, { .path = peer, .fd = -1 } };
+        total = pool_private(donors, dst, &st, apply);
+        if (fstat(dst, &after) || after.st_nlink != 1 || after.st_size != st.st_size ||
+            after.st_mtim.tv_sec != st.st_mtim.tv_sec ||
+            after.st_mtim.tv_nsec != st.st_mtim.tv_nsec) total = -1;
         for (int i = 0; i < 2; i++) if (donors[i].fd >= 0) close(donors[i].fd);
     }
     close(dst);

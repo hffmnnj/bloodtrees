@@ -70,15 +70,61 @@ priv fn pool_batch(files: Vec<PoolFile>, apply: bool, mut result: Sharing)
     }
 }
 
-priv fn pool_index(path: str) -> Vec<Entry> needs { std.sys.Process } fails { Problem, std.sys.IoError } {
-    let entries: Vec<Entry> = []
-    // A collapsed directory has no working files to compare. Let Git
-    // report its single skip-worktree entry instead of expanding it.
-    let rows = git(path, ["--no-optional-locks", "-c", "core.fsmonitor=false", "ls-files", "-stz", "--sparse"])?.split("\0")
-    for row in rows {
-        if parse_entry(row, false) is .Some(e) { entries.push(e) }
+priv struct Tracked {
+    path: str
+    oid: str
+    dev: u64
+    inode: u64
+}
+
+// The index may name far more files than are on disk. Inspect a packet
+// at a time, retaining only potential donors and their file identities.
+priv fn collect_tracked(path: str, packet: str, mut listing: Listing)
+    needs { Extents } fails { Problem } {
+    listing.retained += packet.len()
+    if listing.retained > 134217728 { fail Problem { message: "Git output exceeded 128 MiB" } }
+    let stats: [u64; 2048] = [0; 2048]
+    let at: u64 = 0
+    while at < packet.len() {
+        let batch: Vec<Entry> = []
+        let names = std.bytes.Bytes.new()
+        while batch.len() < 512 && at < packet.len() {
+            let end = std.bytes.find_byte(packet, at, packet.len(), 0)
+            if end == at || end - at > 65536 || end == packet.len() { fail Problem { message: "invalid git ls-files record" } }
+            let row = packet[at..end].clone()
+            at = end + 1
+            let .Some(e) = parse_entry(row, false) else { continue }
+            if path.len() + e.path.len() + 1 >= 4096 { continue }
+            stats[4 * batch.len()] = 1
+            names.push_str(e.path)
+            names.push_byte(0)
+            batch.push(move e)
+        }
+        if batch.is_empty() { continue }
+        provide { std.mem.Arena } {
+            let root = std.ffi.CStr.from_str(path) catch { std.Malformed { .. } => fail Problem { message: "invalid worktree path" } }
+            // A missing path has a zero size. A redirected parent, an
+            // unreadable directory or a failed walk invalidates the scan.
+            if Extents.file_stats(root, names.view_of(), mut stats[0..4 * batch.len()]) != 1 {
+                fail Problem { message: "cannot safely inspect tracked entries in $path" }
+            }
+        }
+        for i in 0..batch.len() {
+            let e = batch[i]
+            let dev = stats[4 * i + 1]
+            let inode = stats[4 * i + 2]
+            if stats[4 * i] == 0 || inode == 0 || stats[4 * i + 3] != 1 { continue }
+            listing.tracked.push(Tracked { path: e.path.clone(), oid: e.oid.clone(), dev, inode })
+        }
     }
-    entries
+}
+
+priv fn pool_index(path: str) -> Vec<Tracked> needs { std.sys.Process, Extents } fails { Problem, std.sys.IoError } {
+    let args: Vec<str> = ["--no-optional-locks", "-c", "core.fsmonitor=false", "ls-files", "-stz", "--sparse"]
+    let listing = Listing {}
+    let pairs = PackPairs {}
+    read_listing(path, args, [], 0, mut pairs, mut listing)?
+    listing.tracked
 }
 
 priv struct Donors {
@@ -258,6 +304,7 @@ priv fn pool_paths(path: str, scopes: Vec<str>) -> Vec<Vec<InstalledFile>>
 
 priv struct Listing {
     groups: Vec<Vec<InstalledFile>> = []
+    tracked: Vec<Tracked> = []
     retained: u64 = 0
 }
 
@@ -316,6 +363,14 @@ priv fn pool_entries(path: str, scopes: Vec<str>, minimum: u64, mut pairs: PackP
                           "-z", "--others", "--ignored", "--exclude-standard", "--"]
     let listing = Listing {}
     for scope in scopes { args.push(":(glob)**/$scope/**"); listing.groups.push([]) }
+    read_listing(path, args, scopes, minimum, mut pairs, mut listing)?
+    listing.groups
+}
+
+// An empty scope list selects tracked records, never an ignored group.
+// Do not expose any candidate to the pool until Git exits successfully.
+priv fn read_listing(path: str, args: Vec<str>, scopes: Vec<str>, minimum: u64, mut pairs: PackPairs, mut listing: Listing)
+    needs { std.sys.Process, Extents } fails { Problem, std.sys.IoError } {
     let child = git_reader(path, args)?
     {
         errdefer child.abort()
@@ -325,7 +380,8 @@ priv fn pool_entries(path: str, scopes: Vec<str>, minimum: u64, mut pairs: PackP
                 let packet = std.text.from_utf8_slice(buf.view_range(0, last + 1)) catch {
                     std.Malformed { .. } => fail Problem { message: "expected UTF-8 paths from git ls-files" }
                 }
-                collect_listing(path, packet, scopes, minimum, mut pairs, mut listing)?
+                if scopes.is_empty() { collect_tracked(path, packet, mut listing)? }
+                else { collect_listing(path, packet, scopes, minimum, mut pairs, mut listing)? }
                 buf.consume(last + 1)
             }
             if buf.len() > 65536 { fail Problem { message: "oversized git ls-files record" } }
@@ -339,7 +395,6 @@ priv fn pool_entries(path: str, scopes: Vec<str>, minimum: u64, mut pairs: PackP
         .Signal(number) => fail Problem { message: "git ls-files stopped by signal $number" },
         .Unknown => fail Problem { message: "unknown git ls-files exit status" },
     }
-    listing.groups
 }
 
 priv fn library_key(st: InstalledFile) -> str {
@@ -430,20 +485,16 @@ priv fn pool_ignored(path: str, rows: Vec<InstalledFile>, scope: str, mut source
 
 // An OID only selects a possible donor. A dirty or staged file can
 // disagree with it, so compare real blocks and let the kernel verify
-// them again. Finish a checkout before adding it to the donor table.
+// them again. A path with no donor can seed identical blobs immediately:
+// it is not a target. Publish all other donors only after the scan.
 priv fn pool_tree(base: str, path: str, names: Set<str>, originals: Map<str, str>,
                   mut donors: Donors, apply: bool) -> Sharing
     needs { Shell, Extents, std.tasks.Tasks } fails { Problem, std.sys.IoError } {
     let entries = pool_index(path)?
     let files: Vec<PoolFile> = []
     let result = Sharing {}
-    let available: Vec<u64> = []
-    for i in 0..entries.len() {
-        let e = entries[i]
+    for e in entries {
         let dest = std.path.join(path, e.path)
-        let st = std.sys.Fs.stat(dest) catch { std.sys.IoError { .. } => continue }
-        if st.kind != .File || st.len == 0 || st.nlink != 1 || st.inode == 0 { continue }
-        available.push(i)
         let primary = if names.contains(e.path) { std.path.join(base, e.path) } else { "" }
         // Keep a sibling even when the primary index names the same
         // blob. The primary's actual bytes could have local edits.
@@ -452,16 +503,18 @@ priv fn pool_tree(base: str, path: str, names: Set<str>, originals: Map<str, str
         // Independent branches can still have matching blocks in a
         // file that never existed in the primary checkout.
         if peer.is_empty() { peer = donors.by_path.get(e.path) ?? "" }
-        if primary.is_empty() && peer.is_empty() { continue }
-        files.push(PoolFile { primary, peer, dest, dev: st.dev, inode: st.inode })
-        if files.len() == 128 {
+        if primary.is_empty() && peer.is_empty() {
+            let _ = donors.by_oid.insert(e.oid.clone(), dest)
+            continue
+        }
+        files.push(PoolFile { primary, peer, dest, dev: e.dev, inode: e.inode })
+        if files.len() == 512 {
             pool_batch(files, apply, mut result)
             files.clear()
         }
     }
     if !files.is_empty() { pool_batch(files, apply, mut result) }
-    for i in available {
-        let e = entries[i]
+    for e in entries {
         if !donors.by_oid.contains(e.oid) { let _ = donors.by_oid.insert(e.oid.clone(), std.path.join(path, e.path)) }
         if !donors.by_path.contains(e.path) { let _ = donors.by_path.insert(e.path.clone(), std.path.join(path, e.path)) }
     }
@@ -479,13 +532,11 @@ priv struct Pool {
 }
 
 priv fn start_pool(base: str, scope: str) -> Pool
-    needs { std.sys.Fs, std.sys.Process } fails { Problem, std.sys.IoError } {
+    needs { std.sys.Process, Extents } fails { Problem, std.sys.IoError } {
     let pool = Pool { scope: scope.clone() }
     if !scope.is_empty() { return pool }
     for e in pool_index(base)? {
         let source = std.path.join(base, e.path)
-        let st = std.sys.Fs.stat(source) catch { std.sys.IoError { .. } => continue }
-        if st.kind != .File || st.len == 0 || st.nlink != 1 { continue }
         let _ = pool.names.insert(e.path.clone())
         if !pool.originals.contains(e.oid) { let _ = pool.originals.insert(e.oid.clone(), source) }
     }

@@ -108,6 +108,12 @@ priv struct WorkingPair {
     to: str
     guard: LinkGuard
     fallback: bool
+    local: bool
+}
+
+priv struct WorkingSources {
+    primary: Locations = Locations {}
+    local: Map<str, str> = Map.new()
 }
 
 priv fn compare_batch(base: str, dest: str, paths: Vec<WorkingPair>, mut report: Sharing)
@@ -115,7 +121,8 @@ priv fn compare_batch(base: str, dest: str, paths: Vec<WorkingPair>, mut report:
     let results = std.tasks.for_n_bounded(paths.len(), 8, |i: u64| -> i64 {
         let pair = paths[i]
         let target = std.path.join(dest, pair.to)
-        let matched = share_file(std.path.join(base, pair.from), target, pair.guard)
+        let root = if pair.local { dest } else { base }
+        let matched = share_file(std.path.join(root, pair.from), target, pair.guard)
         // A dirty or missing hint must not displace the ordinary pair.
         if matched <= 0 && pair.fallback {
             share_file(std.path.join(base, pair.to), target, pair.guard)
@@ -143,7 +150,7 @@ priv fn working_stats(base: str, dest: str, batch: Vec<Entry>, mut source: [i64]
     }
 }
 
-priv fn working_batch(base: str, dest: str, batch: Vec<Entry>, apply: bool, changes: bool, mut locations: Locations,
+priv fn working_batch(base: str, dest: str, batch: Vec<Entry>, apply: bool, changes: bool, mut sources: WorkingSources,
                       mut pending: Vec<WorkingPair>, mut report: Sharing)
     needs { std.sys.Fs, std.sys.Process, Extents, std.tasks.Tasks } {
     let source: [i64; 512] = [0; 512]
@@ -165,15 +172,26 @@ priv fn working_batch(base: str, dest: str, batch: Vec<Entry>, apply: bool, chan
         if size < 4096 || guard.inode == 0 { continue }
         let same = if grouped { source[i] >= 4096 } else { regular_size(base, e.path) >= 4096 }
         let from = e.path.clone()
-        if changes && other_path(base, e.oid, mut locations) is .Some(hint) &&
+        if changes && other_path(base, e.oid, mut sources.primary) is .Some(hint) &&
            hint.path != e.path && (hint.unique || !same) && regular_size(base, hint.path) == size {
             from = hint.path.clone()
         }
-        if !same && from == e.path { continue }
+        // Only the default, cross-revision comparison can borrow a
+        // file in this checkout. An explicit --against stays literal.
+        let local = !same && from == e.path
+        if local {
+            if !changes { continue }
+            let first: Option<str> = try sources.local.get(e.oid)
+            let .Some(name) = first else {
+                let _ = sources.local.insert(e.oid.clone(), e.path.clone())
+                continue
+            }
+            from = name.clone()
+        }
         report.candidates += 1
         if !apply { continue }
         let fallback = same && from != e.path
-        pending.push(WorkingPair { from, to: e.path.clone(), guard, fallback })
+        pending.push(WorkingPair { from, to: e.path.clone(), guard, fallback, local })
         if pending.len() == 128 {
             compare_batch(base, dest, pending, mut report)
             pending.clear()
@@ -187,7 +205,7 @@ priv fn compact_tree(base: str, dest: str, apply: bool, changes: bool) -> Sharin
     let rows = git(dest, ["--no-optional-locks", "-c", "core.fsmonitor=false", "ls-files", "-stz", "--sparse"])?
     if !rows.is_empty() && !rows.ends_with("\0") { fail Problem { message: "incomplete Git index listing" } }
     let pending: Vec<WorkingPair> = []
-    let locations = Locations {}
+    let sources = WorkingSources {}
     let batch: Vec<Entry> = []
     let at: u64 = 0
     while at < rows.len() {
@@ -197,11 +215,11 @@ priv fn compact_tree(base: str, dest: str, apply: bool, changes: bool) -> Sharin
         let .Some(e) = parsed else { continue }
         batch.push(e)
         if batch.len() == 512 {
-            working_batch(base, dest, batch, apply, changes, mut locations, mut pending, mut report)
+            working_batch(base, dest, batch, apply, changes, mut sources, mut pending, mut report)
             batch.clear()
         }
     }
-    if !batch.is_empty() { working_batch(base, dest, batch, apply, changes, mut locations, mut pending, mut report) }
+    if !batch.is_empty() { working_batch(base, dest, batch, apply, changes, mut sources, mut pending, mut report) }
     if !pending.is_empty() { compare_batch(base, dest, pending, mut report) }
     report
 }
