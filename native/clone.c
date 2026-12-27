@@ -246,6 +246,34 @@ int bt_volume(const char *dir) {
 
 #include <stdint.h>
 
+// Set compression only on a new, private directory. Existing build
+// directories are queried, never converted or recursively rewritten.
+int bt_zstd(const char *path, uint64_t dev, uint64_t inode, int enable) {
+#if defined(__linux__)
+    int fd = open_source(AT_FDCWD, path, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (fd < 0) return -1;
+    struct stat st;
+    struct statfs fs;
+    int result = -1;
+    const char property[] = "btrfs.compression";
+    if (inode && !fstat(fd, &st) && st.st_dev == dev && st.st_ino == inode &&
+        !fstatfs(fd, &fs) && fs.f_type == BTRFS_SUPER_MAGIC &&
+        (!enable || (st.st_uid == geteuid() && (st.st_mode & 07777) == 0700 &&
+                     fgetxattr(fd, "system.posix_acl_default", NULL, 0) < 0 && errno == ENODATA &&
+                     !fsetxattr(fd, property, "zstd", 4, 0)))) {
+        char value[32];
+        ssize_t n = fgetxattr(fd, property, value, sizeof value);
+        // Btrfs can return a level suffix on an existing directory.
+        if (n >= 0 || errno == ENODATA)
+            result = (n == 4 || (!enable && n > 5 && value[4] == ':')) && !memcmp(value, "zstd", 4);
+    }
+    return close(fd) ? -1 : result;
+#else
+    (void)path; (void)dev; (void)inode; (void)enable;
+    return -1;
+#endif
+}
+
 // Read one batch of checked, NUL-terminated relative paths. Reuse only
 // the immediately preceding parent descriptor. The lengths are hints for
 // scheduling, not authority to publish a clone or trust a path later.
