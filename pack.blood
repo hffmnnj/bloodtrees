@@ -42,39 +42,101 @@ priv struct PackPlan {
     stamp: [u64; 5] = [0, 0, 0, 0, 0]
 }
 
+priv struct PackTwin {
+    path: str = ""
+    mount: u64 = 0
+}
+
 priv struct PackPeer {
     path: str = ""
+    twin: PackTwin = PackTwin {}
     inode: u64 = 0
     stamp: [u64; 5] = [0, 0, 0, 0, 0]
 }
 
 priv fn pack_size(size: u64) -> bool { size >= 131072 && size <= 1073741824 }
 
-priv fn pack_scan(root: str, file: InstalledFile) -> PackPlan needs { Extents } {
+// A pair exists only when Git lists both distinct names as ignored in
+// this checkout, in one scope. Never admit it to ordinary block pooling.
+priv struct PackPairs {
+    enabled: bool = false
+    waiting: Map<str, InstalledFile> = Map.new()
+    twins: Map<str, PackTwin> = Map.new()
+    complete: Vec<(u64, InstalledFile, str)> = []
+}
+
+priv fn collect_pair(root: str, scope: u64, file: InstalledFile, mut pairs: PackPairs) fails { Problem } {
+    let key = "$scope:${file.dev}:${file.inode}"
+    let .Some(prev) = pairs.waiting.remove(key) else {
+        let _ = pairs.waiting.insert(key, file.clone())
+        return
+    }
+    if prev.path == file.path || prev.size != file.size {
+        fail Problem { message: "inconsistent hard-link pair: ${file.path}" }
+    }
+    pairs.complete.push((scope, prev, std.path.join(root, file.path)))
+}
+
+priv fn include_pairs(root: str, mut rows: Vec<Vec<InstalledFile>>, mut pairs: PackPairs) needs { Extents } fails { Problem } {
+    if pairs.complete.is_empty() { return }
+    provide { std.mem.Arena } {
+        let dir = std.ffi.CStr.from_str(root) catch { std.Malformed { .. } => fail Problem { message: "invalid root" } }
+        for pair in pairs.complete {
+            let (scope, file, other) = pair
+            let path = std.ffi.CStr.from_str(file.path) catch { std.Malformed { .. } => fail Problem { message: "invalid pair" } }
+            let mount = Extents.pack_local(dir, path, file.dev, file.inode)
+            if mount == 0 || pairs.twins.contains(file.path) {
+                fail Problem { message: "hard-link pair changed or crossed a mount: ${file.path}" }
+            }
+            let _ = pairs.twins.insert(file.path.clone(), PackTwin { path: other.clone(), mount })
+            rows[scope].push(file.clone())
+        }
+    }
+}
+
+// Most artifacts have no alias. Don't allocate a NUL buffer for
+// every absent name on every scan and comparison.
+priv fn pack_name(path: str) -> std.ffi.CStr needs { std.mem.Arena } fails { std.Malformed } {
+    if path.is_empty() { return c"" }
+    std.ffi.CStr.from_str(path)?
+}
+
+priv fn pack_hint(root: str, item: PackItem) -> i64 needs { Extents } {
+    provide { std.mem.Arena } {
+        let path = std.ffi.CStr.from_str(std.path.join(root, item.file.path)) catch { std.Malformed { .. } => return -1 }
+        let twin = pack_name(item.twin.path) catch { std.Malformed { .. } => return -1 }
+        Extents.pack_hint(path, twin, item.twin.mount, item.file.dev, item.file.inode)
+    }
+}
+
+priv fn pack_scan(root: str, file: InstalledFile, twin: PackTwin) -> PackPlan needs { Extents } {
     provide { std.mem.Arena } {
         let path = std.ffi.CStr.from_str(std.path.join(root, file.path)) catch {
             std.Malformed { .. } => return PackPlan { savings: -1 }
         }
         let stamp: [u64; 5] = [0, 0, 0, 0, 0]
-        let savings = Extents.pack_scan(path, file.dev, file.inode, file.size, mut stamp[0..5])
+        let alias = pack_name(twin.path) catch { std.Malformed { .. } => return PackPlan { savings: -1 } }
+        let savings = Extents.pack_scan(path, alias, twin.mount, file.dev, file.inode, file.size, mut stamp[0..5])
         PackPlan { savings, stamp }
     }
 }
 
-priv fn pack_probe(root: str, file: InstalledFile, peer: PackPeer) -> PackPlan needs { Extents } {
+priv fn pack_probe(root: str, file: InstalledFile, twin: PackTwin, peer: PackPeer) -> PackPlan needs { Extents } {
     provide { std.mem.Arena } {
         let path = std.ffi.CStr.from_str(std.path.join(root, file.path)) catch {
             std.Malformed { .. } => return PackPlan { savings: -1 }
         }
-        let source = std.ffi.CStr.from_str(peer.path) catch { std.Malformed { .. } => return PackPlan { savings: -1 } }
+        let source = pack_name(peer.path) catch { std.Malformed { .. } => return PackPlan { savings: -1 } }
         let stamp: [u64; 5] = [0, 0, 0, 0, 0]
-        let savings = Extents.pack_probe(path, file.dev, file.inode, file.size, mut stamp[0..5],
-                                         source, peer.inode, peer.stamp[0..5])
+        let alias = pack_name(twin.path) catch { std.Malformed { .. } => return PackPlan { savings: -1 } }
+        let second = pack_name(peer.twin.path) catch { std.Malformed { .. } => return PackPlan { savings: -1 } }
+        let savings = Extents.pack_probe(path, alias, twin.mount, file.dev, file.inode, file.size, mut stamp[0..5],
+                                         source, second, peer.twin.mount, peer.inode, peer.stamp[0..5])
         PackPlan { savings, stamp, compared: peer.inode }
     }
 }
 
-priv fn pack_finish(root: str, file: InstalledFile, plan: PackPlan, peer: PackPeer, apply: bool) -> i32 needs { Extents } {
+priv fn pack_finish(root: str, file: InstalledFile, twin: PackTwin, plan: PackPlan, peer: PackPeer, apply: bool) -> i32 needs { Extents } {
     if plan.savings < 0 && plan.savings != PACK_EQUAL { return -1 }
     if plan.savings == PACK_EQUAL {
         if peer.inode == 0 { return -1 }
@@ -82,11 +144,14 @@ priv fn pack_finish(root: str, file: InstalledFile, plan: PackPlan, peer: PackPe
     }
     if !apply && peer.inode == 0 { return 1 }
     provide { std.mem.Arena } {
-        let dir = std.ffi.CStr.from_str(root) catch { std.Malformed { .. } => return -1 }
+        let dir = if apply { pack_name(root) catch { std.Malformed { .. } => return -1 } } else { c"" }
         let path = std.ffi.CStr.from_str(std.path.join(root, file.path)) catch { std.Malformed { .. } => return -1 }
-        let source = std.ffi.CStr.from_str(peer.path) catch { std.Malformed { .. } => return -1 }
+        let source = pack_name(peer.path) catch { std.Malformed { .. } => return -1 }
         let mode = if !apply { 0 } else if plan.savings == PACK_EQUAL { 2 } else { 1 }
-        let status = Extents.pack_finish(dir, path, source, file.dev, file.inode, file.size, peer.inode,
+        let alias = pack_name(twin.path) catch { std.Malformed { .. } => return -1 }
+        let second = pack_name(peer.twin.path) catch { std.Malformed { .. } => return -1 }
+        let status = Extents.pack_finish(dir, path, alias, twin.mount, source, second, peer.twin.mount,
+                                         file.dev, file.inode, file.size, peer.inode,
                                          plan.stamp[0..5], peer.stamp[0..5], mode)
         if status == 1 && plan.savings < 0 { return -1 }
         status
@@ -98,18 +163,21 @@ priv fn pack_finish(root: str, file: InstalledFile, plan: PackPlan, peer: PackPe
 // No bytes from existing donors are read until a matching size turns up.
 priv struct PackItem {
     file: InstalledFile
+    twin: PackTwin = PackTwin {}
     scope: u64
     plan: PackPlan
 }
 
 priv struct PackTree {
     usage: PackUsage
+    pairs: bool = false
     items: Vec<PackItem> = []
     previous: Vec<PackItem> = []
 }
 
 priv struct PackRun {
     trees: Vec<PackTree> = []
+    pairs: bool = false
     // One possible destination per size; inode zero marks multiple
     // destinations that need the full content-hint lookup.
     first: Map<str, PackPeer> = Map.new()
@@ -118,15 +186,17 @@ priv struct PackRun {
 
 priv fn pack_tree(path: str, common: str, mut run: PackRun) -> PackTree
     needs { Shell, Extents, std.tasks.Tasks } fails { Problem, std.sys.IoError } {
-    let rows = pool_entries(path, ["target", "build"], 131072)?
+    let pairs = PackPairs { enabled: run.pairs }
+    let rows = pool_entries(path, ["target", "build"], 131072, mut pairs)?
     pool_member(path, common)?
-    pack_rows(path, rows, 0, mut run)
+    include_pairs(path, mut rows, mut pairs)?
+    pack_rows(path, rows, 0, pairs.twins, mut run)
 }
 
 // A combined survey already collected the build paths, after node_modules.
-priv fn pack_rows(path: str, rows: Vec<Vec<InstalledFile>>, start: u64,
+priv fn pack_rows(path: str, rows: Vec<Vec<InstalledFile>>, start: u64, twins: Map<str, PackTwin>,
                   mut run: PackRun) -> PackTree needs { Extents, std.tasks.Tasks } {
-    let tree = PackTree { usage: PackUsage { path: path.clone() } }
+    let tree = PackTree { usage: PackUsage { path: path.clone() }, pairs: !twins.is_empty() }
     for scope in start..rows.len() {
         let group = rows[scope]
         let batch: Vec<u64> = []
@@ -134,22 +204,28 @@ priv fn pack_rows(path: str, rows: Vec<Vec<InstalledFile>>, start: u64,
             if !pack_size(group[i].size) { continue }
             batch.push(i)
             if batch.len() == 256 {
-                pack_batch(path, group, scope - start, batch, mut run, mut tree)
+                pack_batch(path, group, scope - start, batch, twins, mut run, mut tree)
                 batch.clear()
             }
         }
-        if !batch.is_empty() { pack_batch(path, group, scope - start, batch, mut run, mut tree) }
+        if !batch.is_empty() { pack_batch(path, group, scope - start, batch, twins, mut run, mut tree) }
     }
     tree
 }
 
-priv fn pack_batch(path: str, group: Vec<InstalledFile>, scope: u64, batch: Vec<u64>,
+priv fn twin_of(twins: Map<str, PackTwin>, path: str) -> PackTwin {
+    if twins.is_empty() { return PackTwin {} }
+    twins.get(path) ?? PackTwin {}
+}
+
+priv fn pack_batch(path: str, group: Vec<InstalledFile>, scope: u64, batch: Vec<u64>, twins: Map<str, PackTwin>,
                    mut run: PackRun, mut tree: PackTree) needs { Extents, std.tasks.Tasks } {
     let estimates = std.tasks.for_n_bounded(batch.len(), 4, |i: u64| -> PackPlan {
         let file = group[batch[i]]
         // For dense folders of small files avoid a second open per file.
-        if batch.len() >= 64 && file.size < 524288 { return pack_probe(path, file, PackPeer {}) }
-        pack_scan(path, file)
+        let twin = twin_of(twins, file.path)
+        if batch.len() >= 64 && file.size < 524288 { return pack_probe(path, file, twin, PackPeer {}) }
+        pack_scan(path, file, twin)
     })
     for i in 0..batch.len() {
         let file = group[batch[i]]
@@ -161,17 +237,18 @@ priv fn pack_batch(path: str, group: Vec<InstalledFile>, scope: u64, batch: Vec<
             if tree.usage.error.is_empty() { tree.usage.error = "could not inspect ${file.path}" }
             continue
         }
+        let twin = twin_of(twins, file.path)
         if plan.savings == PACK_DONOR {
-            tree.previous.push(PackItem { file: file.clone(), scope, plan })
+            tree.previous.push(PackItem { file: file.clone(), scope, plan, twin })
             continue
         }
         let key = "$scope:${file.dev}:${file.size}"
         if run.first.lookup(key) is .Some(prior) {
             if prior.inode != 0 { let _ = run.first.insert(key, PackPeer {}) }
         } else {
-            let _ = run.first.insert(key, PackPeer { path: std.path.join(path, file.path), inode: file.inode, stamp: plan.stamp })
+            let _ = run.first.insert(key, PackPeer { path: std.path.join(path, file.path), twin: twin.clone(), inode: file.inode, stamp: plan.stamp })
         }
-        tree.items.push(PackItem { file: file.clone(), scope, plan })
+        tree.items.push(PackItem { file: file.clone(), scope, plan, twin })
     }
 }
 
@@ -205,15 +282,14 @@ priv fn pack_previous(mut tree: PackTree, first: Map<str, PackPeer>, mut peers: 
         let file = item.file
         let target = first.get("${item.scope}:${file.dev}:${file.size}") ?? PackPeer {}
         if target.inode == 0 {
-            let source = file.clone()
-            source.path = std.path.join(path, file.path)
-            return (content_hint(source, false).0, group[0])
+            return (pack_hint(path, item), group[0])
         }
         let candidate = InstalledFile { path: target.path.clone(), inode: target.inode, size: file.size, dev: file.dev }
         for j in group {
             let older = pending[j]
-            let peer = PackPeer { path: std.path.join(path, older.file.path), inode: older.file.inode, stamp: older.plan.stamp }
-            let status = pack_finish("", candidate, PackPlan { savings: 0, stamp: target.stamp }, peer, false)
+            let peer = PackPeer { path: std.path.join(path, older.file.path), twin: older.twin.clone(),
+                                  inode: older.file.inode, stamp: older.plan.stamp }
+            let status = pack_finish("", candidate, target.twin, PackPlan { savings: 0, stamp: target.stamp }, peer, false)
             if status == 2 { return (PACK_EQUAL, j) }
             if status != 1 { return (-1, j) }
         }
@@ -228,7 +304,8 @@ priv fn pack_previous(mut tree: PackTree, first: Map<str, PackPeer>, mut peers: 
         let size = "${item.scope}:${file.dev}:${file.size}"
         let key = if hint == PACK_EQUAL { size.clone() } else { "$size:$hint" }
         if !peers.contains(key) {
-            let _ = peers.insert(key, PackPeer { path: std.path.join(path, file.path), inode: file.inode, stamp: item.plan.stamp })
+            let _ = peers.insert(key, PackPeer { path: std.path.join(path, file.path), twin: item.twin.clone(),
+                                                 inode: file.inode, stamp: item.plan.stamp })
         }
     }
     tree.previous = move pending
@@ -236,24 +313,29 @@ priv fn pack_previous(mut tree: PackTree, first: Map<str, PackPeer>, mut peers: 
 
 // Recheck the ignored classification and registration after planning.
 // A late git add, rename or ignore-rule change must not retarget a plan.
-priv fn check_products(rows: Vec<Vec<InstalledFile>>, items: Vec<PackItem>) fails { Problem } {
+priv fn check_products(rows: Vec<Vec<InstalledFile>>, items: Vec<PackItem>, twins: Map<str, PackTwin>) fails { Problem } {
     let positions: [u64; 2] = [0, 0]
     for item in items {
         let group = rows[item.scope]
         let i = positions[item.scope]
         while i < group.len() && group[i].path != item.file.path { i += 1 }
+        let twin = twin_of(twins, item.file.path)
         if i == group.len() || group[i].dev != item.file.dev || group[i].inode != item.file.inode ||
-           group[i].size != item.file.size { fail Problem { message: "output changed: ${item.file.path}" } }
+           group[i].size != item.file.size || twin.path != item.twin.path || twin.mount != item.twin.mount {
+            fail Problem { message: "output changed: ${item.file.path}" }
+        }
         positions[item.scope] = i + 1
     }
 }
 
-priv fn pack_recheck(tree: PackTree, common: str) needs { Shell } fails { Problem, std.sys.IoError } {
+priv fn pack_recheck(tree: PackTree, common: str) needs { Shell, Extents } fails { Problem, std.sys.IoError } {
     let path = tree.usage.path
-    let rows = pool_entries(path, ["target", "build"], 131072)?
+    let pairs = PackPairs { enabled: tree.pairs }
+    let rows = pool_entries(path, ["target", "build"], 131072, mut pairs)?
     pool_member(path, common)?
-    check_products(rows, tree.previous)?
-    check_products(rows, tree.items)?
+    include_pairs(path, mut rows, mut pairs)?
+    check_products(rows, tree.previous, pairs.twins)?
+    check_products(rows, tree.items, pairs.twins)?
 }
 
 priv fn pack_publish(common: str, mut run: PackRun, mut report: PackReport)
@@ -338,7 +420,7 @@ priv fn pack_estimates(mut tree: PackTree, mut batch: Vec<u64>, mut first: Map<s
     let plans = std.tasks.for_n_bounded(batch.len(), 4, |i: u64| -> PackPlan {
         let item = tree.items[batch[i]]
         let file = item.file
-        let probe = pack_probe(path, file, first.get("${item.scope}:${file.dev}:${file.size}") ?? PackPeer {})
+        let probe = pack_probe(path, file, item.twin, first.get("${item.scope}:${file.dev}:${file.size}") ?? PackPeer {})
         if probe.savings == PACK_DONOR { return PackPlan { savings: -1 } }
         for j in 1..5 {
             if probe.stamp[j] != item.plan.stamp[j] { return PackPlan { savings: -1 } }
@@ -358,7 +440,8 @@ priv fn pack_estimates(mut tree: PackTree, mut batch: Vec<u64>, mut first: Map<s
         tree.items[j].plan = plan
         let size = "${tree.items[j].scope}:${file.dev}:${file.size}"
         if plan.savings > 0 && !first.contains(size) {
-            let _ = first.insert(size, PackPeer { path: std.path.join(path, file.path), inode: file.inode, stamp: plan.stamp })
+            let _ = first.insert(size, PackPeer { path: std.path.join(path, file.path), twin: tree.items[j].twin.clone(),
+                                                  inode: file.inode, stamp: plan.stamp })
         }
     }
 }
@@ -378,11 +461,11 @@ priv fn pack_items(tree: PackTree, common: str, apply: bool, mut peers: Map<str,
         // The kernel may have declined an earlier plan. Re-estimate this
         // copy only if its identity and timestamps still agree.
         if apply && plan.savings == PACK_EQUAL && peer.inode == 0 {
-            let retry = pack_probe(path, file, PackPeer {})
+            let retry = pack_probe(path, file, item.twin, PackPeer {})
             if retry.savings > 0 && retry.stamp == plan.stamp { plan = retry }
             else { plan.savings = -1 }
         }
-        let status = pack_finish(path, file, plan, peer, apply)
+        let status = pack_finish(path, file, item.twin, plan, peer, apply)
         if status < 0 {
             usage.unavailable += 1
             let action = if apply { "compress" } else { "inspect" }
@@ -398,7 +481,7 @@ priv fn pack_items(tree: PackTree, common: str, apply: bool, mut peers: Map<str,
             } else {
                 usage.estimated_savings_bytes += plan.savings.to_u64()
                 let full = std.path.join(path, file.path)
-                let _ = peers.insert(key, PackPeer { path: full, inode: file.inode, stamp: plan.stamp })
+                let _ = peers.insert(key, PackPeer { path: full, twin: item.twin.clone(), inode: file.inode, stamp: plan.stamp })
             }
         }
     }
@@ -426,12 +509,14 @@ priv fn pack_artifacts(args: Vec<str>) needs { Shell, Extents, std.tasks.Tasks }
     let targets: Vec<str> = []
     let apply = false
     let json = false
+    let pairs = false
     for i in 2..args.len() {
         let arg = args[i]
         if arg == "--apply" && !apply { apply = true; continue }
         if arg == "--json" && !json { json = true; continue }
+        if arg == "--link-pairs" && !pairs { pairs = true; continue }
         if arg.starts_with("-") || arg.is_empty() {
-            fail Problem { message: "usage: btree compact --zstd PATH [PATH...] [--json] [--apply]" }
+            fail Problem { message: "usage: btree compact --zstd PATH [PATH...] [--link-pairs] [--json] [--apply]" }
         }
         let path = std.sys.Fs.resolve(arg)?
         if path == base || !entry.paths.contains(path) || targets.contains(path) {
@@ -443,7 +528,7 @@ priv fn pack_artifacts(args: Vec<str>) needs { Shell, Extents, std.tasks.Tasks }
     }
     if targets.is_empty() { fail Problem { message: "compact --zstd needs at least one linked checkout" } }
     let report = PackReport { apply }
-    let run = PackRun {}
+    let run = PackRun { pairs }
     for path in targets {
         let tree = pack_tree(path, entry.common, mut run) catch {
             Problem { message } => PackTree { usage: PackUsage { path: path.clone(), unavailable: 1, error: message } },

@@ -6,6 +6,7 @@ priv struct Survey {
     ignored: bool = false
     from_primary: bool = false
     zstd: bool = false
+    pairs: bool = false
     json: bool = false
 }
 
@@ -17,6 +18,7 @@ priv fn survey_args(args: Vec<str>) -> Survey needs { std.sys.Fs } fails { Probl
         if arg == "--include-ignored" && !opt.ignored { opt.ignored = true }
         else if arg == "--from-primary" && !opt.from_primary { opt.from_primary = true }
         else if arg == "--zstd" && !opt.zstd { opt.zstd = true }
+        else if arg == "--link-pairs" && !opt.pairs { opt.pairs = true }
         else if arg == "--json" && !opt.json { opt.json = true }
         else if arg == "--repo" || arg == "--under" {
             i += 1
@@ -27,12 +29,13 @@ priv fn survey_args(args: Vec<str>) -> Survey needs { std.sys.Fs } fails { Probl
             directory(dir)?
             if arg == "--repo" { opt.repos.push(dir) } else { opt.under.push(dir) }
         } else {
-            fail Problem { message: "space is read-only: expected --repo PATH, --under PATH, --include-ignored, --from-primary, --zstd or --json" }
+            fail Problem { message: "space is read-only: expected --repo PATH, --under PATH, --include-ignored, --from-primary, --zstd, --link-pairs or --json" }
         }
         i += 1
     }
     if opt.from_primary && !opt.ignored { fail Problem { message: "--from-primary needs --include-ignored" } }
     if opt.zstd && !opt.ignored { fail Problem { message: "--zstd needs --include-ignored" } }
+    if opt.pairs && !opt.zstd { fail Problem { message: "--link-pairs needs --zstd" } }
     if opt.repos.is_empty() { opt.repos.push(".") }
     opt
 }
@@ -73,6 +76,7 @@ priv struct SpaceReport {
 
 priv struct PackSurvey {
     enabled: bool
+    pairs: bool = false
     run: PackRun = PackRun {}
     report: PackReport = PackReport { apply: false }
 }
@@ -122,13 +126,15 @@ priv fn survey_tree(primary: str, common: str, mut tree: TreeUsage, mut tracked:
     let files = pool_scan(primary, path, mut tracked, false)?
     record_scope(mut tree, "tracked", files)
     if scopes.is_empty() { return }
-    let rows = pool_paths(path, scopes)?
+    let pairs = PackPairs { enabled: pack.pairs }
+    let rows = pool_entries(path, scopes, 2048, mut pairs)?
     for i in 0..scopes.len() {
         let counts = pool_ignored(path, rows[i], scopes[i], mut versions[i], false)
         record_scope(mut tree, scopes[i], counts)
     }
     if pack.enabled {
-        let batch = pack_rows(path, rows, 1, mut pack.run)
+        include_pairs(path, mut rows, mut pairs)?
+        let batch = pack_rows(path, rows, 1, pairs.twins, mut pack.run)
         pack.run.trees.push(move batch)
     }
 }
@@ -296,7 +302,7 @@ priv fn space(args: Vec<str>) -> u8 needs { Shell, Extents, std.tasks.Tasks } fa
     if options.zstd && Extents.pack_available() != 1 {
         fail Problem { message: "space --zstd requires libzstd.so.1" }
     }
-    let pack = PackSurvey { enabled: options.zstd }
+    let pack = PackSurvey { enabled: options.zstd, pairs: options.pairs }
     let report = survey(options, mut pack)?
     let complete = report.complete && pack.report.complete
     if options.zstd {

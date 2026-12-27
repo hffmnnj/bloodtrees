@@ -233,10 +233,11 @@ priv fn in_scope(name: str, scope: str) -> bool {
 // arrives, but don't use any donor or modify a file until Git succeeds.
 priv fn pool_paths(path: str, scopes: Vec<str>) -> Vec<Vec<InstalledFile>>
     needs { std.sys.Process, std.sys.Fs } fails { Problem, std.sys.IoError } {
-    pool_entries(path, scopes, 2048)?
+    let pairs = PackPairs {}
+    pool_entries(path, scopes, 2048, mut pairs)?
 }
 
-priv fn pool_entries(path: str, scopes: Vec<str>, minimum: u64) -> Vec<Vec<InstalledFile>>
+priv fn pool_entries(path: str, scopes: Vec<str>, minimum: u64, mut pairs: PackPairs) -> Vec<Vec<InstalledFile>>
     needs { std.sys.Process, std.sys.Fs } fails { Problem, std.sys.IoError } {
     let args: Vec<str> = ["--no-optional-locks", "-c", "core.fsmonitor=false", "ls-files",
                           "-z", "--others", "--ignored", "--exclude-standard", "--"]
@@ -262,12 +263,15 @@ priv fn pool_entries(path: str, scopes: Vec<str>, minimum: u64) -> Vec<Vec<Insta
                     if !in_scope(name, scopes[i]) { continue }
                     let dest = std.path.join(path, name)
                     let st = std.sys.Fs.stat(dest) catch { std.sys.IoError { .. } => break }
-                    if st.kind == .File && st.len >= minimum && st.nlink == 1 && st.inode != 0 {
+                    let pair = pairs.enabled && st.nlink == 2 && scopes[i] != "node_modules" && pack_size(st.len)
+                    if st.kind == .File && st.len >= minimum && (st.nlink == 1 || pair) && st.inode != 0 {
                         // Keep the capture limit for retained records, not
                         // for names already discarded from the stream.
                         retained += name.len() + 1
                         if retained > 134217728 { fail Problem { message: "eligible ignored paths exceeded 128 MiB" } }
-                        groups[i].push(InstalledFile { path: name.clone(), dev: st.dev, inode: st.inode, size: st.len })
+                        let file = InstalledFile { path: name.clone(), dev: st.dev, inode: st.inode, size: st.len }
+                        if pair { collect_pair(path, i, file, mut pairs)? }
+                        else { groups[i].push(move file) }
                     }
                     break
                 }

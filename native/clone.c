@@ -372,7 +372,7 @@ static int64_t compare_range(int src, int dst, uint64_t off, uint64_t len) {
 
 // A pool may span many registered worktrees. Never follow a symlink,
 // including in an ancestor, even if the tree changes after enumeration.
-static int pool_open(const char *path, int write_access, struct stat *st) {
+static int pool_open_count(const char *path, int write_access, struct stat *st, nlink_t links) {
     if (!*path) return -1;
     struct open_how how = {
         .flags = O_CLOEXEC | O_NONBLOCK | O_NOATIME | (write_access ? O_RDWR : O_RDONLY),
@@ -385,11 +385,15 @@ static int pool_open(const char *path, int write_access, struct stat *st) {
         how.flags &= ~O_NOATIME;
         fd = syscall(SYS_openat2, AT_FDCWD, path, &how, sizeof(how));
     }
-    if (fd >= 0 && (fstat(fd, st) || !S_ISREG(st->st_mode) || st->st_nlink != 1)) {
+    if (fd >= 0 && (fstat(fd, st) || !S_ISREG(st->st_mode) || st->st_nlink != links)) {
         close(fd);
         return -1;
     }
     return fd;
+}
+
+static int pool_open(const char *path, int write_access, struct stat *st) {
+    return pool_open_count(path, write_access, st, 1);
 }
 
 enum { pool_block = 4096 };
@@ -700,6 +704,19 @@ static uint64_t mix_bytes(uint64_t hash, const unsigned char *buf, size_t n) {
 static int64_t hint_key(uint64_t hash) {
     return (int64_t)((hash ^ (hash >> 32)) & INT64_MAX);
 }
+
+static int64_t read_hint(int fd, off_t size) {
+    unsigned char buf[32768];
+    uint64_t hash = size;
+    for (off_t off = 0; off < size;) {
+        off_t left = size - off;
+        size_t n = left < (off_t)sizeof buf ? (size_t)left : sizeof buf;
+        if (pread(fd, buf, n, off) != (ssize_t)n) return -1;
+        hash = mix_bytes(hash, buf, n);
+        off += n;
+    }
+    return hint_key(hash);
+}
 #endif
 
 // A word-at-a-time fingerprint partitions dependency versions even when
@@ -716,17 +733,7 @@ int64_t bt_pool_hint(const char *path, uint64_t dev, uint64_t inode, uint64_t *m
             close(fd);
             return -2;
         }
-        unsigned char buf[32768];
-        uint64_t hash = st.st_size;
-        off_t off = 0;
-        while (off < st.st_size) {
-            off_t left = st.st_size - off;
-            size_t n = left < (off_t)sizeof buf ? (size_t)left : sizeof buf;
-            if (pread(fd, buf, n, off) != (ssize_t)n) break;
-            hash = mix_bytes(hash, buf, n);
-            off += n;
-        }
-        if (off == st.st_size) result = hint_key(hash);
+        result = read_hint(fd, st.st_size);
     }
     close(fd);
     return result;
@@ -845,9 +852,46 @@ static int64_t pack_map(int fd, uint64_t start, uint64_t size, enum pack_mapping
 static int pack_unchanged(int fd, const struct stat *before) {
     struct stat s;
     return !fstat(fd, &s) && s.st_dev == before->st_dev && s.st_ino == before->st_ino &&
-        s.st_nlink == 1 && s.st_size == before->st_size &&
+        s.st_nlink == before->st_nlink && s.st_size == before->st_size &&
         s.st_mtim.tv_sec == before->st_mtim.tv_sec && s.st_mtim.tv_nsec == before->st_mtim.tv_nsec &&
         s.st_ctim.tv_sec == before->st_ctim.tv_sec && s.st_ctim.tv_nsec == before->st_ctim.tv_nsec;
+}
+
+struct pack_names { const char *path, *twin; uint64_t mount; };
+
+static uint64_t pack_mount(int fd) {
+#if defined(STATX_MNT_ID)
+    struct statx s;
+    if (!statx(fd, "", AT_EMPTY_PATH | AT_STATX_DONT_SYNC, STATX_MNT_ID, &s) &&
+        (s.stx_mask & STATX_MNT_ID)) return s.stx_mnt_id;
+#else
+    (void)fd;
+#endif
+    return 0;
+}
+
+// The only exception to single-link ownership is an explicitly selected
+// two-name group. Check the actual descriptor and both names against
+// the mount captured under the registered checkout, not just each other.
+static int pack_bound(struct pack_names names, int actual, const struct stat *st) {
+    if (!*names.twin) return !names.mount && st->st_nlink == 1;
+    if (!names.mount || st->st_nlink != 2 || !strcmp(names.path, names.twin) ||
+        pack_mount(actual) != names.mount) return 0;
+    const char *paths[] = { names.path, names.twin };
+    for (int i = 0; i < 2; i++) {
+        int fd = open_source(AT_FDCWD, paths[i], O_PATH | O_CLOEXEC);
+        if (fd < 0) return 0;
+        int ok = pack_unchanged(fd, st) && pack_mount(fd) == names.mount;
+        if (close(fd) || !ok) return 0;
+    }
+    return 1;
+}
+
+static int pack_input(struct pack_names names, struct stat *st) {
+    if (!names.path || !names.twin) return -1;
+    int fd = pool_open_count(names.path, 0, st, *names.twin ? 2 : 1);
+    if (fd >= 0 && !pack_bound(names, fd, st)) { close(fd); return -1; }
+    return fd;
 }
 
 // Estimate with the kernel's maximum compression unit, rounded to sectors.
@@ -876,8 +920,9 @@ static int64_t pack_estimate(int fd, size_t size, unsigned char *buf, uint64_t *
 
 // Anonymous donors cannot acquire names. A previously packed sibling,
 // by contrast, must still be the same file after every kernel request.
-static int pack_remap(const char *path, const struct stat *before, int src, const struct stat *peer) {
-    int dst = open_source(AT_FDCWD, path, O_RDWR | O_CLOEXEC | O_NONBLOCK | O_NOATIME);
+static int pack_remap(struct pack_names dest, const struct stat *before, int src,
+                      const struct stat *peer, struct pack_names source) {
+    int dst = open_source(AT_FDCWD, dest.path, O_RDWR | O_CLOEXEC | O_NONBLOCK | O_NOATIME);
     if (dst < 0) return -1;
     uint64_t size = before->st_size;
     int result = -1;
@@ -885,11 +930,12 @@ static int pack_remap(const char *path, const struct stat *before, int src, cons
         uint64_t limit = 16 * 1024 * 1024;
         uint64_t n = size - pos < limit ? size - pos : limit;
         if (!pack_unchanged(dst, before) || pack_map(dst, pos, size, pack_private, NULL) != 0 ||
-            (peer && !pack_unchanged(src, peer)) ||
+            !pack_bound(dest, dst, before) || (peer && (!pack_unchanged(src, peer) || !pack_bound(source, src, peer))) ||
             compare_range(src, dst, pos, n) != (int64_t)n) goto done;
         pos += n;
     }
-    if (pack_unchanged(dst, before) && (!peer || pack_unchanged(src, peer))) result = 1;
+    if (pack_unchanged(dst, before) && pack_bound(dest, dst, before) &&
+        (!peer || (pack_unchanged(src, peer) && pack_bound(source, src, peer)))) result = 1;
 done:
     return close(dst) ? -1 : result;
 }
@@ -931,7 +977,7 @@ static int64_t pack_clone(int tmp, int input, const struct stat *before, uint64_
 // Never write, truncate or set properties on a user's file. Only the
 // anonymous donor receives writes. The kernel must compare every byte
 // again under lock before installing the compressed extents.
-static int pack_apply(const char *root, const char *path, int input, const struct stat *before,
+static int pack_apply(const char *root, struct pack_names dest, int input, const struct stat *before,
                       uint64_t size) {
     int tmp = -1, result = -1;
     int dir = open_source(AT_FDCWD, root, O_DIRECTORY | O_RDONLY | O_CLOEXEC);
@@ -946,7 +992,7 @@ static int pack_apply(const char *root, const char *path, int input, const struc
     int64_t encoded = pack_clone(tmp, input, before, size);
     if (encoded < 0) goto done;
     if ((uint64_t)encoded < size / 2) { result = 0; goto done; }
-    result = pack_remap(path, before, tmp, NULL);
+    result = pack_remap(dest, before, tmp, NULL, (struct pack_names){0});
 done:
     if (tmp >= 0 && close(tmp)) result = -1;
     return close(dir) ? -1 : result;
@@ -965,10 +1011,10 @@ int bt_pack_available(void) {
 // A nonnegative result owns an open descriptor. -2 is a routine skip
 // during discovery, but a changed candidate when revisiting a plan.
 // -3 identifies a compressed donor and is never accepted for writes.
-static int pack_open(const char *path, uint64_t dev, uint64_t inode, uint64_t size, struct stat *st, int discover) {
+static int pack_open(struct pack_names names, uint64_t dev, uint64_t inode, uint64_t size, struct stat *st, int discover) {
     if (!inode || size < pack_unit || size > pack_max) return -1;
     struct statfs fs;
-    int fd = pool_open(path, 0, st);
+    int fd = pack_input(names, st);
     if (fd < 0) return -1;
     int result = -1;
     if (st->st_dev != dev || st->st_ino != inode || (uint64_t)st->st_size != size || fstatfs(fd, &fs) ||
@@ -1002,10 +1048,10 @@ static int pack_equal(int source, int fd, off_t pos, off_t end) {
 
 // A size or hash match is just a hint. Probe both ends first: rebuilds
 // often share long prefixes. A hit still reads every byte on both sides.
-static int pack_peer(int fd, const struct stat *st, const char *path, uint64_t inode,
-                     const uint64_t *prior, const char *apply_to) {
+static int pack_peer(int fd, const struct stat *st, struct pack_names names, uint64_t inode,
+                     const uint64_t *prior, const struct pack_names *apply_to) {
     struct stat s;
-    int source = pool_open(path, 0, &s);
+    int source = pack_input(names, &s);
     if (source < 0) return -1;
     int result = -1;
     uint64_t times[4];
@@ -1019,47 +1065,85 @@ static int pack_peer(int fd, const struct stat *st, const char *path, uint64_t i
     if (result == 1) result = pack_equal(source, fd, pool_block, tail);
     if (result != 1) goto done;
     if (apply_to && (pack_map(source, 0, s.st_size, pack_shared, NULL) < s.st_size / 2 ||
-                     pack_remap(apply_to, st, source, &s) != 1)) result = -1;
+                     pack_remap(*apply_to, st, source, &s, names) != 1)) result = -1;
 done:
-    if (!pack_unchanged(source, &s) || !pack_unchanged(fd, st)) result = -1;
+    if (!pack_unchanged(source, &s) || !pack_bound(names, source, &s) || !pack_unchanged(fd, st)) result = -1;
     return close(source) ? -1 : result;
 }
 #endif
 
+// Anchor one name to the registered checkout, including on Git recheck.
+// pack_bound verifies that its twin resolves on this same mount.
+uint64_t bt_pack_local(const char *root, const char *path, uint64_t dev, uint64_t inode) {
+#if defined(__linux__)
+    int dir = open_source(AT_FDCWD, root, O_PATH | O_DIRECTORY | O_CLOEXEC);
+    if (dir < 0) return 0;
+    struct open_how how = { .flags = O_PATH | O_CLOEXEC,
+        .resolve = RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS | RESOLVE_NO_XDEV };
+    int fd = syscall(SYS_openat2, dir, path, &how, sizeof(how));
+    int closed = !close(dir);
+    if (fd < 0) return 0;
+    struct stat st;
+    int ok = closed && !fstat(fd, &st) && S_ISREG(st.st_mode) && st.st_nlink == 2 &&
+        st.st_dev == dev && st.st_ino == inode;
+    uint64_t mount = ok ? pack_mount(fd) : 0;
+    return close(fd) ? 0 : mount;
+#else
+    (void)root; (void)path; (void)dev; (void)inode;
+    return 0;
+#endif
+}
+
+int64_t bt_pack_hint(const char *path, const char *twin, uint64_t mount, uint64_t dev, uint64_t inode) {
+#if defined(__linux__)
+    struct stat st;
+    struct pack_names names = {path, twin, mount};
+    int fd = pack_input(names, &st);
+    if (fd < 0) return -1;
+    int64_t result = st.st_dev == dev && st.st_ino == inode ? read_hint(fd, st.st_size) : -1;
+    if (!pack_unchanged(fd, &st) || !pack_bound(names, fd, &st)) result = -1;
+    return close(fd) ? -1 : result;
+#else
+    (void)path; (void)twin; (void)mount; (void)dev; (void)inode;
+    return -1;
+#endif
+}
+
 // Discover donors before running the estimator: -3 is a read-only donor,
 // -4 is a private file whose compression estimate can wait. Zero skips.
-int64_t bt_pack_scan(const char *path, uint64_t dev, uint64_t inode, uint64_t size,
+int64_t bt_pack_scan(const char *path, const char *twin, uint64_t mount, uint64_t dev, uint64_t inode, uint64_t size,
                      uint64_t *stamp, size_t count) {
 #if defined(__linux__)
     if (!stamp || count != 5) return -1;
     struct stat st;
-    int fd = pack_open(path, dev, inode, size, &st, 1);
+    int fd = pack_open((struct pack_names){path, twin, mount}, dev, inode, size, &st, 1);
     if (fd < 0 && fd != -3) return fd == -2 ? 0 : -1;
     stamp[0] = 0;
     pack_times(&st, stamp + 1);
     if (fd == -3) return -3;
     return close(fd) ? -1 : -4;
 #else
-    (void)path; (void)dev; (void)inode; (void)size; (void)stamp; (void)count;
+    (void)path; (void)twin; (void)mount; (void)dev; (void)inode; (void)size; (void)stamp; (void)count;
     return -1;
 #endif
 }
 
 // -2: exact match to a previously estimated product. No zstd work needed.
 // -3: eligible as a read-only donor. Defer hashing until a size match.
-int64_t bt_pack_probe(const char *path, uint64_t dev, uint64_t inode, uint64_t size,
-                      uint64_t *stamp, size_t count, const char *peer, uint64_t other,
+int64_t bt_pack_probe(const char *path, const char *twin, uint64_t mount, uint64_t dev, uint64_t inode, uint64_t size,
+                      uint64_t *stamp, size_t count, const char *peer, const char *second, uint64_t volume, uint64_t other,
                       const uint64_t *prior, size_t nprior) {
 #if defined(__linux__)
     if (count != 5 || !stamp || nprior != 5 || !prior || !peer || !!*peer != !!other) return -1;
     struct stat st;
-    int fd = pack_open(path, dev, inode, size, &st, 1);
+    struct pack_names dest = { path, twin, mount };
+    int fd = pack_open(dest, dev, inode, size, &st, 1);
     if (fd == -3) { stamp[0] = 0; pack_times(&st, stamp + 1); return -3; }
     if (fd < 0) return fd == -2 ? 0 : -1;
     int64_t result = -1;
     pack_times(&st, stamp + 1);
     if (other) {
-        int same = pack_peer(fd, &st, peer, other, prior, NULL);
+        int same = pack_peer(fd, &st, (struct pack_names){peer, second, volume}, other, prior, NULL);
         if (same < 0) goto done;
         if (same) { stamp[0] = prior[0]; result = -2; goto done; }
     }
@@ -1067,12 +1151,12 @@ int64_t bt_pack_probe(const char *path, uint64_t dev, uint64_t inode, uint64_t s
     if (!buf) goto done;
     result = pack_estimate(fd, size, buf, stamp);
     free(buf);
-    if (!pack_unchanged(fd, &st)) result = -1;
 done:
+    if (!pack_unchanged(fd, &st) || !pack_bound(dest, fd, &st)) result = -1;
     return close(fd) ? -1 : result;
 #else
-    (void)path; (void)dev; (void)inode; (void)size; (void)stamp; (void)count;
-    (void)peer; (void)other; (void)prior; (void)nprior;
+    (void)path; (void)twin; (void)mount; (void)dev; (void)inode; (void)size; (void)stamp; (void)count;
+    (void)peer; (void)second; (void)volume; (void)other; (void)prior; (void)nprior;
     return -1;
 #endif
 }
@@ -1080,29 +1164,32 @@ done:
 // Mode: 0 previews, 1 permits independent compression, 2 requires reuse
 // (a direct match has no independent estimate). Result: 2 reused, 1
 // individual, 0 insufficient compression, -1 error or changed candidate.
-int bt_pack_finish(const char *root, const char *path, const char *peer, uint64_t dev,
+int bt_pack_finish(const char *root, const char *path, const char *twin, uint64_t mount,
+                   const char *peer, const char *second, uint64_t volume, uint64_t dev,
                    uint64_t inode, uint64_t size, uint64_t other, const uint64_t *stamp, size_t count,
                    const uint64_t *prior, size_t nprior, int apply) {
 #if defined(__linux__)
     if (count != 5 || !stamp || nprior != 5 || !prior || !peer || !!*peer != !!other || inode == other) return -1;
     if (apply < 0 || apply > 2 || (apply == 2 && !other)) return -1;
     struct stat st;
-    int fd = pack_open(path, dev, inode, size, &st, 0);
+    struct pack_names dest = {path, twin, mount};
+    int fd = pack_open(dest, dev, inode, size, &st, 0);
     if (fd < 0) return -1;
     int result = -1;
     uint64_t times[4];
     pack_times(&st, times);
     if (memcmp(times, stamp + 1, sizeof times)) goto done;
     if (other) {
-        int same = pack_peer(fd, &st, peer, other, prior, apply ? path : NULL);
+        int same = pack_peer(fd, &st, (struct pack_names){peer, second, volume}, other, prior, apply ? &dest : NULL);
         if (same > 0) result = 2;
         if (same != 0 || apply == 2) goto done;
     }
-    result = apply ? pack_apply(root, path, fd, &st, size) : 1;
+    result = apply ? pack_apply(root, dest, fd, &st, size) : 1;
 done:
     return close(fd) ? -1 : result;
 #else
-    (void)root; (void)path; (void)peer; (void)dev; (void)inode; (void)size; (void)other;
+    (void)root; (void)path; (void)twin; (void)mount; (void)peer; (void)second; (void)volume;
+    (void)dev; (void)inode; (void)size; (void)other;
     (void)stamp; (void)count; (void)prior; (void)nprior; (void)apply;
     return -1;
 #endif
