@@ -1,51 +1,95 @@
-![Bloodtrees · Git worktrees, copy on write](art/hero.webp)
+<picture>
+  <source media="(max-width: 600px)" srcset="art/press/cover-tall.webp">
+  <img src="art/press/cover-wide.webp" alt="Bloodtrees: Git worktrees that share disk blocks, not edits. Separate red maple trees stand above ground and share one root system below. One tree has a single gold cluster: one private edit.">
+</picture>
 
-**Git worktrees that share disk blocks, not edits.** Open another branch in your editor, run a build, or give an agent its own repository. You get ordinary files. No daemon, mount or editor plugin.
+<p align="center"><strong>Open another branch in your editor, run a build, or give an agent its own repository.</strong><br>
+Checkouts share unchanged disk blocks, never edits. You get ordinary files.<br>
+No daemon, mount or editor plugin.</p>
 
 ```sh
-btree add ../review --linked --branch review    # a new branch in a Git worktree
-btree add ../experiment --branch main           # independent, even on the same branch
-btree wt list                                   # Git's list of registered worktrees
+# a Git worktree on a new branch
+btree add ../fix --linked --branch fix
+
+# independent repo, even on main
+btree add ../experiment --branch main
+
+# Git's list of registered worktrees
+btree wt list
 ```
 
-`btree` is short for `bloodtrees`. Both names accept every command.
+<p align="center">
+<a href="#install">Install</a> ·
+<a href="#the-race">The race</a> ·
+<a href="#disk-use">Disk use</a> ·
+<a href="#switch-from-git">Switch from Git</a> ·
+<a href="#convert-a-checkout">Convert</a> ·
+<a href="#estimate-savings">Estimate</a> ·
+<a href="#pool-existing-worktrees">Pool</a> ·
+<a href="#builds">Builds</a> ·
+<a href="#platforms">Platforms</a>
+</p>
 
-[Install](#install) · [Estimate savings](#estimate-savings) · [Pool worktrees](#pool-existing-worktrees) · [Benchmarks](#the-race) · [Switch from Git](#switch-from-git) · [Convert](#convert-a-checkout) · [Builds](#builds) · [Platforms](#platforms)
+`btree` is short for `bloodtrees`. Both names accept every command. It is written in [Anomaly Blood](https://github.com/anomalyco/blood).
+
+## The race
+
+<picture>
+  <source media="(max-width: 600px)" srcset="art/press/race-tall.svg">
+  <img src="art/press/race-wide.svg" alt="Plate I. Create, edit, restore and remove, six cycles per tool on one time axis, replayed at real speed. A small maple appears as each checkout becomes ready. btree finishes in 2.40 seconds, Git in 3.30 and git twig in 5.85.">
+</picture>
+
+**Six worktrees created, 96 files edited and restored, six clean worktrees removed in 2.40 seconds.** On a 64 MiB Linux Btrfs fixture, the full cycle with `btree add --linked` took **27.3% less time than stock Git**.
+
+| Tool | 6 cycles | Create<br>ms | Ready<br>ms | Remove<br>ms |
+| --- | ---: | ---: | ---: | ---: |
+| **btree** | **2.40 s** | **69** | **283** | 79 |
+| Git | 3.30 s | 260 | 472 | **66** |
+| git twig | 5.85 s | 543 | 758 | 76 |
+
+Ready includes creation **and the first `git status`**. Stage columns are medians. The plate replays the measured phases back to back, restores included, without the validation gaps. Git handled every removal. We ran all six orders and kept every sample. With reduced motion turned on, you see the finished chart.
+
+**Where Git won.** The [measured build](https://github.com/hffmnnj/bloodtrees/tree/283b548d0194a5acc7f67ba0d35f9718a34f3618) won all six races against stock Git and git twig. Four more races added Git tuned to four checkout workers, and tuned Git won on large, small and medium files. On the large fixture it took 2.14 s while `btree` took 3.55 s, behind stock Git too. `btree` won on mixed files. That makes **7 of 10 comparisons** and **41 of 60 rounds**.
+
+[GIF with live counts](art/race.gif) · [Raw timings](bench/race.json) · [All ten races and outliers](bench/README.md#two-complete-runs) · [Where the time went](bench/README.md#finding-the-bottleneck) · [Reproduce](bench/README.md)
+
+<details>
+<summary>Switching revisions: speed, memory and disk use</summary>
+
+**80 changed files, one packed repository.** Reusing Git readers cut creation time from 74 to 55 ms. Through first status, Git was faster: 104 vs 124 ms. Bloodtrees used **2,880 vs 20,800 KiB** of private file data, and its largest process peaked at **11.6 vs 41.6 MiB** during creation. [Loose and packed repositories](bench/README.md#reusing-git-readers)
+
+In an earlier run with 12 of 32 files changed, `btree` was ready in **166 ms with 432 KiB of private file data**. Git took 240 ms and used 32,896 KiB. Git won five of the eight ready-time comparisons, including all three single-file revision changes. [Samples and method](bench/README.md#streaming-large-files)
+
+</details>
+
+**Tested on itself.** Eight concurrent worktrees built from one dirty checkout kept nine edits to the same file isolated. The [dogfood test](tests/dogfood.py) rebuilt and ran `btree` inside one of them. A separate stress run registered **80 worktrees in groups of 16**, mixing adds and conversions. Another checked **5,250 file hashes and link counts** across SHA-1 and SHA-256 repositories.
 
 ## Disk use
 
-**59.25 MiB → 17.08 MiB** of unique file data across a primary checkout and three worktrees. In this [Linux Btrfs test](bench/pool.json), comparing each checkout with the primary saved 24 MiB. Letting branches share with one another saved another 18.17 MiB.
+<picture>
+  <source media="(max-width: 600px)" srcset="art/press/blocks-tall.svg">
+  <img src="art/press/blocks-wide.svg" alt="Plate II. One square is 256 KiB. Unique file data in a primary checkout and three worktrees: 59.25 MiB with Git worktrees, 35.25 MiB compared with the primary, 17.08 MiB pooled together.">
+</picture>
 
-![Area represents measured file data: 59.25 MiB with Git, 35.25 MiB after comparing with the primary, 17.08 MiB pooled.](art/rings.svg)
+**59.25 MiB → 17.08 MiB** of unique file data across a primary checkout and three worktrees. In this [Linux Btrfs test](bench/pool.json), comparing each checkout with the primary saved 24 MiB. Letting branches share with one another saved another 18.17 MiB.
 
 That’s **71.2% less file data**, counting the original files too. The measurement counts the union of file extents, not the size of the repository or the change in free disk space. [Reproduce the test](bench/README.md#pool-existing-worktrees)
 
-### When dependencies outweigh the source
-
-On Linux Btrfs, use `--zstd` when creating a checkout. New files inherit compression, even when a package manager or compiler writes directly into the tree.
-
-```sh
-btree add ../web --linked --zstd
-```
-
-In a [TypeScript build](bench/README.md#typescript-checkouts), the original source, a worktree, a private copy of TypeScript and the outputs after an edit used **29.65 MiB with Git, 28.11 MiB with `--linked` and 7.55 MiB with `--linked --zstd`**. The files matched byte for byte. A package manager that already shares dependencies can change that comparison.
-
 ### What an edit costs
 
-Two files can point to the same blocks without being hard links. Edit the third block of A and only A gets the new data. B stays unchanged.
+<picture>
+  <source media="(max-width: 600px)" srcset="art/press/edit-tall.svg">
+  <img src="art/press/edit-wide.svg" alt="Plate III. Two files share their blocks; editing one gives it a single new block. After 16 small edits in a 64 MiB checkout, Git held 64 MiB of private file data while git twig and btree each held 64 KiB.">
+</picture>
 
-![File A points to a new cream block. File B still reads the old third block. The other three blocks stay shared.](art/sharing.svg)
+Two files can point to the same blocks without being hard links. Edit the third block of the file in `review` and only that file gets new data. The one in `main` stays unchanged.
 
-On a [64 MiB checkout](bench/space.json), we edited 16 files in place, 4 KiB each. **Git used the whole grid. `btree` and git twig each used one square.**
-
-![Exclusive working-file data after edits. Each square represents 64 KiB. Git used 1,024 squares and btree used one.](art/scale.svg)
+On a [64 MiB checkout](bench/space.json), we edited 16 files in place, 4 KiB each. **Git used the whole 64 MiB. `btree` and git twig each used 64 KiB.**
 
 **What if the edit moves everything after it?** When switching revisions, Bloodtrees can share the rest of the file at a new offset. In a 4 MiB binary, **inserting 64 KiB cost 64 KiB of private file data. Removing 64 KiB cost zero.** A one-byte insertion broke alignment and needed 3,592 KiB. Git was faster on all three. [All 108 checkouts](bench/README.md#shifted-blocks-and-holes)
 
 <details>
-<summary>Exact measurements, renamed files and different revisions</summary>
-
-![A 64 KiB aligned insertion used 4,164 KiB with Git, 3,656 KiB before shifted clones and 64 KiB now.](art/layout.svg)
+<summary>Exact measurements, shifted blocks, renames and revisions</summary>
 
 | Command | At creation | After edits | Median creation |
 | --- | ---: | ---: | ---: |
@@ -54,7 +98,14 @@ On a [64 MiB checkout](bench/space.json), we edited 16 files in place, 4 KiB eac
 | `btree wt add --detach PATH` | 0 B | 64 KiB | 980 ms |
 | `git worktree add --detach PATH` | 64 MiB | 64 MiB | 259 ms |
 
-Separate [four-round storage run](bench/linux-btrfs.json), timed to command exit. Unlike the three-worktree comparison above, this counts **exclusive working-file extents in the new checkout**. Git files added another 8 KiB per checkout. Btrfs metadata and inline data aren't counted. **0 B does not mean a free checkout.** Editors that replace whole files may allocate more.
+Separate [four-round storage run](bench/linux-btrfs.json), timed to command exit. Unlike Plate II, this counts **exclusive working-file extents in the new checkout**. Git files added another 8 KiB per checkout. Btrfs metadata and inline data aren't counted. **0 B does not mean a free checkout.** Editors that replace whole files may allocate more.
+
+| Older revision, 4 MiB file | Git | Before shifted clones | `btree` now |
+| --- | ---: | ---: | ---: |
+| Insert 64 KiB | 4,164 KiB | 3,656 KiB | **64 KiB** |
+| Remove 64 KiB | 4,100 KiB | 3,592 KiB | **0** |
+| Insert one byte | 4,100 KiB | 3,592 KiB | 3,592 KiB |
+| Replace all data | 4,100 KiB | 4,100 KiB | 4,100 KiB |
 
 - `wt add` runs a full Git checkout, then shares matching blocks. `add --linked` shares from the start.
 - **Renames:** 16 MiB moved to new paths, **0 B** of exclusive file data in both clone-first modes.
@@ -66,103 +117,15 @@ Separate [four-round storage run](bench/linux-btrfs.json), timed to command exit
 
 </details>
 
-## Estimate savings
+### When dependencies outweigh the source
 
-On Linux Btrfs, run `btree space` from a primary or linked checkout. It compares the private blocks in your registered worktrees. It never applies changes.
-
-```sh
-btree space                              # tracked files
-btree space --include-ignored            # also node_modules, target and build
-btree space --include-ignored --from-primary  # use the primary's ignored files as donors too
-btree space --include-ignored --zstd     # compare sharing alone with compressing builds
-btree space --repo ~/src/api --repo ~/src/web --under /var/tmp --json
-```
-
-`--under` filters **where the worktrees live**, not which files to check inside them. Repeat it to include multiple locations. Bloodtrees asks each repository for its worktrees rather than searching a shared temporary directory.
-
-`--zstd` shows **two alternatives**. Both share tracked files and dependencies. One shares matching build blocks; the other compresses build files and shares exact duplicates. Compare the totals, don't add them.
-
-![Estimated savings on four Cargo worktrees: 201.59 MiB from sharing alone, or 241.27 MiB from sharing and compressing builds.](art/plans.svg)
-
-These are estimates, not guaranteed free space. If a registration is stale or a comparison fails, the report flags the partial result and exits nonzero. [How the report works](bench/README.md#estimate-savings)
-
-**Already shared?** On a [repeat scan of 6,144 build outputs](bench/README.md#repeat-scans), `btree space --include-ignored` took **116 ms instead of 233 ms**. When 192 files in the last checkout got a private block again, Bloodtrees read those 192 files there instead of all 1,536.
-
-<details>
-<summary>Make a chart without sharing your paths</summary>
-
-This [two-worktree test](tests/space.py) predicted **11 MiB**. After compaction, the measured file extents shrank by exactly 11 MiB.
-
-![Test fixture with 6 MiB of matching tracked blocks, 3 MiB of dependencies and 2 MiB of build outputs.](art/space.svg)
-
-From the Bloodtrees source directory, use [LDC](https://github.com/ldc-developers/ldc) to draw your own report. The [renderer](art/space.d) only includes aggregate counts, never names or paths.
+On Linux Btrfs, use `--zstd` when creating a checkout. New files inherit compression, even when a package manager or compiler writes directly into the tree.
 
 ```sh
-btree space --repo ~/src/api --include-ignored --json | ldc2 -run art/space.d > space.svg
-btree space --repo ~/src/api --include-ignored --zstd --json | ldc2 -run art/space.d > plans.svg
+btree add ../web --linked --zstd
 ```
 
-</details>
-
-## Pool existing worktrees
-
-Two branches can share files that no longer exist on `main`. On Linux Btrfs, run this from the **primary checkout** to compare only the worktrees you name:
-
-```sh
-btree compact --pool ../review ../feature ../experiment          # read-only estimate
-btree compact --pool ../review ../feature ../experiment --apply  # share matching blocks
-```
-
-In the [three-worktree test](#disk-use), the preview predicted 19,054,592 matching bytes after primary-only compaction. The measured reduction matched it exactly, including two files with private edits.
-
-**At larger scale:** we pooled 423 retained benchmark worktrees in 40 separate repositories. The sum of their measured file extents fell from **6.58 GiB to 1.90 GiB**. All 40 previews matched the reductions, and 70,601 tracked file entries passed the before-and-after checks. [Data and limits](bench/README.md#423-worktrees)
-
-The primary is read-only. Earlier worktrees in the list can supply blocks to later ones. Git object IDs help find renamed files, but the kernel compares the actual bytes before sharing. Files keep their own inodes and edits. A preview estimates matching private blocks, **not guaranteed free space**. Snapshots and partially referenced extents can retain storage.
-
-**Dependencies and builds are opt-in.** The default only checks tracked files. Each of these previews covers a separate set of ignored, untracked files:
-
-```sh
-btree compact --pool ../review ../feature --dependencies   # node_modules
-btree compact --pool ../review ../feature --artifacts      # target
-btree compact --pool ../review ../feature --artifacts=build  # build
-```
-
-The dependency pass finds renamed files across installs. Three test installations took **12 MiB before and 4 MiB + 4 KiB after**. The extra block held a local patch.
-
-The `target` pass compares Rust incremental caches that grew between builds and finds [nearly equal Cargo libraries](bench/README.md#pool-existing-worktrees) with different build fingerprints. Six test graphs went from **13.50 MiB to 7.51 MiB**. The `build` pass finds duplicates in directories such as `app/build/classes`, even after a rename. Neither pass deletes files or treats another checkout's build as valid.
-
-**Only one extra worktree?** Add `--from-primary` to any ignored-file pass. For example, `btree compact --pool ../review --dependencies --from-primary` checks the primary's installed dependencies for read-only matches. Without the flag, ignored files are compared only within the named worktrees. Tracked files already use the primary.
-
-Pause builds and installs before adding `--apply`. Ignored-file pooling starts at 2 KiB. Nested paths count once: `node_modules` takes priority over `target`, then `build`. Pooling skips symlinks, hard links, inline data, compressed destination mappings and blocks already shared. If a file becomes unavailable, earlier matches may already have been shared.
-
-### Compress existing builds
-
-Four worktrees built the same Rust project. They used **320.32 MiB** after an edit and rebuild. Compression alone took that to **114.51 MiB**. Sharing the compressed copies of 54 duplicates took it to **75.01 MiB**. All 1,132 files kept their contents, inodes, permissions and timestamps. [Measurements and replay](bench/README.md#share-compressed-builds)
-
-![Disk usage on Linux Btrfs: compressing and sharing the four Cargo output directories reduced stored data by 76.6%.](art/peers.svg)
-
-```sh
-# From the primary checkout, with builds stopped
-btree compact --zstd ../review ../feature           # read-only estimate
-btree compact --zstd ../review ../feature --apply   # compress existing outputs
-```
-
-**Already packed one build?** Include it with the new one, in either order. In [four separate passes](bench/README.md#one-build-at-a-time), each later worktree reused **18 of 29** outputs. Only the named linked worktrees participate. Ignored `target/` outputs match other `target/` outputs, and `build/` matches `build/`. The primary checkout never supplies compressed files.
-
-<details>
-<summary>What changes on disk?</summary>
-
-![Four separate runs: the first compressed all 29 files, then each later build reused 18 and compressed 11. Stored data fell 34.5% compared with the previous version.](art/rolling.svg)
-
-Bloodtrees compresses an unnamed copy-on-write clone, not the original. If an identical compressed output is available, Bloodtrees checks the entire file and Btrfs compares each range again before sharing. Directory settings stay unchanged. Use `add --zstd` or `run --zstd` for future writes.
-
-Requires Linux Btrfs with 4 KiB blocks, `openat2`, unnamed temporary files and `libzstd.so.1`. Files must be fully allocated, writable by their owner and between 128 KiB and 1 GiB. Only private, uncompressed files can change. Existing files with at least half their data compressed can supply blocks, even when already shared. Hard links, symlinks, `node_modules`, `.lock` and `.part.bin` files are excluded.
-
-`--apply` rechecks the worktree registrations and Git's ignored-file lists. It stages one file at a time and checks for more than twice that file's size in available space before making a clone. If the kernel only compresses part of the clone, Bloodtrees checks for progress before continuing. On interruption, completed ranges stay compressed. Let pending writes settle before previewing again. Bloodtrees won't recompress files that are already shared or partly compressed.
-
-Even a single checkout can benefit. In [four individual runs](bench/README.md#compress-existing-builds), the median `target/` went from 80.08 to 28.63 MiB. On [1,024 distinct outputs](bench/README.md#compression-preview-cost), the read-only preview took 49 ms instead of 92 ms.
-
-</details>
+In a [TypeScript build](bench/README.md#typescript-checkouts), the original source, a worktree, a private copy of TypeScript and the outputs after an edit used **29.65 MiB with Git, 28.11 MiB with `--linked` and 7.55 MiB with `--linked --zstd`**. The files matched byte for byte. A package manager that already shares dependencies can change that comparison.
 
 ## Install
 
@@ -210,39 +173,6 @@ This won't overwrite a local skill or replace Git. To make it the default, add �
 
 </details>
 
-## The race
-
-**Six worktrees created, 96 files edited and restored, six clean worktrees removed in 2.40 seconds.** On a 64 MiB Linux Btrfs fixture, the full cycle with `btree add --linked` took **27.3% less time than stock Git**.
-
-![Real-time replay at 10 fps. At 2.40 s, btree has completed six cycles, Git four and git twig one. Final times: 2.40, 3.30 and 5.85 seconds.](art/race.gif)
-
-| Tool | Create | Ready | Remove | All six cycles |
-| --- | ---: | ---: | ---: | ---: |
-| **btree** | **69 ms** | **283 ms** | 79 ms | **2.40 s** |
-| Git | 260 ms | 472 ms | **66 ms** | 3.30 s |
-| git twig | 543 ms | 758 ms | 76 ms | 5.85 s |
-
-Ready includes creation **and the first `git status`**. Stage columns are medians. Each bar segment is one cycle. The replay runs the measured phases back to back, including restores, without the validation gaps. Git handled every removal. We ran all six orders and kept every sample.
-
-**Where Git won:** the [measured build](https://github.com/hffmnnj/bloodtrees/tree/283b548d0194a5acc7f67ba0d35f9718a34f3618) won all six races against stock Git and git twig. In four more races with Git tuned to four checkout workers, Git won on large, small and medium files. `btree` won on mixed files. That’s **7 of 10 comparisons** and **41 of 60 rounds**.
-
-[Raw timings](bench/race.json) · [All ten races and outliers](bench/README.md#two-complete-runs) · [Where the time went](bench/README.md#finding-the-bottleneck) · [Reproduce](bench/README.md)
-
-<details>
-<summary>Switching revisions: speed, memory and disk use</summary>
-
-**80 changed files, one packed repository.** Reusing Git readers cut creation time from 74 to 55 ms. Through first status, Git was faster: 104 vs 124 ms. Bloodtrees used **2,880 vs 20,800 KiB** of private file data, and its largest process peaked at **11.6 vs 41.6 MiB** during creation. [Loose and packed repositories](bench/README.md#reusing-git-readers)
-
-In an earlier run with 12 of 32 files changed, `btree` was ready in **166 ms with 432 KiB of private file data**. Git took 240 ms and used 32,896 KiB. Git won five of the eight ready-time comparisons, including all three single-file revision changes.
-
-![Time through first Git status and reduction in exclusive file extents across eight workloads](art/stream.svg)
-
-[Samples and method](bench/README.md#streaming-large-files)
-
-</details>
-
-**Tested on itself.** Eight concurrent worktrees built from one dirty checkout kept nine edits to the same file isolated. The [dogfood test](tests/dogfood.py) rebuilt and ran `btree` inside one of them. A separate stress run registered **80 worktrees in groups of 16**, mixing adds and conversions. Another checked **5,250 file hashes and link counts** across SHA-1 and SHA-256 repositories.
-
 ## Switch from Git
 
 | If you want… | Use | What owns the checkout |
@@ -251,7 +181,7 @@ In an earlier run with 12 of 32 files changed, `btree` was ready in **166 ms wit
 | Shared refs with less copying up front | `btree add ../fix --linked` | Registered Git worktree |
 | Independent branches and index | `btree add ../fix --branch fix` | Separate repository |
 
-`btree worktree` and `btree wt` forward the original arguments, streams and exit code to your installed Git. `btree git` accepts the full Git command line, including `-C` and `-c`. Set `BLOODTREES_MODE=worktree` to use `btree` itself in place of `git worktree`.
+`btree worktree` and `btree wt` are a 1:1 wrapper over native Git worktrees: they forward the original arguments, streams and exit code to your installed Git. `btree git` accepts the full Git command line, including `-C` and `-c`. Set `BLOODTREES_MODE=worktree` to use `btree` itself in place of `git worktree`.
 
 **Running several agents?** `btree add --linked` and linked conversions coordinate registration across sibling checkouts. The file checkout work still runs in parallel. Native Git and `btree wt` don't participate in this lock. Avoid mixing the two registration paths at the same time.
 
@@ -309,9 +239,86 @@ Local configuration, hooks, stashes and reflogs aren't migrated. Pause edits dur
 
 **Only one worktree?** On supported Linux filesystems, run `btree compact` in the linked checkout to preview, then `btree compact --apply`. Use `--against PATH` to choose another source. Unlike [pool mode](#pool-existing-worktrees), this command reports candidate pairs and can count bytes already shared.
 
+## Estimate savings
+
+On Linux Btrfs, run `btree space` from a primary or linked checkout. It compares the private blocks in your registered worktrees. It never applies changes.
+
+```sh
+btree space                                # tracked files
+btree space --include-ignored              # plus node_modules, target, build
+btree space --include-ignored --from-primary  # primary's ignored files too
+btree space --include-ignored --zstd       # also compare compressing builds
+btree space --repo ~/src/api --repo ~/src/web --under /var/tmp --json
+```
+
+`--under` filters **where the worktrees live**, not which files to check inside them. Repeat it to include multiple locations. Bloodtrees asks each repository for its worktrees rather than searching a shared temporary directory.
+
+`--zstd` shows **two alternatives**. Both share tracked files and dependencies. One shares matching build blocks; the other compresses build files and shares exact duplicates. Compare the totals, don't add them. On four fresh [Cargo worktrees](bench/README.md#compare-two-storage-plans):
+
+| Plan | Estimate |
+| --- | ---: |
+| Share matching blocks | 201.59 MiB |
+| Share, and compress builds instead | 241.27 MiB |
+
+These are estimates, not guaranteed free space. If a registration is stale or a comparison fails, the report flags the partial result and exits nonzero. [How the report works](bench/README.md#estimate-savings)
+
+**Already shared?** On a [repeat scan of 6,144 build outputs](bench/README.md#repeat-scans), `btree space --include-ignored` took **116 ms instead of 233 ms**. When 192 files in the last checkout got a private block again, Bloodtrees read those 192 files there instead of all 1,536.
+
+<details>
+<summary>Make a chart without sharing your paths</summary>
+
+This [two-worktree test](tests/space.py) predicted **11 MiB**. After compaction, the measured file extents shrank by exactly 11 MiB.
+
+From the Bloodtrees source directory, use [LDC](https://github.com/ldc-developers/ldc) to draw your own report. The [renderer](art/space.d) only includes aggregate counts, never names or paths.
+
+```sh
+btree space --repo ~/src/api --include-ignored --json | ldc2 -run art/space.d > space.svg
+btree space --repo ~/src/api --include-ignored --zstd --json | ldc2 -run art/space.d > plans.svg
+```
+
+</details>
+
+## Pool existing worktrees
+
+Two branches can share files that no longer exist on `main`. On Linux Btrfs, run this from the **primary checkout** to compare only the worktrees you name:
+
+```sh
+btree compact --pool ../review ../feature ../experiment          # estimate
+btree compact --pool ../review ../feature ../experiment --apply  # share
+```
+
+In the [three-worktree test](#disk-use), the preview predicted 19,054,592 matching bytes after primary-only compaction. The measured reduction matched it exactly, including two files with private edits.
+
+**At larger scale:** we pooled 423 retained benchmark worktrees in 40 separate repositories. The sum of their measured file extents fell from **6.58 GiB to 1.90 GiB**. All 40 previews matched the reductions, and 70,601 tracked file entries passed the before-and-after checks. [Data and limits](bench/README.md#423-worktrees)
+
+The primary is read-only. Earlier worktrees in the list can supply blocks to later ones. Git object IDs help find renamed files, but the kernel compares the actual bytes before sharing. Files keep their own inodes and edits. A preview estimates matching private blocks, **not guaranteed free space**. Snapshots and partially referenced extents can retain storage.
+
+**Dependencies and builds are opt-in.** The default only checks tracked files. Each of these previews covers a separate set of ignored, untracked files:
+
+```sh
+btree compact --pool ../review ../feature --dependencies   # node_modules
+btree compact --pool ../review ../feature --artifacts      # target
+btree compact --pool ../review ../feature --artifacts=build  # build
+```
+
+The dependency pass finds renamed files across installs. Three test installations took **12 MiB before and 4 MiB + 4 KiB after**. The extra block held a local patch.
+
+The `target` pass compares Rust incremental caches that grew between builds and finds [nearly equal Cargo libraries](bench/README.md#pool-existing-worktrees) with different build fingerprints. Six test graphs went from **13.50 MiB to 7.51 MiB**. The `build` pass finds duplicates in directories such as `app/build/classes`, even after a rename. Neither pass deletes files or treats another checkout's build as valid.
+
+**Only one extra worktree?** Add `--from-primary` to any ignored-file pass. For example, `btree compact --pool ../review --dependencies --from-primary` checks the primary's installed dependencies for read-only matches. Without the flag, ignored files are compared only within the named worktrees. Tracked files already use the primary.
+
+Pause builds and installs before adding `--apply`. Ignored-file pooling starts at 2 KiB. Nested paths count once: `node_modules` takes priority over `target`, then `build`. Pooling skips symlinks, hard links, inline data, compressed destination mappings and blocks already shared. If a file becomes unavailable, earlier matches may already have been shared.
+
 ## Builds
 
-**Keep debug info and incremental builds.** On Linux Btrfs, start with `--zstd` to compress new build outputs. In a [Rust project with 11 dependencies](bench/README.md#compressed-builds), that took the build directory from **80.08 MiB to 24.45 MiB** after a source edit. The median rebuild took 184 ms instead of 170 ms.
+<picture>
+  <source media="(max-width: 600px)" srcset="art/press/builds-tall.svg">
+  <img src="art/press/builds-wide.svg" alt="Plate IV. Four existing Cargo builds: 320.32 MiB, then 114.51 MiB compressed, then 75.01 MiB compressed and shared. On its own scale, one Rust project with serde: 80.08 MiB plain, 24.45 MiB with --zstd, 12.67 MiB with --zstd --lean-cargo.">
+</picture>
+
+### Compress new builds
+
+**Keep debug info and incremental builds.** On Linux Btrfs, start with `--zstd` to compress new build outputs. In a [Rust project with 11 dependencies](bench/README.md#compressed-builds), that took the build directory from **80.08 MiB to 24.45 MiB** after a source edit. The median rebuild took 184 ms instead of 170 ms. Adding `--lean-cargo` took the same project to 12.67 MiB, and a crate without dependencies to 0.25 MiB.
 
 ```sh
 btree run --zstd -- cargo build       # first build in this checkout
@@ -319,13 +326,36 @@ btree run -- cargo test               # still compressed
 btree status                          # see the policy and logical bytes
 ```
 
-![Disk usage after a Rust edit: compression retains incremental builds. Both flags together use 0.25 MiB for the local crate and 12.67 MiB with dependencies.](art/builds.svg)
-
 `run --zstd` sets a persistent property on **this checkout's new build directory only**. It needs no root access. It won't convert an existing plain directory, change the mount or rewrite old files. Cleanup leaves the directory and its policy in place. If you used `add --zstd`, an ordinary `run` already inherits compression.
 
 **Short-lived Rust checkout?** `btree run --lean-cargo -- cargo build` skips incremental caches and dev debug info on any platform. You can combine both flags on Btrfs. Lean builds can make repeated edits slower. Changing Cargo settings doesn't remove existing outputs.
 
 **Already up to date?** If a command leaves the recorded outputs unchanged, Bloodtrees skips rewriting their manifest. With 16,384 outputs, that saved a [1.75 MiB write](bench/README.md#unchanged-builds-and-cleanup) on every no-op run. The extra checks at removal made large cleanups slower.
+
+### Compress existing builds
+
+Four worktrees built the same Rust project. They used **320.32 MiB** after an edit and rebuild. Compression alone took that to **114.51 MiB**. Sharing the compressed copies of 54 duplicates took it to **75.01 MiB**. All 1,132 files kept their contents, inodes, permissions and timestamps. [Measurements and replay](bench/README.md#share-compressed-builds)
+
+```sh
+# From the primary checkout, with builds stopped
+btree compact --zstd ../review ../feature           # read-only estimate
+btree compact --zstd ../review ../feature --apply   # compress outputs
+```
+
+**Already packed one build?** Include it with the new one, in either order. In [four separate passes](bench/README.md#one-build-at-a-time), each later worktree reused **18 of 29** outputs, ending **34.5% smaller** than the previous version managed. Only the named linked worktrees participate. Ignored `target/` outputs match other `target/` outputs, and `build/` matches `build/`. The primary checkout never supplies compressed files.
+
+<details>
+<summary>What changes on disk?</summary>
+
+Bloodtrees compresses an unnamed copy-on-write clone, not the original. If an identical compressed output is available, Bloodtrees checks the entire file and Btrfs compares each range again before sharing. Directory settings stay unchanged. Use `add --zstd` or `run --zstd` for future writes.
+
+Requires Linux Btrfs with 4 KiB blocks, `openat2`, unnamed temporary files and `libzstd.so.1`. Files must be fully allocated, writable by their owner and between 128 KiB and 1 GiB. Only private, uncompressed files can change. Existing files with at least half their data compressed can supply blocks, even when already shared. Hard links, symlinks, `node_modules`, `.lock` and `.part.bin` files are excluded.
+
+`--apply` rechecks the worktree registrations and Git's ignored-file lists. It stages one file at a time and checks for more than twice that file's size in available space before making a clone. If the kernel only compresses part of the clone, Bloodtrees checks for progress before continuing. On interruption, completed ranges stay compressed. Let pending writes settle before previewing again. Bloodtrees won't recompress files that are already shared or partly compressed.
+
+Even a single checkout can benefit. In [four individual runs](bench/README.md#compress-existing-builds), the median `target/` went from 80.08 to 28.63 MiB. On [1,024 distinct outputs](bench/README.md#compression-preview-cost), the read-only preview took 49 ms instead of 92 ms.
+
+</details>
 
 <details>
 <summary>How build storage and cleanup work</summary>
@@ -383,4 +413,29 @@ Live compaction never patches your files. It compares up to eight tracked files 
 
 </details>
 
-[Blood source](checkout.blood) · [Changed files](delta.blood) · [Early cloning](pipeline.blood) · [Native adapter](native/clone.c) · [Self-hosting test](tests/dogfood.py) · [Illustrations](art/draw.d) · [Field test](art/field.d) · [Replay](art/race.d)
+<picture>
+  <source media="(max-width: 600px)" srcset="art/press/colophon-tall.svg">
+  <img src="art/press/colophon-wide.svg" alt="Bloodtrees. Written in Anomaly Blood. Plates typeset and drawn in D.">
+</picture>
+
+<p align="center">
+<a href="checkout.blood">Blood source</a> ·
+<a href="delta.blood">Changed files</a> ·
+<a href="pipeline.blood">Early cloning</a> ·
+<a href="native/clone.c">Native adapter</a> ·
+<a href="tests/dogfood.py">Self-hosting test</a> ·
+<a href="art/press/main.d">Artwork source</a>
+</p>
+
+<details>
+<summary>Reproduce the artwork</summary>
+
+From the repository root, with [LDC](https://github.com/ldc-developers/ldc), librsvg and ImageMagick:
+
+```sh
+ldc2 -i -Iart -run art/press/main.d
+```
+
+The plates read the committed files in [`bench/`](bench/) and stop if the numbers disagree. Lettering is outlined from a committed [glyph atlas](art/press/glyphs.json), so no fonts need installing. To rebuild the atlas, run [`art/press/glyphs.py`](art/press/glyphs.py) with fontTools, Instrument Serif, Adwaita Sans and Adwaita Mono ([font licenses](art/press/OFL.txt)). The two unlettered grove illustrations were made with GPT Image and flattened onto a plain paper color; D prints the cover lettering over them.
+
+</details>
