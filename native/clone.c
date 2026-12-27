@@ -246,8 +246,40 @@ int bt_volume(const char *dir) {
 
 #include <stdint.h>
 
-// Set compression only on a new, private directory. Existing build
-// directories are queried, never converted or recursively rewritten.
+#if defined(__linux__)
+static int zstd_property(int fd, int enable) {
+    const char property[] = "btrfs.compression";
+    if (enable && fsetxattr(fd, property, "zstd", 4, 0)) return -1;
+    char value[32];
+    ssize_t n = fgetxattr(fd, property, value, sizeof value);
+    if (n < 0) return errno == ENODATA ? 0 : -1;
+    // A directory already configured by the user can have a level suffix.
+    return (n == 4 || (!enable && n > 5 && value[4] == ':')) && !memcmp(value, "zstd", 4);
+}
+#endif
+
+// Check that the property can be set before creating a branch or a
+// worktree registration. Neither the parent nor a named file is changed.
+int bt_can_zstd(const char *parent) {
+#if defined(__linux__)
+    if (bt_volume(parent) != 2) return 0;
+    int dir = open_source(AT_FDCWD, parent, O_PATH | O_DIRECTORY | O_CLOEXEC);
+    if (dir < 0) return 0;
+    int probe = openat(dir, ".", O_TMPFILE | O_EXCL | O_RDWR | O_CLOEXEC, 0600);
+    int result = 0;
+    if (probe >= 0) {
+        result = zstd_property(probe, 1) == 1;
+        if (close(probe)) result = 0;
+    }
+    return close(dir) ? 0 : result;
+#else
+    (void)parent;
+    return 0;
+#endif
+}
+
+// Set compression only on a new, private directory. Existing directories
+// are queried, never converted or recursively rewritten.
 int bt_zstd(const char *path, uint64_t dev, uint64_t inode, int enable) {
 #if defined(__linux__)
     int fd = open_source(AT_FDCWD, path, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
@@ -255,18 +287,11 @@ int bt_zstd(const char *path, uint64_t dev, uint64_t inode, int enable) {
     struct stat st;
     struct statfs fs;
     int result = -1;
-    const char property[] = "btrfs.compression";
     if (inode && !fstat(fd, &st) && st.st_dev == dev && st.st_ino == inode &&
         !fstatfs(fd, &fs) && fs.f_type == BTRFS_SUPER_MAGIC &&
         (!enable || (st.st_uid == geteuid() && (st.st_mode & 07777) == 0700 &&
-                     fgetxattr(fd, "system.posix_acl_default", NULL, 0) < 0 && errno == ENODATA &&
-                     !fsetxattr(fd, property, "zstd", 4, 0)))) {
-        char value[32];
-        ssize_t n = fgetxattr(fd, property, value, sizeof value);
-        // Btrfs can return a level suffix on an existing directory.
-        if (n >= 0 || errno == ENODATA)
-            result = (n == 4 || (!enable && n > 5 && value[4] == ':')) && !memcmp(value, "zstd", 4);
-    }
+                     fgetxattr(fd, "system.posix_acl_default", NULL, 0) < 0 && errno == ENODATA)))
+        result = zstd_property(fd, enable);
     return close(fd) ? -1 : result;
 #else
     (void)path; (void)dev; (void)inode; (void)enable;

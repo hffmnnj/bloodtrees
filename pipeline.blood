@@ -104,7 +104,7 @@ priv fn linked_setup(info: SourceInfo, dest: str, tip: Tip, fresh: bool, opt: Ad
     if jobs.len() != batch.len() || bytes < 1048576 || bytes > 16777216 {
         return (register_plan(info.path, dest, tip, fresh, opt, volume, lock)?, .None)
     }
-    std.sys.Fs.create_dir_mode(state, 0o700)?
+    create_stage(state, opt.zstd)?
     errdefer {
         if std.sys.Fs.exists(state) ?? true { std.sys.Stdio.eprintln("bloodtrees: inspect private stage: $state") }
     }
@@ -167,7 +167,7 @@ priv fn registration_result(source: str, dest: str, tip: Tip, fresh: bool, opt: 
 }
 
 priv fn finish_draft(source: str, dest: str, state: str, volume: i32, plan: Prepared, opt: Add, oid: str, draft: Draft) -> Counts
-    needs { std.sys.Process, std.sys.Fs, Extents, std.tasks.Tasks } fails { Problem, std.sys.IoError } {
+    needs { std.sys.Process, std.sys.Fs, std.sys.Stdio, Extents, std.tasks.Tasks } fails { Problem, std.sys.IoError } {
     let usable = volume == 2 && plan.attr_free && plan.cfg.raw && !plan.cfg.sparse &&
         !plan.cfg.native_crlf && draft.verified.raw && draft.verified.files.len() == draft.batch.len() &&
         same_batch(plan.tree, oid.len(), draft.batch)
@@ -177,7 +177,7 @@ priv fn finish_draft(source: str, dest: str, state: str, volume: i32, plan: Prep
     }
     if !usable {
         discard_draft(state, draft)?
-        std.sys.Fs.create_dir_mode(state, 0o700)?
+        create_stage(state, opt.zstd)?
         return populate_checked(source, dest, state, volume, plan, opt, oid)?
     }
     let seed = Seed { auto: false, native_crlf: false, raw: true }

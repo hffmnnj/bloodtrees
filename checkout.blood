@@ -7,6 +7,7 @@ priv struct Add {
     cones: Vec<str> = []
     copy: bool = false
     linked: bool = false
+    zstd: bool = false
 }
 
 priv fn relative_name(name: str) -> bool {
@@ -36,6 +37,8 @@ priv fn parse_add(args: Vec<str>) -> Add fails { Problem } {
             options.copy = true
         } else if arg == "--linked" {
             options.linked = true
+        } else if arg == "--zstd" && !options.zstd {
+            options.zstd = true
         } else if arg == "--branch" || arg == "--only" {
             i += 1
             if i == args.len() || args[i].is_empty() || args[i].starts_with("-") {
@@ -1073,13 +1076,28 @@ priv fn volume_type(path: str) -> i32 needs { Extents } {
 
 priv const SETUP_FAILED: str = "bloodtrees: checkout setup failed; inspect the unfinished destination before retrying"
 
-priv fn claim_destination(source: str, dest: str, copy: bool) -> (u64, i32)
+priv fn claim_destination(source: str, dest: str, copy: bool) -> (std.sys.Stat, i32)
     needs { std.sys.Fs, std.sys.Stdio, Extents } fails { std.sys.IoError } {
     std.sys.Fs.create_dir_mode(dest, 0o700)?
     errdefer std.sys.Stdio.eprintln(SETUP_FAILED)
-    let dev = std.sys.Fs.stat(dest)?.dev
-    let volume = if copy || std.sys.Fs.stat(source)?.dev != dev { 0 } else { volume_type(dest) }
-    (dev, volume)
+    let dir = std.sys.Fs.stat(dest)?
+    let volume = if copy || std.sys.Fs.stat(source)?.dev != dir.dev { 0 } else { volume_type(dest) }
+    (dir, volume)
+}
+
+priv fn can_compress(path: str) -> bool needs { Extents } {
+    provide { std.mem.Arena } {
+        let parent = std.ffi.CStr.from_str(path) catch { std.Malformed { .. } => return false }
+        Extents.can_zstd(parent) == 1
+    }
+}
+
+// Linux publishes private clones by rename. Give those inodes the same
+// policy as files Git creates directly in the working directory.
+priv fn create_stage(path: str, zstd: bool) needs { std.sys.Fs, Extents, std.sys.Stdio }
+    fails { Problem, std.sys.IoError } {
+    if zstd { let _ = create_compressed(path)? }
+    else { std.sys.Fs.create_dir_mode(path, 0o700)? }
 }
 
 priv fn register_locked(source: str, dest: str, tip: Tip, fresh: bool, lock: std.os.Fd)
@@ -1127,7 +1145,11 @@ priv fn add(opt: Add) needs { Shell, Extents, std.tasks.Tasks } fails { Problem,
     let oid = info.oid.clone()
     if std.sys.Fs.exists(info.alternates)? { fail Problem { message: "source borrows its Git objects; use a self-contained clone" } }
     let tip = Tip { oid: oid.clone(), branch: opt.branch.clone() }
-    let (dev, initial, plan, staged) = if opt.linked {
+    if opt.zstd && (std.os.target() != .Linux || !can_compress(std.path.parent(dest) ?? "") ||
+                    (opt.linked && !can_compress(info.common))) {
+        fail Problem { message: "--zstd needs writable Linux Btrfs storage without inherited group or ACL rules" }
+    }
+    let (claimed, initial, plan, staged) = if opt.linked {
         let lock = registration_lock(info.common)?
         defer std.sys.Fs.close_quiet(move lock)
         let fresh = new_branch(source, opt.branch, oid)?
@@ -1143,9 +1165,13 @@ priv fn add(opt: Add) needs { Shell, Extents, std.tasks.Tasks } fails { Problem,
         (setup.0, setup.1, prepare(dest, tip, opt, setup.1, .None)?, draft)
     }
     errdefer std.sys.Stdio.eprintln("bloodtrees: creation failed; inspect the unfinished destination before retrying")
+    // Git's own admin directory is already in place, but working files
+    // have not been populated. Never label the source or shared .git.
+    if opt.zstd { enable_compression(dest, claimed)? }
+    let dev = claimed.dev
     let volume = initial
     let state = std.path.join(plan.admin, "bloodtrees")
-    if staged.is_none() { std.sys.Fs.create_dir_mode(state, 0o700)? }
+    if staged.is_none() { create_stage(state, opt.zstd)? }
     if std.sys.Fs.stat(state)?.dev != dev ||
        (std.os.target() == .Linux && volume != 0 && volume_type(state) == 0) { volume = 0 }
     let totals = if staged is .Some(draft) {

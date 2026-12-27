@@ -14,6 +14,7 @@ priv shareable extern service Extents {
     fn pool(primary: std.ffi.CStr, peer: std.ffi.CStr, dest: std.ffi.CStr, dev: u64, inode: u64, apply: i32) -> i64 = "bt_pool"
     fn pool_hint(path: std.ffi.CStr, dev: u64, inode: u64, mut mapped: [u64]) -> i64 = "bt_pool_hint"
     fn pool_volume(path: std.ffi.CStr) -> i32 = "bt_pool_volume"
+    fn can_zstd(path: std.ffi.CStr) -> i32 = "bt_can_zstd"
     fn zstd(path: std.ffi.CStr, dev: u64, inode: u64, enable: i32) -> i32 = "bt_zstd"
     fn link(target: std.ffi.CStr, dest: std.ffi.CStr, directory: i32) -> i32 = "bt_symlink"
 }
@@ -35,7 +36,7 @@ priv struct Problem { message: str }
 priv const HELP: str = """
 bloodtrees (btree)   independent, space-efficient Git checkouts
 
-  bloodtrees add PATH [REV] [--branch NAME] [--only DIR]... [--linked] [--copy]
+  bloodtrees add PATH [REV] [--branch NAME] [--only DIR]... [--linked] [--copy] [--zstd]
   bloodtrees worktree <git-worktree arguments>    alias: wt
   bloodtrees git <git arguments>
   bloodtrees compact [--against PATH] [--build] [--apply]
@@ -49,6 +50,7 @@ bloodtrees (btree)   independent, space-efficient Git checkouts
   bloodtrees clean [--apply]
 
 Use worktree for native Git semantics, or add for clone-first creation.
+add --zstd compresses new writes in this checkout and its build directory (Linux Btrfs).
 space is a read-only estimate for registered worktrees on Linux Btrfs.
 run isolates build output. --zstd starts a compressed build directory on Linux Btrfs.
 Compression persists there. --lean-cargo skips incremental builds and dev debug info.

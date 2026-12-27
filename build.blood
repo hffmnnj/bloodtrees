@@ -103,30 +103,46 @@ priv fn zstd_directory(path: str, st: std.sys.Stat, enable: bool) -> bool needs 
     }
 }
 
+priv fn enable_compression(path: str, dir: std.sys.Stat)
+    needs { std.sys.Fs, Extents } fails { Problem, std.sys.IoError } {
+    if dir.file_id().is_none() || !zstd_directory(path, dir, true) ||
+       std.sys.Fs.stat(path)?.file_id() != dir.file_id() {
+        fail Problem { message: "could not enable Btrfs zstd on new directory: $path" }
+    }
+}
+
+// Remove only the same, still empty directory. Preserve an unexpected
+// replacement or any contents and report where to inspect them.
+priv fn discard_empty(path: str, dir: std.sys.Stat) needs { std.sys.Fs, Extents, std.sys.Stdio } {
+    let current: Option<std.sys.Stat> = try std.sys.Fs.stat(path)
+    if current is .Some(entry) && dir.file_id().is_some() && entry.file_id() == dir.file_id() {
+        let _ = publish_linux(path, path, "", 0) ?? false
+    }
+    if std.sys.Fs.exists(path) ?? true { std.sys.Stdio.eprintln("bloodtrees: inspect private build directory: $path") }
+}
+
+priv fn create_compressed(path: str) -> std.sys.Stat
+    needs { std.sys.Fs, Extents, std.sys.Stdio } fails { Problem, std.sys.IoError } {
+    std.sys.Fs.create_dir_mode(path, 0o700)?
+    let dir = std.sys.Fs.stat(path) catch {
+        std.sys.IoError { kind, .. } => {
+            std.sys.Stdio.eprintln("bloodtrees: inspect private directory: $path")
+            fail std.sys.io(kind, path)
+        },
+    }
+    errdefer discard_empty(path, dir)
+    enable_compression(path, dir)?
+    dir
+}
+
 // Only publish a new output directory once inheritance is confirmed.
-// Never change the compression policy of an existing build or checkout.
 priv fn compressed_directory(state: str) -> std.sys.Stat
     needs { Shell, Extents } fails { Problem, std.sys.IoError } {
     if volume_type(state) != 2 { fail Problem { message: "--zstd needs private Btrfs build storage" } }
     let (pid, seq) = std.sys.Fs.temp_seed(state)
     let temp = std.path.join(state, "build-zstd-$pid-$seq")
-    std.sys.Fs.create_dir_mode(temp, 0o700)?
-    errdefer {
-        if std.sys.Fs.exists(temp) ?? true { std.sys.Stdio.eprintln("bloodtrees: inspect private build directory: $temp") }
-    }
-    let dir = std.sys.Fs.stat(temp)?
-    let id = dir.file_id()
-    if id.is_none() || dir.kind != .Dir { fail Problem { message: "unsafe private build directory" } }
-    errdefer {
-        let current: Option<std.sys.Stat> = try std.sys.Fs.stat(temp)
-        if current is .Some(entry) && entry.file_id() == id {
-            let _ = publish_linux(temp, state, "", 0) ?? false
-        }
-    }
-    if !zstd_directory(temp, dir, true) {
-        fail Problem { message: "could not enable Btrfs zstd compression; no build started" }
-    }
-    if std.sys.Fs.stat(temp)?.file_id() != id { fail Problem { message: "private build directory changed" } }
+    let dir = create_compressed(temp)?
+    errdefer discard_empty(temp, dir)
     let _ = publish_linux(temp, state, "build", -1)?
     dir
 }
@@ -253,5 +269,8 @@ priv fn workspace(args: Vec<str>) -> u8 needs { Shell, Extents } fails { Problem
         _ => ?,
     }
     if std.sys.Fs.stat(state)?.file_id() != root_id { fail Problem { message: "build state changed" } }
+    if args[0] == "status" && zstd_directory(repo, std.sys.Fs.stat(repo)?, false) {
+        std.sys.Stdio.write_out("Checkout compression: zstd (inherited by new files)\n")?
+    }
     managed(args, options, state, created, root_id)?
 }
