@@ -1135,9 +1135,38 @@ python3 -B bench/linked.py ./bloodtrees --baseline /path/to/previous-btree \
   --parent /path/on/btrfs > local-linked.json
 ```
 
-The early path accepts linked `HEAD` checkouts with or without `--branch`. A 4–80 KiB primary index is a hint. The batch must have 64–768 regular files, 1–128 MiB of data and a 64 KiB path budget. At 256 or more paths it skips prediction if more than a quarter are under 2 KiB. Normal checkout can also use wider batches on Linux.
+At the time of this measurement the early path took linked `HEAD` checkouts with or without `--branch`. It required a 4–80 KiB primary index, 64–768 regular files, 1–128 MiB of data and a 64 KiB path budget. [Smaller checkouts now qualify too](#small-linked-checkouts).
 
 Git still lists the pinned tree independently. All paths, modes and object IDs must agree before a prediction is usable. If the tree is stale or needs conversion, Bloodtrees discards its private candidates and falls back. A dirty file either gets a verified patch from a Git blob or gets written from the new index. A branch switch fails even if the new branch points at the right commit. This is not a transaction: a late change can leave a checkout for inspection.
+
+### Small linked checkouts
+
+[252 checkouts](launch.json) · [Benchmark](linked.py) · [Revision and fallback tests](../tests/launch.py) · [Previous build](https://github.com/hffmnnj/bloodtrees/tree/1b6e975e40d31e8baa19a455cfbc26ffb2b1b97d)
+
+`btree add --linked` can hash private copies while Git registers the checkout. That used to start at 64 files and only when asking for `HEAD`. Now eight files can qualify, even when you name the commit by its ID, tag or branch. We tried seven layouts twice, once with `HEAD` and once with the full ID of that same commit.
+
+**Median milliseconds through first `git status`** on Linux Btrfs. Each cell covers six fresh processes, one per ordering of the three tools. Git used four workers with a parallel threshold of 16, so the eight-file fixtures were below that threshold.
+
+| Files × KiB | `HEAD` before | `HEAD` now | `HEAD` Git | ID before | ID now | ID Git |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 8 × 4 | 16.02 | 13.71 | **10.74** | 18.87 | 13.98 | **10.03** |
+| 32 × 8 | 18.75 | 15.79 | **14.21** | 19.23 | 15.43 | **13.79** |
+| 8 × 512 | 34.98 | **28.61** | 39.27 | 61.83 | 55.52 | **40.37** |
+| 16 × 256 | 34.63 | **29.82** | 30.70 | 35.07 | 35.08 | **31.34** |
+| 32 × 128 | 34.68 | **29.54** | 32.10 | 35.82 | **29.80** | 31.77 |
+| 64 × 64 | 30.26 | 30.23 | **29.78** | 35.27 | 29.88 | **28.72** |
+| 32 × 512 | 82.42 | **76.86** | 82.63 | 83.25 | **77.64** | 83.28 |
+
+The new build finished creation sooner than the previous build in all 14 cases, reached first status sooner in 13 and finished the cycle including Git removal sooner in all 14. **Git won eight ready-time comparisons and nine full cycles.** Bloodtrees used more creation CPU time than both alternatives in every case. On 8 × 512 KiB by ID, four of six new-build creations took 38–46 ms and two took 13–14 ms. Both Bloodtrees versions slowed down in that run. Six samples on a busy host can't isolate the effect of spelling a revision differently.
+
+Both Bloodtrees builds used **0 B of exclusive working-file data** in all 14 cases. Git used 32 KiB to 16 MiB. We measured the first checkout per tool with `btrfs filesystem du`, outside the timer. The numbers exclude Git files and filesystem metadata. Before every removal, the script checks file hashes and link counts, both Git states, the revision and registry. It checks the registry again after removal.
+
+The primary index size (512 bytes through 80 KiB) only decides whether to try a prediction. The limits are 8–768 regular files, 32 KiB–128 MiB total and 64 KiB of path arguments. For batches under 1 MiB or with at least 256 files, more than a quarter of the files below 2 KiB rules out prediction. An explicit revision also requires a matching current commit and Git support for `--no-lazy-fetch`. A missing `HEAD` or failed probe does not block a valid requested commit. Git still lists that pinned commit separately before publication.
+
+```sh
+python3 -B bench/linked.py ./bloodtrees --baseline /path/to/1b6e975/bloodtrees \
+  --parent /path/on/btrfs --launch > local-launch.json
+```
 
 ### Packed repositories
 

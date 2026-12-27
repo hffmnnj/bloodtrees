@@ -20,6 +20,24 @@ FIELDS = ["create_ms", "first_status_ms", "ready_ms", "retire_ms", "cycle_ms",
 
 
 PACKED = ("clustered", "scattered", "fragments")
+LAUNCH = {"small": (8, 4), "light": (32, 8), "eight": (8, 512), "sixteen": (16, 256),
+          "cluster": (32, 128), "medium": (64, 64), "large": (32, 512)}
+
+
+def launch_fixture(root, kind):
+    from stream import fixture as exact_fixture
+
+    tag, form = kind.split("-")
+    count, kib = LAUNCH[tag]
+
+    def files():
+        for i in range(count):
+            data = payload((tag, i), kib << 10)
+            yield f"files/{i:04}.bin", data, data
+
+    src, meta, expected, current = exact_fixture(root, kind, files())
+    rev = meta["target_revision"]
+    return src, rev, expected, current, rev if form == "id" else "HEAD"
 
 
 def fixture(root, kind):
@@ -71,8 +89,12 @@ def fixture(root, kind):
     return source, rev, expected, current
 
 
-def run_case(root, kind, binaries):
-    src, rev, wanted, current = fixture(root / kind, kind)
+def run_case(root, kind, binaries, *, launch=False):
+    if launch:
+        src, rev, wanted, current, revision = launch_fixture(root, kind)
+    else:
+        src, rev, wanted, current = fixture(root / kind, kind)
+        revision = "HEAD"
     registry = run(src, "git", "worktree", "list", "--porcelain", "-z")
     status = run(src, "git", "--no-optional-locks", "status", "--porcelain")
     samples, storage = [], {}
@@ -83,9 +105,9 @@ def run_case(root, kind, binaries):
             branch = f"fix/{kind}-{i}-{tool}" if kind == "branch" else ""
             if tool == "Git-4":
                 cmd = ["git", "-c", "checkout.workers=4", "-c", "checkout.thresholdForParallelism=16",
-                       "worktree", "add", "-q", *(["-b", branch] if branch else ["--detach"]), dest, "HEAD"]
+                       "worktree", "add", "-q", *(["-b", branch] if branch else ["--detach"]), dest, revision]
             else:
-                cmd = [binaries[tool], "add", dest, "HEAD", "--linked"]
+                cmd = [binaries[tool], "add", dest, revision, "--linked"]
                 if branch:
                     cmd.extend(["--branch", branch])
             before = resource.getrusage(resource.RUSAGE_CHILDREN)
@@ -115,6 +137,9 @@ def run_case(root, kind, binaries):
                             round(add + first + retire, 3), round(cpu, 3), rss, writes])
     medians = {t: {k: round(statistics.median(row[j] for row in samples if row[1] == t), 3)
                    for j, k in enumerate(FIELDS, 2)} for t in tools}
+    if launch:
+        require(storage["Git-4"] == sum((src / p).stat().st_size for p in wanted)
+                and all(storage[b] == 0 for b in binaries), f"unexpected private bytes: {storage}")
     return dict(revision=rev, paths=len(wanted), exclusive_bytes=storage, medians=medians, samples=samples)
 
 
@@ -153,7 +178,7 @@ def preview_case(root, kind, binaries):
 PREVIEW = ["preview_ms", "maxrss_kib", "oublock"]
 
 
-def benchmark(parent, binaries, packed=False, preview=False):
+def benchmark(parent, binaries, packed=False, preview=False, launch=False):
     require(os.geteuid() and run(parent, "stat", "-f", "-c", "%T", ".") == "btrfs", "use non-root Btrfs")
     root = Path(tempfile.mkdtemp(prefix="bloodtrees-linked-", dir=parent))
     print("Retained sources:", root, file=sys.stderr)
@@ -162,11 +187,13 @@ def benchmark(parent, binaries, packed=False, preview=False):
         Path(__file__).resolve().with_name("meter.c"), "-o", root / "meter")
     cases = {}
     kinds = PACKED if packed or preview else ("clean", "dirty", "patch", "deep", "branch", "inline", "many", "large")
+    if launch:
+        kinds = [f"{tag}-{form}" for tag in LAUNCH for form in ("tip", "id")]
     if preview:
         ENV.update(GIT_OPTIONAL_LOCKS="0")
     time_field = "preview_ms" if preview else "ready_ms"
     for kind in kinds:
-        cases[kind] = (preview_case if preview else run_case)(root, kind, binaries)
+        cases[kind] = preview_case(root, kind, binaries) if preview else run_case(root, kind, binaries, launch=launch)
         print(kind, {t: (v[time_field], v["maxrss_kib"]) for t, v in cases[kind]["medians"].items()},
               file=sys.stderr, flush=True)
     return dict(host=platform.platform(), git=run(root, "git", "--version"),
@@ -182,7 +209,8 @@ if __name__ == "__main__":
     cases = parser.add_mutually_exclusive_group()
     cases.add_argument("--packed", action="store_true", help="test packed repositories with three asset layouts")
     cases.add_argument("--preview", action="store_true", help="compare compact previews in linked packed checkouts")
+    cases.add_argument("--launch", action="store_true", help="test small linked batches at HEAD and its full ID")
     args = parser.parse_args()
     binaries = {"previous": args.baseline.resolve(strict=True), "btree": args.binary.resolve(strict=True)}
     require(not binaries["previous"].samefile(binaries["btree"]), "supply a different baseline")
-    print(json.dumps(benchmark(args.parent.resolve(strict=True), binaries, args.packed, args.preview), indent=2))
+    print(json.dumps(benchmark(args.parent.resolve(strict=True), binaries, args.packed, args.preview, args.launch), indent=2))
