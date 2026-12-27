@@ -156,6 +156,35 @@ def twins():
                     for j in range(copies) for i, data in enumerate(contents)]
 
 
+def edited_copies(root):
+    # Start at the empty revision in the twins test. Supply just one
+    # edited file per distinct blob at a different path in the source.
+    inputs = dict(twins())
+    inputs["tied"] = inputs["fanout"]
+    for tag, files in inputs.items():
+        src, info, expected, _ = fixture(root, tag, files)
+        current = {}
+        for name, data, _ in files:
+            if not name.startswith("copy-000/"):
+                break
+            # The tied variant has no matching parent directory. All
+            # 16 paths are equally close and request the same Git blob.
+            path = "copy-007a/data-000" if tag == "tied" else f"rebuilt/{name}"
+            source = src / path
+            source.parent.mkdir(parents=True, exist_ok=True)
+            changed = payload(("edit", name), BLOCK) + data[BLOCK:]
+            source.write_bytes(changed)
+            current[path] = digest(changed)
+        run(src, "git", "add", "--", *current)
+        run(src, "git", "-c", "user.name=Benchmark", "-c", "user.email=bench@example.invalid",
+            "commit", "-qm", "edited donors")
+        info["donor_revision"] = run(src, "git", "rev-parse", "HEAD")
+        info["donor_bytes"] = info["distinct_bytes"]
+        require(exclusive([src / name for name in current]) == info["donor_bytes"], "expected private donors")
+        verify(src, info["donor_revision"], current)
+        yield tag, src, info, expected, current
+
+
 def fixture(root, tag, files):
     src = root / f"{tag}-source"
     run(root, "git", "init", "-q", "-b", "bench", src)
@@ -286,19 +315,25 @@ def benchmark(binary, parent, baseline, case, retire):
         commands["previous"] = [baseline, "add", "--linked"]
     samples, fixtures, medians = [], {}, {}
     repeated = case in ("twins", "native-twins")
+    edited = case in ("edited-copies", "native-copies")
     columns = COLUMNS + (["unique_file_bytes"] if repeated else [])
-    if case in ("native", "native-twins"):
+    if edited:
+        columns += ["added_file_bytes"]
+    if case in ("native", "native-twins", "native-copies", "native-nested"):
         commands["btree"] = [binary, "wt", "add", "--detach"]
         if baseline:
             commands["previous"] = [baseline, "wt", "add", "--detach"]
-        cases = dict(twins() if repeated else rotations())
-    elif case in ("rotations", "pages", "relocate", "nested", "moves", "twins", "project"):
+        if case == "native-nested":
+            cases = dict(pages(nested=True))
+        elif not edited:
+            cases = dict(twins() if repeated else rotations())
+    elif case in ("rotations", "pages", "relocate", "nested", "moves", "twins", "project", "edited-copies"):
         commands.pop("git")
         commands["git-4"] = ["git", "-c", "checkout.workers=4", "-c", "checkout.thresholdForParallelism=16",
                              "worktree", "add", "--detach"]
         source = {"pages": pages, "relocate": pages, "nested": lambda: pages(nested=True),
                   "rotations": rotations, "moves": moves, "twins": twins}
-        cases = {} if case == "project" else dict(source[case]())
+        cases = {} if case in ("project", "edited-copies") else dict(source[case]())
     elif case == "readers":
         cases = dict(many=batch(80, 256 << 10, 80), uneven=uneven(), large=batch(128, 256 << 10, 128))
     elif case == "layout":
@@ -307,8 +342,12 @@ def benchmark(binary, parent, baseline, case, retire):
         cases = {tag: single(tag) for tag in ("longer", "shorter", "text", "clean")}
         cases.update(mixed=batch(32, 1 << 20, 12), all=batch(16, 1 << 20, 16),
                      many=batch(80, 256 << 10, 80), few=batch(80, 256 << 10, 2))
-    inputs = project(root) if case == "project" else repositories(root, cases, case == "readers",
-                                                                 case in ("relocate", "nested"))
+    if case == "project":
+        inputs = project(root)
+    elif edited:
+        inputs = edited_copies(root)
+    else:
+        inputs = repositories(root, cases, case == "readers", case in ("relocate", "nested", "native-nested"))
     for tag, src, info, expected, current in inputs:
         fixtures[tag] = info
         registry = run(src, "git", "worktree", "list", "--porcelain", "-z")
@@ -327,12 +366,24 @@ def benchmark(binary, parent, baseline, case, retire):
                         want = info["distinct_bytes"] if tool == "btree" else info["target_bytes"]
                         require(cost == want, f"{tag} {tool}: expected {want} bytes in union, got {cost}")
                     values.append(cost)
+                if edited:
+                    from pool import unique
+                    # A single new page shared by two paths has zero
+                    # per-inode exclusive bytes. Count that page once.
+                    donors = list(stamps)
+                    base = unique(donors)
+                    cost = unique(donors + [dest / name for name in expected]) - base
+                    require(base == info["donor_bytes"], "source allocation changed")
+                    if tool != "previous":
+                        want = BLOCK * len(current) if tool == "btree" else info["target_bytes"]
+                        require(cost == want, f"{tag} {tool}: expected {want} new bytes, got {cost}")
+                    values.append(cost)
                 if case in ("rotations", "native") and tool != "previous":
                     private = info["target_bytes"] if tool in ("git", "git-4") else (1 << 20 if tag == "advance" else 0)
                     require(values[-1] == private, f"{tag} {tool}: expected {private} private bytes, got {values[-1]}")
-                if case in ("pages", "relocate", "nested") and tool != "previous":
+                if case in ("pages", "relocate", "nested", "native-nested") and tool != "previous":
                     private = info["files"] * BLOCK if tag in ("remove", "changed", "pair") else 0
-                    if tool == "git-4" or tag == "unrelated":
+                    if tool in ("git", "git-4") or tag == "unrelated":
                         private = info["target_bytes"]
                     require(values[-1] == private, f"{tag} {tool}: expected {private} private bytes, got {values[-1]}")
                 if case == "moves" and tool != "previous":
@@ -380,6 +431,12 @@ if __name__ == "__main__":
     cases.add_argument("--project", dest="case", action="store_const", const="project", help="three pinned Bloodtrees revisions, requires full history")
     cases.add_argument("--moves", dest="case", action="store_const", const="moves", help="equal-length files with moved sections and controls")
     cases.add_argument("--twins", dest="case", action="store_const", const="twins", help="repeated blobs with no source files")
+    cases.add_argument("--edited-copies", dest="case", action="store_const", const="edited-copies",
+                       help="repeated blobs with one renamed and edited source file each")
+    cases.add_argument("--native-copies", dest="case", action="store_const", const="native-copies",
+                       help="edited copies using wt add and stock git worktree add")
+    cases.add_argument("--native-nested", dest="case", action="store_const", const="native-nested",
+                       help="moved packages with the same filename using wt add and stock Git")
     cases.add_argument("--native-twins", dest="case", action="store_const", const="native-twins", help="same new files via wt add and stock git worktree add")
     cli.add_argument("--retire", action="store_true", help="retire verified disposable worktrees after measuring")
     args = cli.parse_args()

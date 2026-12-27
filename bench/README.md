@@ -225,7 +225,7 @@ We changed one 4 KiB block in every 256 KiB of a 16 MiB binary, committed the ed
 
 The build in this comparison handled same-path, same-size, untransformed files between 256 KiB and 16 MiB on Linux Btrfs. The [streaming version](#streaming-large-files) also handles length changes and larger files.
 
-In a live checkout, btree never writes patches. The pre-delta binary could spend all 127 kernel comparisons per 16 MiB repeatedly subdividing mismatched ranges. Now it tries the whole window once, then scans a miss for matching 4 KiB runs and submits at most the 126 longest to `FIDEDUPERANGE`. Only the kernel can approve a remap. The dirty-file regression test verifies the private bytes fell from 16 MiB to 256 KiB and checks both files, their inodes, Git status and both indexes. The extent counter cannot tell how much storage snapshots or partly referenced physical allocations retain.
+In a live checkout, btree never writes patches. The pre-delta binary could spend all 127 kernel comparisons per 16 MiB repeatedly subdividing mismatched ranges. The new path tries the whole window once, then scans a miss for matching 4 KiB runs and submits at most the 126 longest to `FIDEDUPERANGE`. For [edited files under new names](#moving-packages-after-a-native-git-checkout) and known mismatches it can skip the initial whole-window attempt. Only the kernel can approve a remap. The dirty-file regression test verifies the private bytes fell from 16 MiB to 256 KiB and checks both files, their inodes, Git status and both indexes. The extent counter cannot tell how much storage snapshots or partly referenced physical allocations retain.
 
 ## Streaming large files
 
@@ -296,7 +296,7 @@ An exact rename preserves a Git blob ID. Editing the file as well loses both the
 
 Git used the full requested size and reached first status sooner in **all six** cases. The 256-file case took 70–388 ms with the new path. Even a 400.5 ms run on the header insertion stays in the data. Each cell is a median over all six orderings of the new build, [d6f4dce](https://github.com/hffmnnj/bloodtrees/tree/d6f4dce2f58f994e2dc086ffde92fbf303e2a2f3) and Git with four checkout workers. We used a busy host, not an isolated timing lab. Private bytes count exclusive Btrfs file extents, not Git or filesystem metadata.
 
-The fallback needs a different revision, a missing path and no exact object-ID donor. This first test used a regular filename unique in both listings. [Repeated filenames](#when-every-package-uses-the-same-filename) can also match when their parent directories distinguish them. A repeated target blob keeps the [single-copy path](#repeated-files-on-a-new-branch) instead. The two sizes must be within a factor of two and meet the [block-patching limits](#small-files-with-changed-blocks). This search runs only on a full, attribute-free checkout with a successful whole-tree preflight and listings of at most 512 KiB each. The name supplies a lead, not bytes to trust. Git verifies the reconstructed blob, even if the donor was locally edited.
+The fallback needs a different revision, a missing path and no exact object-ID donor. This first test used a regular filename unique in both listings. [Repeated filenames](#when-every-package-uses-the-same-filename) can also match when their parent directories distinguish them. A repeated target blob can [share one verified repair](#one-repair-for-many-copies). The two sizes must be within a factor of two and meet the [block-patching limits](#small-files-with-changed-blocks). This search runs only on a full, attribute-free checkout with a successful whole-tree preflight and listings of at most 512 KiB each. The name supplies a lead, not bytes to trust. Git verifies the reconstructed blob, even if the donor was locally edited.
 
 ```sh
 python3 -B bench/stream.py ./bloodtrees --parent /path/on/btrfs \
@@ -346,6 +346,30 @@ In a separate test a Git hook edited one 4 KiB block and the donor had a differe
 # Build 30da03a separately as in "Switching sparse cones".
 python3 -B bench/stream.py ./bloodtrees --parent /path/on/btrfs \
   --baseline "$prior/bloodtrees" --native --retire > local-native.json
+```
+
+### Moving packages after a native Git checkout
+
+[108 native checkouts](native-nested.json) · [Harness](stream.py) · [Dirty and staged files](../tests/shifted_compact.py)
+
+Run the [same directory move](#when-every-package-uses-the-same-filename) through `btree wt add`. Git creates every file and finishes its hooks first. The wrapper then uses the names in the two indexes to find matching blocks, even if an insertion moved those blocks forward or back.
+
+| Change in each source file | Files | Private data, previous → new | Ready, previous → new | Stock Git ready |
+| --- | ---: | ---: | ---: | ---: |
+| Add a 4 KiB header | 128 | 4 MiB → **0 B** | 62.59 → 81.67 ms | 51.14 ms |
+| Remove a 4 KiB header | 128 | 2 MiB → **512 KiB** | 52.58 → 68.18 ms | 42.45 ms |
+| Replace a block | 64 | 4 MiB → **256 KiB** | 51.17 → 98.10 ms | 38.41 ms |
+| Replace half the file | 256 | 2 MiB → **1 MiB** | 80.90 → 104.19 ms | 68.13 ms |
+| Replace all data | 64 | 4 MiB → 4 MiB | 49.36 → 54.19 ms | 39.28 ms |
+| Move only | 128 | 0 B → 0 B | 93.81 → 93.33 ms | 73.43 ms |
+
+**Stock Git finished first on every input** and retained the full requested size. These medians include first status. We used all six orders of Git, [bd81956](https://github.com/hffmnnj/bloodtrees/tree/bd8195697d2a773ad41392c567b308ab2cbd900d) and [0b52388](https://github.com/hffmnnj/bloodtrees/tree/0b5238841754defe669c2da60319223fef3d9bcc). Each sample measures exclusive working-file extents on Linux Btrfs, not Git administration, temporary space or metadata.
+
+`compact --apply` in a single linked checkout also handles this case. It prefers the same offset, then tries aligning the two ends when the size change is a multiple of 4 KiB and the larger file is at most twice as long. For unequal lengths only complete sectors qualify. `--against PATH` still compares corresponding paths only. This change does not extend `compact --pool` or the `space` estimate.
+
+```sh
+python3 -B bench/stream.py ./bloodtrees --parent /path/on/btrfs \
+  --baseline /path/to/bd81956/bloodtrees --native-nested --retire > local-native-nested.json
 ```
 
 ### More than one changed file
@@ -482,6 +506,38 @@ This path requires a full clone-first checkout, files over 2 KiB, and a bounded 
 ```sh
 python3 -B bench/stream.py ./bloodtrees --parent /path/on/btrfs \
   --baseline "$prior/bloodtrees" --twins --retire > local-twins.json
+```
+
+### One repair for many copies
+
+[108 clone-first checkouts](edited-copies.json) · [108 native checkouts](native-copies.json) · [Harness](stream.py) · [Interruption and isolation tests](../tests/patch_copies.py)
+
+Suppose 16 packages used to ship the same 1 MiB file. Today the repository has one copy under a new directory, with a different first 4 KiB. How much space does the older checkout need?
+
+**Git added 16 MiB. The previous btree added 1 MiB. Both new modes added 4 KiB.** We measured the union of the source and checkout extents, then subtracted the source union. Counting only exclusive bytes would miss that last 4 KiB because every copy shares it. Neither figure includes index files or filesystem metadata.
+
+| Older checkout | Git | Previous linked / native | New, both modes | Linked / tuned Git ready | Native / stock Git ready |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Two copies of 4 MiB | 8 MiB | 4 / 4 MiB | **4 KiB** | 112.31 / 65.99 ms | 96.02 / 68.60 ms |
+| 16 copies of 1 MiB | 16 MiB | 1 / 1 MiB | **4 KiB** | 110.88 / 80.36 ms | 180.34 / 123.05 ms |
+| Same, all names tied | 16 MiB | 1 / 1 MiB | **4 KiB** | 112.30 / 82.56 ms | 333.14 / 125.78 ms |
+| 8 bundles of 8 × 256 KiB | 16 MiB | 2 / 2 MiB | **32 KiB** | 109.42 / 85.36 ms | 150.53 / 128.76 ms |
+| 64 pairs of 64 KiB | 8 MiB | 4 / 4 MiB | **256 KiB** | 79.15 / 53.76 ms | 97.08 / 74.87 ms |
+| 64 different 128 KiB files | 8 MiB | 256 KiB / 8 MiB | **256 KiB** | 69.76 / 50.33 ms | 114.78 / 71.91 ms |
+
+**Git was faster in all 12 comparisons.** Through first status the new linked build also took longer than the previous one on five inputs. We ran each group in all six orders on a busy Linux Btrfs host. The two sets use separate fixtures: `add --linked` competes with four-worker Git, `wt add` with stock Git. All six samples agreed on storage for each tool and input. The previous build was [bd81956](https://github.com/hffmnnj/bloodtrees/tree/bd8195697d2a773ad41392c567b308ab2cbd900d), the new one [0b52388](https://github.com/hffmnnj/bloodtrees/tree/0b5238841754defe669c2da60319223fef3d9bcc).
+
+**Initial writes differ.** With 16 copies, Linux reported 104 median output blocks for clone-first creation, down from 2,144. Four-worker Git used 32,912. The native wrapper still wrote the full checkout (32,848 blocks). Output blocks include Git state and are not a count of physical device writes.
+
+Normally one old path has a longer matching suffix than the rest. In the tied case only the filename matches. Ties qualify only if every closest target needs the same object and there is just one source. The [ambiguity tests](../tests/relocated.py) put the source before, between and after the matches, then add a conflicting target or source.
+
+Clone-first creation verifies a private repair before using it to supply other names. Git checks each copy and the final checkout. One test needs only a single new sector for 771 separate files, crossing a 768-file batch boundary. The native wrapper instead compares the primary file first, then the local copies. The kernel verifies every range before sharing it.
+
+```sh
+for test in edited-copies native-copies; do
+  python3 -B bench/stream.py ./bloodtrees --parent /path/on/btrfs \
+    --baseline /path/to/bd81956/bloodtrees --"$test" --retire > "local-$test.json"
+done
 ```
 
 ### Sharing new files after Git checks them out
