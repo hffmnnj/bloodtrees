@@ -86,9 +86,20 @@ test "skip-worktree, symlinks and gitlinks are never clone candidates" {
 test "a growing blob can cross the patch threshold" {
     assert patchable(262143, 262144)
     assert patchable(131072, 134217728)
-    assert !patchable(131071, 262144)
-    assert !patchable(262144, 262143)
+    // A whole reusable sector below either former threshold is enough.
+    assert patchable(131071, 262144)
+    assert patchable(262144, 262143)
     assert !patchable(262144, 134217729)
+}
+
+test "a partial block is not enough for a private repair" {
+    assert !patchable(4095, 262144)
+    assert !patchable(262144, 4095)
+    assert !patchable(4096, 4096)
+    assert patchable(4096, 4097)
+    assert patchable(4097, 4096)
+    assert patchable(4096, 134217728)
+    assert !patchable(4096, 134217729)
 }
 
 test "tree sizes use the target blob and preserve embedded tabs" {
@@ -102,6 +113,8 @@ test "tree sizes use the target blob and preserve embedded tabs" {
         // path must not be mistaken for a second metadata delimiter.
         let .Some(c) = tree_entry("100644 blob $oid\tname\t2", oid.len()) else { fail std.Malformed { at: 0 } }
         assert c.blob_size >= 2048 && c.path == "name\t2" && c.oid == oid
+        assert tree_entry("100644 blob $oid    bad\tname", oid.len()).is_none()
+        assert tree_entry("100644 blob $oid    18446744073709551616\tname", oid.len()).is_none()
         assert tree_entry("120000 blob $oid    3\tlink", oid.len()).is_none()
         assert tree_entry("160000 commit $oid   -\tmodule", oid.len()).is_none()
     }

@@ -113,6 +113,7 @@ priv struct Seed {
     repair: bool = false
     attr_free: bool = false
     unsized: bool = false
+    sparse_tip: str = ""
     locations: Locations = Locations {}
     cones: Vec<str> = []
     primary: PrimaryFiles = PrimaryFiles {}
@@ -133,7 +134,12 @@ priv fn tree_entry(row: str, oid_len: u64) -> Option<Entry> {
     if tab < end { return .None }
     let name = row[tab + 1..row.len()].clone()
     if !relative_name(name) { return .None }
-    let size = if tab == end { 2048 } else { std.num.parse_u64(row[end..tab].trim()) ?? 2048 }
+    let size = if tab == end { 2048 } else {
+        std.num.parse_u64(row[end..tab].trim()) catch {
+            std.Malformed { .. } => return .None,
+            std.Overflow { .. } => return .None,
+        }
+    }
     .Some(Entry { path: name, oid: row[12..end].clone(), executable: row.starts_with("100755 "),
                   binary: false, blob_size: size })
 }
@@ -613,7 +619,11 @@ priv fn plan_jobs(source: str, state: str, batch: Vec<Entry>, renames: bool, mut
         // If several names claim it, prefer an existing local path.
         if alternate && size.is_some() && hint is .Some(found) && found.unique && found.path != path {
             let length = regular_size(source, found.path)
-            if length > 0 && (seed.unsized || length == e.blob_size) {
+            // A moved file can also have a local insertion or deletion.
+            // Try a resized snapshot only when we can patch it privately.
+            let resized = seed.attr_free && !seed.auto && !seed.native_crlf &&
+                patchable(length, e.blob_size) && length <= 2 * e.blob_size && e.blob_size <= 2 * length
+            if length > 0 && (seed.unsized || length == e.blob_size || resized) {
                 path = found.path.clone()
                 size = .Some(length)
             }
@@ -670,6 +680,11 @@ priv fn clone_batch(source: str, dest: str, state: str, batch: Vec<Entry>, last:
     if !raw || !verified.raw { seed.raw = false }
     if attr_free && !auto && !crlf {
         seed.totals.partial_bytes += patch_misses(state, batch, jobs, mut verified)?
+    } else if !seed.sparse_tip.is_empty() && verified.attr_free && !auto && !crlf {
+        if sparse_sizes(dest, seed.sparse_tip, batch, jobs, verified)? is .Some(sized) {
+            seed.totals.partial_bytes += patch_misses(state, sized, jobs, mut verified)?
+            if !attributes(dest, batch)?.is_empty() { fail Problem { message: "checkout attributes changed during creation" } }
+        }
     }
     // When the entire sparse selection fits in this private stage, Git
     // has already hashed every candidate. Check the index and attributes
@@ -1038,7 +1053,7 @@ priv fn prepare(dest: str, tip: Tip, opt: Add, volume: i32, move listing: Option
     Prepared { admin, cfg, tree, attr_free }
 }
 
-priv fn populate(source: str, dest: str, state: str, volume: i32, plan: Prepared, opt: Add, oid_len: u64, checking: bool) -> Counts
+priv fn populate(source: str, dest: str, state: str, volume: i32, plan: Prepared, opt: Add, oid: str, checking: bool) -> Counts
     needs { std.sys.Process, std.sys.Fs, Extents, std.tasks.Tasks } fails { Problem, std.sys.IoError } {
     let copy = volume == 0
     let cfg = plan.cfg
@@ -1050,6 +1065,7 @@ priv fn populate(source: str, dest: str, state: str, volume: i32, plan: Prepared
     // Full index listings on APFS, ReFS and XFS have no blob sizes.
     // Never expand a sparse source just to try additional locations.
     seed.unsized = !use_tree && !cfg.sparse && opt.cones.is_empty()
+    if volume == 2 && (cfg.sparse || !opt.cones.is_empty()) { seed.sparse_tip = oid.clone() }
     seed.attr_free = use_tree && plan.attr_free
     let listing: Vec<str> = ["ls-files", "-stz"]
     if with_eol { listing.push("--eol") }
@@ -1071,7 +1087,7 @@ priv fn populate(source: str, dest: str, state: str, volume: i32, plan: Prepared
             continue
         }
         seed.totals.selected += 1
-        let entry = if use_tree { tree_entry(row, oid_len) } else { parse_entry(row, with_eol) }
+        let entry = if use_tree { tree_entry(row, oid.len()) } else { parse_entry(row, with_eol) }
         let .Some(e) = entry else { continue }
         if e.path.len() > 4096 { continue }
         if copy || (e.blob_size < 2048 && rows.len() > 256) {
@@ -1190,7 +1206,7 @@ priv fn populate_checked(source: str, dest: str, state: str, volume: i32, plan: 
     let before_head = std.sys.Fs.stat(head)?
     if std.os.target() != .Linux || !opt.branch.is_empty() || !opt.cones.is_empty() || plan.cfg.sparse || !plan.cfg.raw ||
        (std.sys.Fs.read_text(head) ?? "").trim() != tip.oid {
-        let totals = populate(source, dest, state, volume, plan, opt, tip.oid.len(), false)?
+        let totals = populate(source, dest, state, volume, plan, opt, tip.oid, false)?
         if checked_admin(dest, tip)? != plan.admin {
             fail Problem { message: "checkout changed during creation" }
         }
@@ -1198,7 +1214,7 @@ priv fn populate_checked(source: str, dest: str, state: str, volume: i32, plan: 
     }
     let before_index = std.sys.Fs.stat(index)?
     let (totals, _) = all {
-        populate(source, dest, state, volume, plan, opt, tip.oid.len(), true)?,
+        populate(source, dest, state, volume, plan, opt, tip.oid, true)?,
         verify_tree_index(dest)?
     }
     if std.sys.Fs.stat(head)? != before_head || std.sys.Fs.stat(index)? != before_index {

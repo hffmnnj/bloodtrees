@@ -156,10 +156,49 @@ priv fn patch_group(state: str, entries: Vec<Entry>, jobs: Vec<CloneJob>, todo: 
     outcome
 }
 
-// A donor can be slightly shorter than the smallest eligible target.
-// Use the same limits when planning and when checking the real snapshot.
+// One intact 4 KiB sector is enough, even with a partial last page.
+// Two differing single-sector files cannot share anything.
 priv fn patchable(source: u64, target: u64) -> bool {
-    source >= 131072 && target >= 262144 && target <= 134217728
+    source >= 4096 && target >= 4096 && (source > 4096 || target > 4096) && target <= 134217728
+}
+
+// Sparse indexes omit sizes. Ask the pinned tree about just the regular
+// files that failed verification, never walk a skipped directory.
+priv fn sparse_sizes(dest: str, oid: str, batch: Vec<Entry>, jobs: Vec<CloneJob>, verified: Verified) -> Option<Vec<Entry>>
+    needs { std.sys.Process } fails { Problem, std.sys.IoError } {
+    let wanted: Map<str, u64> = Map.new()
+    for i in 0..verified.files.len() {
+        let file = verified.files[i]
+        let k = jobs[file.job].index
+        if file.info.len >= 4096 && verified.hashes[i] != batch[k].oid {
+            let _ = wanted.insert(batch[k].path.clone(), k)
+        }
+    }
+    if wanted.is_empty() { return .None }
+    let args = tree_windows()
+    args.push("--literal-pathspecs")
+    args.push("ls-tree")
+    args.push("-lz")
+    args.push(oid.clone())
+    args.push("--")
+    for e in batch {
+        if wanted.contains(e.path) { args.push(e.path.clone()) }
+    }
+    let listing = git(dest, move args)?
+    let sized = batch.clone()
+    let rows = listing.split("\0")
+    if (rows.pop() ?? "!") != "" { fail Problem { message: "incomplete sparse sizes" } }
+    for row in rows {
+        if (row.find("\t") ?? 0) <= 12 + oid.len() { fail Problem { message: "missing sparse size" } }
+        let .Some(e) = tree_entry(row, oid.len()) else { fail Problem { message: "unexpected sparse blob" } }
+        let .Some(i) = wanted.remove(e.path) else { fail Problem { message: "unexpected sparse path" } }
+        if e.oid != batch[i].oid || e.executable != batch[i].executable {
+            fail Problem { message: "sparse index changed: ${e.path}" }
+        }
+        sized[i].blob_size = e.blob_size
+    }
+    if !wanted.is_empty() { fail Problem { message: "incomplete sparse sizes" } }
+    .Some(sized)
 }
 
 // Patch disjoint files concurrently. Limit the number of Git processes
