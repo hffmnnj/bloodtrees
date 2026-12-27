@@ -8,18 +8,20 @@ priv struct Conversion {
     detach: bool = false
     apply: bool = false
     ignored: bool = false
+    compact_index: bool = false
 }
 
 priv fn conversion(args: Vec<str>) -> Conversion fails { Problem } {
     if args.len() < 4 || args[1] != "--to" || (args[2] != "standalone" && args[2] != "worktree") ||
        args[3].is_empty() || args[3].starts_with("-") {
-        fail Problem { message: "usage: bloodtrees convert --to standalone|worktree NEW_PATH [--repo PRIMARY] [--branch NAME|--detach] [--include-ignored] [--apply]" }
+        fail Problem { message: "usage: bloodtrees convert --to standalone|worktree NEW_PATH [--repo PRIMARY] [--branch NAME|--detach] [--include-ignored] [--compact-index] [--apply]" }
     }
     let plan = Conversion { linked: args[2] == "worktree", dest: args[3].clone() }
     let i: u64 = 4
     while i < args.len() {
         let flag = args[i]
         if flag == "--apply" { plan.apply = true }
+        else if flag == "--compact-index" && !plan.compact_index { plan.compact_index = true }
         else if flag == "--include-ignored" { plan.ignored = true }
         else if flag == "--detach" { plan.detach = true }
         else if (flag == "--repo" || flag == "--branch") && i + 1 < args.len() {
@@ -36,7 +38,8 @@ priv fn conversion(args: Vec<str>) -> Conversion fails { Problem } {
     plan
 }
 
-priv fn check_index(source: str) needs { Shell } fails { Problem, std.sys.IoError } {
+priv fn check_index(source: str) -> str needs { std.sys.Fs, std.sys.Process, std.tasks.Tasks }
+    fails { Problem, std.sys.IoError } {
     let admin = git_path(source, ["rev-parse", "--absolute-git-dir"])?
     for file in ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply",
                  "sequencer", "BISECT_START", "index.lock"] {
@@ -49,11 +52,14 @@ priv fn check_index(source: str) needs { Shell } fails { Problem, std.sys.IoErro
             fail Problem { message: "conversion requires a full, merged index without submodules or hidden entries" }
         }
     }
-    let visible = git(source, ["diff", "--cached", "--no-ext-diff", "--name-only", "-z", "--ita-visible-in-index"])?
-    let present = git(source, ["diff", "--cached", "--no-ext-diff", "--name-only", "-z", "--ita-invisible-in-index"])?
+    let (visible, present, alt) = all {
+        git(source, ["diff", "--cached", "--no-ext-diff", "--name-only", "-z", "--ita-visible-in-index"])?,
+        git(source, ["diff", "--cached", "--no-ext-diff", "--name-only", "-z", "--ita-invisible-in-index"])?,
+        git_path(source, ["rev-parse", "--path-format=absolute", "--git-path", "objects/info/alternates"])?
+    }
     if visible != present { fail Problem { message: "stage intent-to-add entries before converting" } }
-    let alt = git_path(source, ["rev-parse", "--path-format=absolute", "--git-path", "objects/info/alternates"])?
     if std.sys.Fs.exists(alt)? { fail Problem { message: "conversion requires self-contained Git objects" } }
+    admin
 }
 
 priv fn changes(dir: str) -> str needs { std.sys.Process } fails { Problem, std.sys.IoError } {
@@ -81,70 +87,212 @@ priv fn copy_excludes(source: str, dest: str) needs { Shell } fails { Problem, s
 priv struct Snapshot {
     name: str
     info: std.sys.Stat
+    tracked: bool
 }
 
-priv fn snapshot(source: str, ignored: bool) -> Vec<Snapshot> needs { Shell } fails { Problem, std.sys.IoError } {
-    let args: Vec<str> = ["ls-files", "--cached", "--others", "-z"]
+// Adjacent index records usually have the same parent. Validate that
+// directory once per run, not twice per component of every file.
+priv fn transfer_parent(root: str, name: str) -> bool needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
+    if name.is_empty() { return true }
+    let path = root.clone()
+    for part in name.split("/") {
+        path = std.path.join(path, part)
+        let info = std.sys.Fs.stat(path) catch {
+            std.sys.IoError { kind: .NotFound, .. } => return false,
+            _ => ?,
+        }
+        if info.kind != .Dir { fail Problem { message: "not a plain parent directory: $path" } }
+    }
+    true
+}
+
+priv fn snapshot(source: str, ignored: bool) -> Vec<Snapshot>
+    needs { std.sys.Process, std.sys.Fs } fails { Problem, std.sys.IoError } {
+    let args: Vec<str> = ["ls-files", "--cached", "--others", "-vz", "--sparse"]
     if !ignored { args.push("--exclude-standard") }
     let files: Vec<Snapshot> = []
-    for name in git(source, move args)?.split("\0") {
-        if name.is_empty() { continue }
+    let previous = ""
+    let present = true
+    for row in git(source, move args)?.split("\0") {
+        if row.is_empty() { continue }
+        let tracked = row.starts_with("H ")
+        if !tracked && !row.starts_with("? ") { fail Problem { message: "unexpected entry during conversion" } }
+        let name = row[2..row.len()].clone()
         if !relative_name(name) { fail Problem { message: "unsupported or nested path: $name" } }
-        let p = source.clone()
-        let parts = name.split("/")
-        for i in 0..parts.len() {
-            p = std.path.join(p, parts[i])
-            if !std.sys.Fs.exists(p)? { break }
-            let info = std.sys.Fs.stat(p)?
-            if i + 1 < parts.len() {
-                if info.kind != .Dir { fail Problem { message: "not a plain parent directory: $p" } }
-            } else if info.kind == .File || info.kind == .Symlink {
-                files.push(Snapshot { name: name.clone(), info })
-            } else {
-                fail Problem { message: "cannot safely snapshot a directory or device: $p" }
-            }
+        let parent = std.path.parent(name) ?? ""
+        if parent != previous {
+            present = transfer_parent(source, parent)?
+            previous = parent
         }
+        if !present { continue }
+        let p = std.path.join(source, name)
+        let info = std.sys.Fs.stat(p) catch {
+            std.sys.IoError { kind: .NotFound, .. } => continue,
+            _ => ?,
+        }
+        if info.kind != .File && info.kind != .Symlink {
+            fail Problem { message: "cannot safely snapshot a directory or device: $p" }
+        }
+        files.push(Snapshot { name, info, tracked })
     }
     files
 }
 
-priv fn link_copy(from: str, to: str) needs { Extents, std.sys.Fs } fails { std.sys.IoError, Problem } {
-    let target = std.sys.Fs.read_link(from)?
-    let parent = std.path.parent(from) ?? "."
-    let abs = std.path.join_in(std.path.host_flavor(), parent, target)
-    let dir = try { std.sys.Fs.stat(abs)?.kind == .Dir } catch { std.sys.IoError { .. } => false }
+@derive(Copy)
+priv enum EntryKind { File, Folder, Link, FolderLink }
+
+priv fn create_entry(from: str, to: str, prefix: u64, parent: std.sys.FileId, mode: u16, entry: EntryKind,
+                     original: Option<std.sys.FileId>) -> bool
+    needs { Extents } fails { std.sys.IoError, Problem } {
+    let kind: i32 = match entry { .File => 0, .Folder => 1, .Link => 2, .FolderLink => 3 }
+    let guard: Vec<u64> = [parent.dev, parent.low, parent.high]
+    if original is .Some(id) { guard.push(id.dev); guard.push(id.low); guard.push(id.high) }
     provide { std.mem.Arena } {
-        let a = std.ffi.CStr.from_str(target) catch { std.Malformed { .. } => fail std.sys.io(.Invalid, from) }
+        let a = std.ffi.CStr.from_str(from) catch { std.Malformed { .. } => fail std.sys.io(.Invalid, from) }
         let b = std.ffi.CStr.from_str(to) catch { std.Malformed { .. } => fail std.sys.io(.Invalid, to) }
-        if Extents.link(a, b, if dir { 1 } else { 0 }) != 1 {
-            fail Problem { message: "could not reproduce symlink: $to" }
-        }
+        let result = Extents.create_entry(a, b, prefix, guard, mode.to_i32(), kind)
+        if result < 0 { fail Problem { message: "could not safely create conversion entry: $to" } }
+        result == 1
     }
 }
 
-priv fn materialize(source: str, dest: str, files: Vec<Snapshot>) -> Counts
-    needs { Shell, Extents } fails { Problem, std.sys.IoError } {
-    let totals = Counts { selected: files.len() }
-    for f in files {
-        let from = std.path.join(source, f.name)
-        let parts = f.name.split("/")
-        let to = dest.clone()
-        for i in 0..parts.len() {
-            to = std.path.join(to, parts[i])
-            if i + 1 == parts.len() { break }
-            if std.sys.Fs.exists(to)? { directory(to)? } else { std.sys.Fs.create_dir_mode(to, 0o700)? }
-        }
-        if std.sys.Fs.exists(to)? { fail Problem { message: "path collision: $to" } }
-        if f.info.kind == .Symlink {
-            link_copy(from, to)?
-        } else if duplicate(from, to, f.info.mode & 0o777, false)? {
-            totals.shared += 1
-            totals.bytes += f.info.len
+priv struct Transfer {
+    totals: Counts
+    stamps: Vec<std.sys.Stat>
+    parents: Map<str, std.sys.FileId>
+}
+
+priv fn conversion_dir(path: str) -> std.sys.FileId needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
+    let st = std.sys.Fs.stat(path)?
+    let .Some(id) = st.file_id() else { fail Problem { message: "unknown conversion directory: $path" } }
+    if st.kind != .Dir { fail Problem { message: "not a conversion directory: $path" } }
+    id
+}
+
+// A folder that appeared on its own may expose a private file to
+// someone else. Never adopt it, even if the requested name is free.
+priv fn prepare_parent(root: str, root_id: std.sys.FileId, name: str, mut parents: Map<str, std.sys.FileId>) -> std.sys.FileId
+    needs { std.sys.Fs, Extents } fails { Problem, std.sys.IoError } {
+    if name.is_empty() { return root_id }
+    let path = root.clone()
+    let current = root_id
+    for part in name.split("/") {
+        path = std.path.join(path, part)
+        let existing: Option<std.sys.FileId> = try parents.get(path)
+        if existing is .Some(id) {
+            if conversion_dir(path)? != id { fail Problem { message: "conversion directory changed: $path" } }
+            current = id
         } else {
-            let _ = std.sys.Fs.copy_file_with(from, to, std.sys.CopyOptions { overwrite: .FailIfExists })?
+            let _ = create_entry("", path, root.len(), current, 0o700, .Folder, .None)?
+            current = conversion_dir(path)?
+            let _ = parents.insert(path.clone(), current)
         }
     }
-    totals
+    current
+}
+
+// A writer can change an already-dirty file between publication and
+// our first stat. Compare the bytes through pinned handles after taking
+// that stamp, then recheck the stamps on both sides before completion.
+priv fn same_bytes(from: str, to: str, original: std.sys.Stat, copy: std.sys.Stat) -> bool
+    needs { std.sys.Fs } fails { std.sys.IoError } {
+    if original.kind == .Symlink { return std.sys.Fs.read_link(from)? == std.sys.Fs.read_link(to)? }
+    let input = std.sys.Fs.open(from, .ReadNonBlockNoFollow)?
+    defer std.sys.Fs.close_quiet(move input)
+    let output = std.sys.Fs.open(to, .ReadNonBlockNoFollow)?
+    defer std.sys.Fs.close_quiet(move output)
+    if std.sys.Fs.stat_fd(input)? != original || std.sys.Fs.stat_fd(output)? != copy { return false }
+    let size = std.num.min(original.len, 65536u64)
+    let a = std.bytes.Bytes.with_capacity(size)
+    let b = std.bytes.Bytes.with_capacity(size)
+    let offset: u64 = 0
+    while offset < original.len {
+        let n = std.num.min(size, original.len - offset)
+        if std.sys.Fs.read_at(input, offset, n, mut a)? != n || std.sys.Fs.read_at(output, offset, n, mut b)? != n ||
+           !std.bytes.eq(a.view_of(), b.view_of()) { return false }
+        a.clear()
+        b.clear()
+        offset += n
+    }
+    true
+}
+
+priv fn transfer_file(source: str, dest: str, parent: std.sys.FileId, f: Snapshot) -> (std.sys.Stat, bool)
+    needs { std.sys.Fs, Extents } fails { Problem, std.sys.IoError } {
+    let from = std.path.join(source, f.name)
+    let to = std.path.join(dest, f.name)
+    let shared = if f.info.kind == .Symlink {
+        let target = std.sys.Fs.read_link(from)?
+        let is_dir = std.os.target() == .Windows && (try {
+            std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(from))?.kind == .Dir
+        } catch { std.sys.IoError { .. } => false })
+        create_entry(target, to, dest.len(), parent, 0, if is_dir { .FolderLink } else { .Link }, .None)?
+    } else {
+        create_entry(from, to, dest.len(), parent, f.info.mode & 0o777, .File, f.info.file_id())?
+    }
+    let stamp = std.sys.Fs.stat(to)?
+    if stamp.kind != f.info.kind || stamp.nlink > 1 || (stamp.kind == .File && stamp.len != f.info.len) ||
+       (stamp.file_id().is_some() && stamp.file_id() == f.info.file_id()) ||
+       !same_bytes(from, to, f.info, stamp)? {
+        fail Problem { message: "unexpected conversion file: $to" }
+    }
+    (stamp, shared)
+}
+
+priv fn materialize(source: str, dest: str, root_id: std.sys.FileId, files: Vec<Snapshot>) -> Transfer
+    needs { std.sys.Fs, Extents, std.tasks.Tasks } fails { Problem, std.sys.IoError } {
+    let totals = Counts { selected: files.len() }
+    let stamps: Vec<std.sys.Stat> = Vec.with_capacity(files.len())
+    let parents: Map<str, std.sys.FileId> = Map.new()
+    let width = checkout_width()
+    let previous = ""
+    let current = root_id
+    let start: u64 = 0
+    while start < files.len() {
+        if conversion_dir(dest)? != root_id { fail Problem { message: "conversion directory changed: $dest" } }
+        let end = std.num.min(start + 256, files.len())
+        let ids: Vec<std.sys.FileId> = Vec.with_capacity(end - start)
+        // One writer for directory creation. No worker may replace a name.
+        for i in start..end {
+            let parent = std.path.parent(files[i].name) ?? ""
+            if previous != parent {
+                current = prepare_parent(dest, root_id, parent, mut parents)?
+                previous = parent
+            }
+            ids.push(current)
+        }
+        let results = std.tasks.for_n_bounded(end - start, width, |i: u64| -> Result<(std.sys.Stat, bool), Problem> {
+            try {
+                .Ok(transfer_file(source, dest, ids[i], files[start + i])?)
+            } catch {
+                Problem { message } => .Err(Problem { message }),
+                std.sys.IoError { path, kind } => .Err(Problem { message: "$path ($kind)" }),
+            }
+        })
+        for result in move results {
+            let (stamp, shared) = result?
+            if shared { totals.shared += 1; totals.bytes += stamp.len }
+            stamps.push(stamp)
+        }
+        start = end
+    }
+    Transfer { totals, stamps, parents }
+}
+
+// Porcelain can't distinguish two different versions of a dirty or
+// untracked file, and doesn't report local changes to ignored files.
+priv fn check_transfer(dest: str, files: Vec<Snapshot>, move transfer: Transfer) -> Counts
+    needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
+    for (dir, id) in Map.into_entries(move transfer.parents) {
+        if conversion_dir(dir)? != id { fail Problem { message: "conversion directory changed: $dir" } }
+    }
+    for i in 0..files.len() {
+        let path = std.path.join(dest, files[i].name)
+        if std.sys.Fs.stat(path)? != transfer.stamps[i] {
+            fail Problem { message: "file changed during conversion: $path" }
+        }
+    }
+    transfer.totals
 }
 
 priv fn unchanged(before: Vec<Snapshot>, after: Vec<Snapshot>) -> bool {
@@ -152,8 +300,7 @@ priv fn unchanged(before: Vec<Snapshot>, after: Vec<Snapshot>) -> bool {
     for i in 0..before.len() {
         let a = before[i]
         let b = after[i]
-        if a.name != b.name || a.info.file_id() != b.info.file_id() || a.info.len != b.info.len ||
-           a.info.modified != b.info.modified || a.info.mode != b.info.mode || a.info.changed != b.info.changed {
+        if a.name != b.name || a.tracked != b.tracked || a.info != b.info {
             return false
         }
     }
@@ -186,35 +333,64 @@ priv fn staged_tree(source: str, admin: str) -> str needs { Shell } fails { Prob
     git(source, ["write-tree"])?.trim()
 }
 
+// Git can copy the registering worktree's sparse rules even with
+// --no-checkout. Disable them only in the new worktree, while its index
+// is still absent. Never enable worktreeConfig on someone else's repo.
+priv fn sparse_rules(path: str) -> bool needs { std.sys.Process } fails { Problem, std.sys.IoError } {
+    if git(path, ["config", "--bool", "--default", "false", "--get", "core.sparseCheckout"])?.trim() != "true" {
+        return false
+    }
+    if git(path, ["config", "--local", "--bool", "--default", "false", "--get", "extensions.worktreeConfig"])?.trim() != "true" {
+        fail Problem { message: "choose a repository with a full checkout or worktree-specific sparse settings" }
+    }
+    true
+}
+
+priv fn check_primary(source: str, primary: str, dest: str) needs { std.sys.Process, std.sys.Fs, std.tasks.Tasks }
+    fails { Problem, std.sys.IoError } {
+    let (actual, target_format, source_format, _) = all {
+        git_path(primary, ["rev-parse", "--show-toplevel"])?,
+        git(primary, ["rev-parse", "--show-object-format"])?,
+        git(source, ["rev-parse", "--show-object-format"])?,
+        sparse_rules(primary)?
+    }
+    if std.sys.Fs.stat(actual)?.file_id() != std.sys.Fs.stat(primary)?.file_id() || !outside(primary, dest)? {
+        fail Problem { message: "use a Git root for --repo and a destination outside it" }
+    }
+    if target_format != source_format {
+        fail Problem { message: "source and primary use different Git object formats" }
+    }
+}
+
 priv fn convert(plan: Conversion) needs { Shell, Extents, std.tasks.Tasks } fails { Problem, std.sys.IoError } {
+    check_index_version(plan.compact_index)?
     let source = root()?
     let dest = std.sys.Fs.resolve(plan.dest)?
     if std.sys.Fs.exists(plan.dest)? || !outside(source, dest)? {
         fail Problem { message: "choose a new destination outside the source" }
     }
-    check_index(source)?
-    let oid = git(source, ["rev-parse", "--verify", "HEAD^{commit}"])?.trim()
-    let current = git(source, ["branch", "--show-current"])?.trim()
+    let source_admin = check_index(source)?
+    let (oid, current) = all {
+        git(source, ["rev-parse", "--verify", "HEAD^{commit}"])?.trim(),
+        git(source, ["branch", "--show-current"])?.trim()
+    }
     let branch = if plan.detach { "" } else if plan.branch.is_empty() { current.clone() } else { plan.branch.clone() }
     check_branch(source, branch)?
     let primary = if plan.linked { std.sys.Fs.resolve(plan.repo)? } else { source.clone() }
     if plan.linked {
-        let actual = git_path(primary, ["rev-parse", "--show-toplevel"])?
-        if std.sys.Fs.stat(actual)?.file_id() != std.sys.Fs.stat(primary)?.file_id() || !outside(primary, dest)? {
-            fail Problem { message: "use a Git root for --repo and a destination outside it" }
-        }
-        if git(primary, ["rev-parse", "--show-object-format"])? != git(source, ["rev-parse", "--show-object-format"])? {
-            fail Problem { message: "source and primary use different Git object formats" }
-        }
+        check_primary(source, primary, dest)?
         if !plan.apply { let _ = new_branch(primary, branch, oid)? }
     }
     let ignored = if plan.ignored { ignored_paths(source, source)? } else { "" }
     if plan.ignored && plan.linked && ignored_paths(primary, source)? != ignored {
         fail Problem { message: "ignored paths differ under the primary repository's rules; omit --include-ignored" }
     }
-    let status = changes(source)?
-    let files = snapshot(source, plan.ignored)?
+    let (status, files) = all {
+        changes(source)?,
+        snapshot(source, plan.ignored)?
+    }
     let kind = if plan.linked { "linked worktree" } else { "standalone repository" }
+    if plan.compact_index { kind = "$kind, index v4" }
     let tip = if branch.is_empty() { "detached" } else { branch.clone() }
     std.sys.Stdio.write_out("$source -> $dest\n$kind ($tip), ${files.len()} files at $oid\n")?
     if !plan.apply {
@@ -223,47 +399,64 @@ priv fn convert(plan: Conversion) needs { Shell, Extents, std.tasks.Tasks } fail
     }
     // Record the real index as a tree, not a diff. This preserves partially
     // staged files and binary blobs without committing or stashing anything.
-    let source_admin = git_path(source, ["rev-parse", "--absolute-git-dir"])?
     let tree = staged_tree(source, source_admin)?
     let tip_ref = Tip { oid: oid.clone(), branch: branch.clone() }
     let created = false
     errdefer {
         if created { std.sys.Stdio.eprintln("bloodtrees: conversion incomplete; original kept. Inspect the destination and Git worktree list before retrying.") }
     }
-    if plan.linked {
+    let root_id = if plan.linked {
         let common = git_path(primary, ["rev-parse", "--path-format=absolute", "--git-common-dir"])?
         let lock = registration_lock(common)?
         defer std.sys.Fs.close_quiet(move lock)
         let fresh = new_branch(primary, branch, oid)?
         std.sys.Fs.create_dir_mode(dest, 0o700)?
         created = true
+        let id = conversion_dir(dest)?
         // Import only the requested commit and staged tree. No remote or
         // FETCH_HEAD update, tag import, branch reset, or automatic GC.
         let _ = git(primary, ["fetch", "--quiet", "--no-write-fetch-head", "--no-tags", "--no-auto-maintenance",
                               "--no-recurse-submodules", "--", source.clone(), oid.clone(), tree.clone()])?
         register_empty(primary, dest, tip_ref, fresh)?
-        let _ = checked_admin(dest, tip_ref)?
+        id
     } else {
         std.sys.Fs.create_dir_mode(dest, 0o700)?
         created = true
+        let id = conversion_dir(dest)?
         independent(source, dest, tip_ref)?
         if plan.ignored { copy_excludes(source, dest)? }
+        id
     }
-    let _ = git(dest, ["read-tree", tree.clone()])?
+    let admin = checked_admin(dest, tip_ref)?
+    let admin_id = conversion_dir(admin)?
+    let sparse = plan.linked && sparse_rules(dest)?
+    if std.sys.Fs.exists(std.path.join(admin, "index"))? {
+        fail Problem { message: "unexpected index before conversion: $admin" }
+    }
+    if sparse { let _ = git(dest, ["sparse-checkout", "disable"])? }
+    let init: Vec<str> = if plan.compact_index { ["-c", "index.version=4"] } else { [] }
+    init.push("read-tree")
+    init.push(tree.clone())
+    let _ = git(dest, move init)?
     if plan.ignored && ignored_paths(dest, source)? != ignored {
         fail Problem { message: "ignored paths differ under the new checkout's rules; no working files copied" }
     }
-    let totals = materialize(source, dest, files)?
-    if git(dest, ["rev-parse", "HEAD"])?.trim() != oid || git(dest, ["write-tree"])?.trim() != tree ||
-       git(dest, ["branch", "--show-current"])?.trim() != branch || changes(dest)? != status ||
-       (plan.ignored && ignored_paths(dest, dest)? != ignored) {
+    let transfer = materialize(source, dest, root_id, files)?
+    // Both status reads disable optional Git writes. Keep the two
+    // write-tree operations and the final identity checks outside them.
+    let (target_status, source_status) = all { changes(dest)?, changes(source)? }
+    if target_status != status || (plan.ignored && ignored_paths(dest, dest)? != ignored) {
         fail Problem { message: "HEAD, index or working status did not match; inspect both checkouts" }
     }
-    if git(source, ["rev-parse", "HEAD"])?.trim() != oid || staged_tree(source, source_admin)? != tree ||
-       changes(source)? != status || !unchanged(files, snapshot(source, plan.ignored)?) {
+    if source_status != status || checked_admin(source, Tip { oid: oid.clone(), branch: current })? != source_admin ||
+       staged_tree(source, source_admin)? != tree || !unchanged(files, snapshot(source, plan.ignored)?) {
         fail Problem { message: "the source changed during conversion" }
     }
-    let admin = git_path(dest, ["rev-parse", "--absolute-git-dir"])?
+    if checked_admin(dest, tip_ref)? != admin || conversion_dir(admin)? != admin_id ||
+       conversion_dir(dest)? != root_id || git(dest, ["write-tree"])?.trim() != tree {
+        fail Problem { message: "destination or index changed during conversion" }
+    }
+    let totals = check_transfer(dest, files, move transfer)?
     let state = std.path.join(admin, "bloodtrees")
     std.sys.Fs.create_dir_mode(state, 0o700)?
     record_creation(state, oid, totals)?

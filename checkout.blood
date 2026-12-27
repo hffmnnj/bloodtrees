@@ -429,7 +429,7 @@ priv fn verify_run(state: str, jobs: Vec<CloneJob>, indices: Vec<u64>, oid_len: 
         let line = std.bytes.Bytes.new()
         for j in indices {
             let job = jobs[j]
-            if !duplicate(job.from, job.temp, job.mode, true)? { continue }
+            if !duplicate(job.from, job.temp, job.mode)? { continue }
             let info = std.sys.Fs.stat(job.temp)?
             if info.kind != .File || info.nlink != 1 { fail Problem { message: "unsafe clone: ${job.temp}" } }
             if (info.mode & 0o100) != (job.mode & 0o100) { raw = false }
@@ -524,7 +524,7 @@ priv fn stage_verified(dest: str, state: str, batch: Vec<Entry>, jobs: Vec<Clone
     let results = std.tasks.for_n_bounded(jobs.len(), std.num.min(width, checkout_width()), |j: u64| -> Result<bool, std.sys.IoError> {
         let job = jobs[j]
         if flags[job.index] { return .Ok(false) }
-        try duplicate(job.from, job.temp, job.mode, true)
+        try duplicate(job.from, job.temp, job.mode)
     })
     let files: Vec<Candidate> = []
     let pending: Vec<Candidate> = []
@@ -1284,10 +1284,14 @@ priv fn check_index_options(opt: Add, sparse_hint: bool) needs { std.sys.Process
     }
 }
 
-priv fn add(opt: Add) needs { Shell, Extents, std.tasks.Tasks } fails { Problem, std.sys.IoError } {
-    if opt.compact_index && (std.sys.Env.var("GIT_INDEX_VERSION") ?? "4") != "4" {
+priv fn check_index_version(compact: bool) needs { std.sys.Env } fails { Problem } {
+    if compact && (std.sys.Env.var("GIT_INDEX_VERSION") ?? "4") != "4" {
         fail Problem { message: "unset GIT_INDEX_VERSION for --compact-index" }
     }
+}
+
+priv fn add(opt: Add) needs { Shell, Extents, std.tasks.Tasks } fails { Problem, std.sys.IoError } {
+    check_index_version(opt.compact_index)?
     let (info, hint) = if can_pipeline(opt) {
         all { checked_source(opt)?, hint_tree() }
     } else { (checked_source(opt)?, "") }

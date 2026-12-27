@@ -24,7 +24,7 @@ priv shareable extern service Extents {
     fn volume(dir: std.ffi.CStr) -> i32 = "bt_volume"
     fn exact_count(dir: std.ffi.CStr, expected: i32) -> i32 = "bt_exact_count"
     fn publish(src: std.ffi.CStr, root: std.ffi.CStr, name: std.ffi.CStr, count: i32) -> i32 = "bt_publish"
-    fn duplicate(src: [u8], dest: [u8], mode: i32, verify: i32) -> i32 = "bt_clone"
+    fn duplicate(src: [u8], dest: [u8], mode: i32) -> i32 = "bt_clone"
     fn delta_open(dir: std.ffi.CStr, name: std.ffi.CStr, dev: u64, inode: u64, mode: i32, size: u64, mut fds: [i32]) -> i32 = "bt_delta_open"
     fn delta_write(input: i32, fd: i32, offset: u64, blob: [u8], mut pending: [i64]) -> i64 = "bt_delta_write"
     fn delta_finish(input: i32, fd: i32, parent: i32, name: std.ffi.CStr, size: u64) -> i32 = "bt_delta_finish"
@@ -35,11 +35,12 @@ priv shareable extern service Extents {
     fn pool_volume(path: std.ffi.CStr) -> i32 = "bt_pool_volume"
     fn can_zstd(path: std.ffi.CStr) -> i32 = "bt_can_zstd"
     fn zstd(path: std.ffi.CStr, dev: u64, inode: u64, enable: i32) -> i32 = "bt_zstd"
-    fn link(target: std.ffi.CStr, dest: std.ffi.CStr, directory: i32) -> i32 = "bt_symlink"
+    fn create_entry(src: std.ffi.CStr, dest: std.ffi.CStr, prefix: u64, parent: [u64],
+                    mode: i32, kind: i32) -> i32 = "bt_create_entry"
 }
 
-priv fn duplicate(src: str, dest: str, mode: u16, verify: bool) -> bool needs { Extents } fails { std.sys.IoError } {
-    let result = Extents.duplicate(src, dest, mode.to_i32(), if verify { 1 } else { 0 })
+priv fn duplicate(src: str, dest: str, mode: u16) -> bool needs { Extents } fails { std.sys.IoError } {
+    let result = Extents.duplicate(src, dest, mode.to_i32())
     if result < 0 { fail std.sys.io(.Denied, dest) }
     result == 1
 }
@@ -59,16 +60,16 @@ bloodtrees (btree)   independent, space-efficient Git checkouts
   bloodtrees compact --zstd PATH [PATH...] [--link-pairs] [--small-files] [--json] [--apply]
   bloodtrees compact --segments PATH [PATH...] [--shifted] [--link-pairs] [--json] [--apply]
   bloodtrees space [--repo PATH]... [--under PATH]... [--include-ignored [--from-primary] [--zstd [--link-pairs] [--small-files]]] [--json]
-  bloodtrees convert --to standalone NEW_PATH [--apply]
-  bloodtrees convert --to worktree NEW_PATH --repo PRIMARY [--apply]
-      [--branch NAME|--detach] [--include-ignored]
+  bloodtrees convert --to standalone NEW_PATH [--branch NAME|--detach] [--include-ignored] [--compact-index] [--apply]
+  bloodtrees convert --to worktree NEW_PATH --repo PRIMARY
+      [--branch NAME|--detach] [--include-ignored] [--compact-index] [--apply]
   bloodtrees status
   bloodtrees run [--zstd] [--lean-cargo] -- PROGRAM [ARG]...
   bloodtrees clean [--apply]
 
 Use worktree for native Git semantics, or add for clone-first creation.
 add --zstd compresses new writes in this checkout and its build directory (Linux Btrfs).
-add --compact-index requests Git index v4 and, with --only, a sparse index.
+add and convert accept --compact-index for Git index v4. With add --only it also requests a sparse index.
 space is a read-only estimate for registered worktrees on Linux Btrfs.
 compact --zstd compresses private ignored target/ and build/ files in named linked checkouts.
 compact --segments shares matching compressed 128 KiB regions in those outputs (Linux Btrfs).

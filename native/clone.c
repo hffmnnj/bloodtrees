@@ -4,6 +4,7 @@
 #define _GNU_SOURCE
 #endif
 #include <string.h>
+#include <stdint.h>
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -60,40 +61,61 @@ static int wide_path(const char *s, size_t len, wchar_t *w) {
     return n;
 }
 
-int bt_clone(const char *from, size_t n, const char *to, size_t m, int mode, int verify) {
-    (void)mode;
-    (void)verify;
-    wchar_t src[32768], dst[32768];
-    if (!wide_path(from, n, src) || !wide_path(to, m, dst)) return 0;
+static int copy_windows(HANDLE in, HANDLE out);
+
+static int windows_id(HANDLE h, const uint64_t *id) {
+    FILE_ID_INFO info;
+    return GetFileInformationByHandleEx(h, FileIdInfo, &info, sizeof info) &&
+        info.VolumeSerialNumber == id[0] && !memcmp(info.FileId.Identifier, id + 1, 16);
+}
+
+// A failed clone in a checkout stage is a normal miss. For a
+// conversion we need the actual working bytes, so keep the exclusive
+// handle and finish an ordinary copy without reopening the name.
+static int windows_file(const wchar_t *src, const wchar_t *dst, const uint64_t *original) {
     HANDLE in = CreateFileW(src, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING,
                             FILE_FLAG_OPEN_REPARSE_POINT, NULL);
-    if (in == INVALID_HANDLE_VALUE) return 0;
+    int result = original ? -1 : 0;
+    if (in == INVALID_HANDLE_VALUE) return result;
     BY_HANDLE_FILE_INFORMATION info;
-    int ok = 0;
     if (GetFileInformationByHandle(in, &info) &&
-        !(info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT))) {
-        HANDLE out = CreateFileW(dst, GENERIC_READ | GENERIC_WRITE, 0, NULL, CREATE_NEW,
-                                 FILE_ATTRIBUTE_NORMAL, NULL);
+        !(info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) &&
+        (!original || windows_id(in, original))) {
+        DWORD flags = GENERIC_READ | GENERIC_WRITE | (original ? 0 : DELETE);
+        HANDLE out = CreateFileW(dst, flags, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
         if (out != INVALID_HANDLE_VALUE) {
-            ok = duplicate(in, out, cluster_size(src));
-            if (!CloseHandle(out)) ok = 0;
-            if (!ok && !DeleteFileW(dst)) ok = -1;
+            if (duplicate(in, out, cluster_size(src))) result = 1;
+            else if (original) result = copy_windows(in, out);
+            else {
+                FILE_DISPOSITION_INFO remove = { TRUE };
+                if (!SetFileInformationByHandle(out, FileDispositionInfo, &remove, sizeof remove)) result = -1;
+            }
+            if (!CloseHandle(out)) result = -1;
         }
     }
-    CloseHandle(in);
-    return ok;
+    return CloseHandle(in) ? result : -1;
+}
+
+int bt_clone(const char *from, size_t n, const char *to, size_t m, int mode) {
+    (void)mode;
+    wchar_t src[32768], dst[32768];
+    if (!wide_path(from, n, src) || !wide_path(to, m, dst)) return 0;
+    return windows_file(src, dst, NULL);
 }
 #else
+#include <errno.h>
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <sys/resource.h>
 #include <unistd.h>
 #ifdef __APPLE__
 #include <sys/clonefile.h>
+static int open_checked(const char *path, int flags) {
+    return open(path, (flags & ~O_NOFOLLOW) | O_NOFOLLOW_ANY);
+}
 #else
 #include <dirent.h>
 #include <dlfcn.h>
-#include <errno.h>
 #include <linux/btrfs.h>
 #include <linux/fs.h>
 #include <linux/fiemap.h>
@@ -140,25 +162,19 @@ static int open_checked(const char *path, int flags) {
     close(parent);
     return fd;
 }
+
 #endif
 
 // Borrow the two Blood slices, terminating them only for the system
 // calls. Both supported POSIX hosts limit pathnames to at most 4 KiB.
-int bt_clone(const char *src, size_t n, const char *dst, size_t m, int mode, int verify) {
+int bt_clone(const char *src, size_t n, const char *dst, size_t m, int mode) {
     char from[4096], to[4096];
     if (!n || n >= sizeof from || !m || m >= sizeof to || memchr(src, 0, n) || memchr(dst, 0, m)) return 0;
     memcpy(from, src, n);
     memcpy(to, dst, m);
     from[n] = to[m] = 0;
     int flags = O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC;
-#ifdef __linux__
-    int in = verify ? open_checked(from, flags) : open(from, flags);
-#else
-#ifdef O_NOFOLLOW_ANY
-    if (verify) flags = (flags & ~O_NOFOLLOW) | O_NOFOLLOW_ANY;
-#endif
-    int in = open(from, flags);
-#endif
+    int in = open_checked(from, flags);
     if (in < 0) return 0;
     struct stat st;
     if (fstat(in, &st) || !S_ISREG(st.st_mode) || !st.st_size) {
@@ -166,7 +182,6 @@ int bt_clone(const char *src, size_t n, const char *dst, size_t m, int mode, int
         return 0;
     }
 #ifdef __APPLE__
-    (void)verify;
     int created = fclonefileat(in, AT_FDCWD, to, 0) == 0;
     // chmod ignores the umask. Keep clones private rather than widening
     // access or briefly changing the process-wide umask.
@@ -177,7 +192,7 @@ int bt_clone(const char *src, size_t n, const char *dst, size_t m, int mode, int
     int ok = created && ioctl(out, FICLONE, in) == 0;
     // Clones share extents, not the page cache. Overlap the first reads
     // for Git verification with the remaining clones in this batch.
-    if (ok && verify && st.st_size >= 4096)
+    if (ok && st.st_size >= 4096)
         (void)posix_fadvise(out, 0, 1048576, POSIX_FADV_WILLNEED);
     if (created && close(out)) ok = 0;
 #endif
@@ -1540,16 +1555,152 @@ int64_t bt_dedupe(const char *from, const char *to, uint64_t dev, uint64_t inode
 }
 #endif
 
-int bt_symlink(const char *target, const char *to, int directory) {
+// Conversion writes directly into a new checkout, not the checkout
+// engine's private stage. Pin the parent and check the identity recorded
+// by its creator. No fallback may replace or remove an occupied name.
+enum { entry_file, entry_folder, entry_link, entry_folder_link };
 #ifdef _WIN32
-    wchar_t link[32768], dest[32768];
-    if (!wide(target, link) || !wide(to, dest)) return 0;
-    DWORD flags = directory ? SYMBOLIC_LINK_FLAG_DIRECTORY : 0;
-    return CreateSymbolicLinkW(dest, link, flags | 2) || CreateSymbolicLinkW(dest, link, flags);
+static int copy_windows(HANDLE in, HANDLE out) {
+    LARGE_INTEGER zero = {0}, size;
+    if (!GetFileSizeEx(in, &size) || !SetFilePointerEx(in, zero, NULL, FILE_BEGIN) ||
+        !SetFilePointerEx(out, zero, NULL, FILE_BEGIN) || !SetEndOfFile(out)) return -1;
+    BYTE buf[65536];
+    for (LONGLONG left = size.QuadPart; left > 0; ) {
+        DWORD n, written, want = left < (LONGLONG)sizeof buf ? (DWORD)left : (DWORD)sizeof buf;
+        if (!ReadFile(in, buf, want, &n, NULL) || !n ||
+            !WriteFile(out, buf, n, &written, NULL) || written != n) return -1;
+        left -= n;
+    }
+    return 0;
+}
+
+static int create_windows(const wchar_t *from, const wchar_t *to, int kind, const uint64_t *original) {
+    if (kind == entry_folder) return CreateDirectoryW(to, NULL) ? 0 : -1;
+    if (kind != entry_file) {
+        DWORD flags = kind == entry_folder_link ? SYMBOLIC_LINK_FLAG_DIRECTORY : 0;
+        return (CreateSymbolicLinkW(to, from, flags | 2) || CreateSymbolicLinkW(to, from, flags)) ? 0 : -1;
+    }
+    return windows_file(from, to, original);
+}
+
+static int create_child(const char *src, const char *dst, size_t prefix, const uint64_t *id, int mode, int kind) {
+    (void)mode;
+    wchar_t from[32768], to[32768];
+    int start = wide_path(dst, prefix, to);
+    if (!start || !wide(src, from) || !wide(dst, to) || (to[start] != L'\\' && to[start] != L'/')) return -1;
+    HANDLE *pins = HeapAlloc(GetProcessHeap(), 0, sizeof(HANDLE) * (wcslen(to) - start));
+    if (!pins) return -1;
+    int n = 0, result = -1;
+    // OPEN_REPARSE_POINT protects only the last component. Hold every
+    // parent from the new checkout down without FILE_SHARE_DELETE.
+    for (int i = start; to[i]; i++) {
+        if (to[i] != L'\\' && to[i] != L'/') continue;
+        to[i] = 0;
+        HANDLE dir = CreateFileW(to, FILE_READ_ATTRIBUTES, FILE_SHARE_READ, NULL,
+            OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, NULL);
+        if (dir == INVALID_HANDLE_VALUE) goto done;
+        pins[n++] = dir;
+        BY_HANDLE_FILE_INFORMATION st;
+        if (!GetFileInformationByHandle(dir, &st) || !(st.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) ||
+            st.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) goto done;
+        to[i] = L'\\';
+    }
+    if (n && windows_id(pins[n - 1], id)) result = create_windows(from, to, kind, id + 3);
+done:
+    while (n) if (!CloseHandle(pins[--n])) result = -1;
+    HeapFree(GetProcessHeap(), 0, pins);
+    return result;
+}
 #else
-    (void)directory;
-    return symlink(target, to) == 0;
+// Keep zero-filled pages sparse on the ordinary copy path. Bound the
+// read by the original length even if a writer keeps appending.
+static int copy_data(int in, int out, off_t size) {
+    static const unsigned char zero[65536];
+    unsigned char buf[sizeof zero];
+    for (off_t at = 0; at < size; ) {
+        size_t want = size - at < (off_t)sizeof buf ? (size_t)(size - at) : sizeof buf;
+        ssize_t n = pread(in, buf, want, at);
+        if (n <= 0) return -1;
+        if (memcmp(buf, zero, (size_t)n)) {
+            for (ssize_t done = 0; done < n; ) {
+                ssize_t k = pwrite(out, buf + done, (size_t)(n - done), at + done);
+                if (k <= 0) return -1;
+                done += k;
+            }
+        }
+        at += n;
+    }
+    return ftruncate(out, size) ? -1 : 0;
+}
+
+static int convert_file(int in, int dir, const char *leaf, int mode, const uint64_t *original) {
+    struct stat st;
+    if (fstat(in, &st) || !S_ISREG(st.st_mode) || (uint64_t)st.st_dev != original[0] ||
+        st.st_ino != original[1] || original[2]) return -1;
+#ifdef __APPLE__
+    if (st.st_size) {
+        if (!fclonefileat(in, dir, leaf, 0)) return 1;
+        if (errno == EEXIST) return -1;
+    }
+#else
+    // Publish a finished file, including for cross-volume copies.
+    int temp = openat(dir, ".", O_TMPFILE | O_RDWR | O_CLOEXEC, mode & 0777);
+    if (temp >= 0) {
+        int result = st.st_size && !ioctl(temp, FICLONE, in) ? 1 : copy_data(in, temp, st.st_size);
+        int fallback = 0;
+        if (result >= 0 && linkat(temp, "", dir, leaf, AT_EMPTY_PATH)) {
+            fallback = errno == EPERM || errno == ENOENT || errno == EOPNOTSUPP || errno == EINVAL;
+            result = -1;
+        }
+        if (result == 1 && st.st_size >= 4096) (void)posix_fadvise(temp, 0, 1048576, POSIX_FADV_WILLNEED);
+        if (close(temp)) return -1;
+        if (!fallback) return result;
+    }
 #endif
+    int out = openat(dir, leaf, O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC | O_WRONLY, mode & 0777);
+    if (out < 0) return -1;
+    int result = copy_data(in, out, st.st_size);
+    return close(out) ? -1 : result;
+}
+
+static int create_child(const char *src, const char *dst, size_t prefix, const uint64_t *id, int mode, int kind) {
+    const char *leaf = strrchr(dst, '/');
+    char path[4096];
+    if (!leaf || !leaf[1] || (size_t)(leaf - dst) < prefix || (size_t)(leaf - dst) >= sizeof path) return -1;
+    memcpy(path, dst, leaf - dst);
+    path[leaf - dst] = 0;
+    leaf++;
+    int flags = O_NOFOLLOW | O_CLOEXEC;
+#ifdef __APPLE__
+    int dir = open_checked(path, flags | O_DIRECTORY | O_RDONLY);
+#else
+    int dir = open_checked(path, flags | O_DIRECTORY | O_PATH);
+#endif
+    if (dir < 0) return -1;
+    int result = -1;
+    struct stat st;
+    if (!fstat(dir, &st) && (uint64_t)st.st_dev == id[0] && st.st_ino == id[1] && !id[2]) {
+        if (kind == entry_folder) result = mkdirat(dir, leaf, 0700);
+        else if (kind != entry_file) result = symlinkat(src, dir, leaf);
+        else {
+            int in = open_checked(src, flags | O_NONBLOCK | O_RDONLY);
+            if (in >= 0) {
+                result = convert_file(in, dir, leaf, mode, id + 3);
+                if (close(in)) result = -1;
+            }
+        }
+    }
+    return close(dir) ? -1 : result;
+}
+#endif
+
+// -1: incomplete, 0: ordinary copy/directory/symlink, 1: shared file.
+int bt_create_entry(const char *src, const char *dst, uint64_t prefix, const uint64_t *id,
+                    size_t count, int mode, int kind) {
+    if (count != (kind == entry_file ? 6u : 3u) || !prefix || prefix >= strlen(dst) ||
+        kind < entry_file || kind > entry_folder_link)
+        return -1;
+    return create_child(src, dst, prefix, id, mode, kind);
 }
 
 int bt_descriptor_limit(void) {
