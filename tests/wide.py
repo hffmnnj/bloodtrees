@@ -23,6 +23,18 @@ for a in "$@"; do
     break
   fi
   if [ "$a" = hash-object ]; then
+    if [ "$MODE" = blocked ] || [ "$MODE" = redirected ]; then
+      if mkdir "$ROOT/injected" 2>/dev/null; then
+        mkdir -p "$ROOT/dest/paths"
+        if [ "$MODE" = blocked ]; then
+          mkdir -p "$ROOT/dest/paths/p23"
+          printf keep > "$ROOT/dest/paths/p23/f0"
+        else
+          mkdir "$ROOT/outside"
+          ln -s "$ROOT/outside" "$ROOT/dest/paths/p23"
+        fi
+      fi
+    fi
     case "$PWD" in
       */bloodtrees-stage-*)
         echo "HASH-STAGE $PWD" >> "$ROOT/log"
@@ -74,6 +86,15 @@ def checkout(binary, source, root, label, oid, expected, stage, other, low=False
             f"{label}: expected early={stage}, regular={other} in hash log: {log!r}")
     require(not list((source / ".git").glob("bloodtrees-stage-*")), f"{label}: leftover stage")
     admin = Path(git(dest, "rev-parse", "--absolute-git-dir"))
+    if mode in ("blocked", "redirected"):
+        require(result.returncode and "could not safely publish paths/p23/" in result.stderr, result)
+        require(not (admin / "bloodtrees/created").exists(), "marked failed checkout complete")
+        if mode == "blocked":
+            require((dest / "paths/p23/f0").read_bytes() == b"keep", "overwrote occupied name")
+        else:
+            require((dest / "paths/p23").is_symlink() and not list((case / "outside").iterdir()),
+                    "publication followed a redirected parent")
+        return
     if mode == "extra":
         require(result.returncode and "unexpected files in private stage" in result.stderr, result)
         require((admin / "bloodtrees/unexpected").read_bytes() == b"keep", "lost unexpected file")
@@ -157,6 +178,19 @@ def exercise(binary, root):
     require(sorted(paths) == [f"data/{i:04d}.bin" for i in range(256)] + [last], "wrong repair paths")
     require(all((src768 / p).read_bytes() == dirty for p in paths), "dirty files changed")
     path_boundary(binary, root)
+    # Fewer than eight files per directory: publish individual names.
+    src = root / "dispersed"
+    run(root, "git", "init", "-q", "-b", "main", src)
+    files = {f"paths/p{i // 2:02}/f{i % 2}": payload(f"scatter-{i}", 8192) for i in range(192)}
+    for name, data in files.items():
+        (src / name).parent.mkdir(parents=True, exist_ok=True)
+        (src / name).write_bytes(data)
+    oid = commit(src, "many separate parents")
+    expected = {name: digest(data) for name, data in files.items()}
+    for label in ("ordinary", "blocked", "redirected"):
+        checkout(binary, src, root, label, oid, expected, stage=True, other=False, mode=label)
+    checkout(binary, src, root, "low-limit", oid, expected, stage=True, other=False, low=True)
+    verify(src, oid, expected)
 
 
 if __name__ == "__main__":
@@ -167,4 +201,4 @@ if __name__ == "__main__":
     ENV["XDG_CONFIG_HOME"] = str(scratch / "isolated")
     require(run(scratch, "stat", "-f", "-c", "%T", ".") == "btrfs", "fixture is not Btrfs")
     exercise(Path(sys.argv[1]).resolve(strict=True), scratch)
-    print("ok: entry and path boundaries, SHA-256, low file limits, single dirty-path repair")
+    print("ok: entry and path boundaries, SHA-256, low file limits, dirty repairs and publication collisions")

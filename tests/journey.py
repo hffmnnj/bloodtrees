@@ -423,7 +423,7 @@ if [ "$1" = worktree ] && [ "$2" = add ]; then
     if [ ! -f "$GUARD" ] || flock -n "$GUARD" true; then echo "unguarded registration" >&2; exit 71; fi
     if [ "$REJECT" = yes ]; then echo "registration interrupted" >&2; exit 72; fi
     echo add >> "$PROBE"
-elif [ "$1" = read-tree ]; then
+elif [ "$1" = read-tree ] || [ "${5-}" = read-tree ]; then
     flock -n "$GUARD" true || exit 73
     echo read >> "$PROBE"
 fi

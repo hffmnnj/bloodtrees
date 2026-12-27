@@ -173,7 +173,7 @@ priv fn patch_misses(state: str, batch: Vec<Entry>, jobs: Vec<CloneJob>, mut ver
         let f = verified.files[j]
         let job = jobs[f.job]
         let e = batch[job.index]
-        if verified.hashes[j] == e.oid || job.moved || !patchable(f.info.len, e.blob_size) { continue }
+        if verified.hashes[j] == e.oid || !patchable(f.info.len, e.blob_size) { continue }
         todo.push(f.clone())
         positions.push(j)
         large = std.num.max(large, e.blob_size)

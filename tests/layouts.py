@@ -14,6 +14,11 @@ from stream import BLOCK, fixture, layouts
 def changed():
     for tag, case in layouts():
         (_, target, donor), = case
+        # In this combined repo, the unmodified delete donor would be an
+        # exact match for the insert target. Keep testing both deltas.
+        if tag == "delete":
+            prefix = payload("delete-only", BLOCK)
+            target, donor = prefix + target[BLOCK:], prefix + donor[BLOCK:]
         yield tag, target, donor
     # The one-block shift begins on the last block of a pipe window.
     # Preserve two equal regions separated by one edited page.
@@ -33,6 +38,7 @@ def test(binary, root):
     ENV.update(XDG_CONFIG_HOME=str(root / "xdg"), GIT_OPTIONAL_LOCKS="0")
     require(run(root, "stat", "-f", "-c", "%T", ".") == "btrfs", "set TMPDIR to Btrfs")
     src, info, expected, current = fixture(root, "layouts", changed())
+    require(not set(expected.values()).intersection(current.values()), "exact copy bypasses delta test")
     before = [(inode(src / p), (src / p).stat().st_mtime_ns) for p in current]
     index = (src / ".git/index").read_bytes()
     want = {"insert": 16, "delete": 0, "clear": 0, "extend": 1,

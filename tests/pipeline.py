@@ -115,7 +115,8 @@ def checkout(binary, source, mode, oid, expected, hint="HEAD", branch=""):
     require(result.returncode == 0, result.stderr)
     require(not stages, "leftover private stage")
     lines = (root / "log").read_text().splitlines()
-    require("ls-tree --full-tree -rz --end-of-options HEAD" in lines and f"ls-tree -rlz {oid}" in lines,
+    pinned = f"-c core.packedGitWindowSize=1m -c core.packedGitLimit=2m ls-tree -rlz {oid}"
+    require("ls-tree --full-tree -rz --end-of-options HEAD" in lines and pinned in lines,
             "missing hint or authoritative tree")
     common = git(dest, "rev-parse", "--path-format=absolute", "--git-common-dir")
     require((dest / ".git").is_file() and (source / ".git").samefile(common), "wrong worktree registration")

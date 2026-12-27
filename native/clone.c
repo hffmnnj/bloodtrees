@@ -192,7 +192,7 @@ int bt_clone(const char *src, size_t n, const char *dst, size_t m, int mode) {
     int ok = created && ioctl(out, FICLONE, in) == 0;
     // Clones share extents, not the page cache. Overlap the first reads
     // for Git verification with the remaining clones in this batch.
-    if (ok && st.st_size >= 4096)
+    if (ok && st.st_size >= 2048)
         (void)posix_fadvise(out, 0, 1048576, POSIX_FADV_WILLNEED);
     if (created && close(out)) ok = 0;
 #endif

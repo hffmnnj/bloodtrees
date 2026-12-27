@@ -95,6 +95,11 @@ priv struct PrimaryFiles {
     mismatches: Vec<str> = []
 }
 
+priv struct Location {
+    path: str
+    unique: bool
+}
+
 priv struct Seed {
     auto: bool
     native_crlf: bool
@@ -102,8 +107,9 @@ priv struct Seed {
     revision: bool = false
     repair: bool = false
     attr_free: bool = false
+    unsized: bool = false
     indexed: bool = false
-    by_oid: Map<str, str> = Map.new()
+    by_oid: Map<str, Location> = Map.new()
     cones: Vec<str> = []
     primary: PrimaryFiles = PrimaryFiles {}
     mismatches: Vec<str> = []
@@ -199,19 +205,25 @@ priv fn transform_flags(attrs: str, batch: Vec<Entry>, mut seed: Seed) -> Vec<bo
     flags
 }
 
-// Only read the source index for missing paths or large revision changes.
+// Only read the source index for missing paths or revision changes.
 // An object ID is a hint, never proof of the current working bytes.
-priv fn other_path(source: str, oid: str, mut seed: Seed) -> str needs { std.sys.Process } {
+priv fn other_path(source: str, oid: str, mut seed: Seed) -> Option<Location> needs { std.sys.Process } {
     if !seed.indexed {
         seed.indexed = true
         // No skipped directory can supply a working file.
-        let rows = git(source, ["ls-files", "-stz", "--sparse"]) ?? ""
-        for row in rows.split("\0") {
-            let .Some(e) = parse_entry(row, false) else { continue }
-            let _ = seed.by_oid.insert(e.oid.clone(), e.path.clone())
+        let rows = git(source, ["--no-optional-locks", "-c", "core.fsmonitor=false", "ls-files", "-stz", "--sparse"]) ?? ""
+        let at: u64 = 0
+        while at < rows.len() {
+            let end = std.bytes.find_byte(rows, at, rows.len(), 0)
+            if end == rows.len() { break }
+            let entry = parse_entry(rows[at..end].clone(), false)
+            at = end + 1
+            let .Some(e) = entry else { continue }
+            let unique = !seed.by_oid.contains(e.oid)
+            let _ = seed.by_oid.insert(e.oid.clone(), Location { path: e.path.clone(), unique })
         }
     }
-    seed.by_oid.get(oid) ?? ""
+    try seed.by_oid.get(oid)
 }
 
 // A sparse caller often lacks every path in a newly requested cone.
@@ -508,7 +520,7 @@ priv fn stage_verified(dest: str, state: str, batch: Vec<Entry>, jobs: Vec<Clone
     needs { std.sys.Process, std.sys.Fs, Extents, std.tasks.Tasks } fails { Problem, std.sys.IoError } {
     let width: u64 = if jobs.len() < 8 { 1 } else { 4 }
     let attrs = if attr_free { "" } else { attributes(dest, batch)? }
-    if std.os.target() == .Linux && attrs.is_empty() && !auto && !crlf && jobs.len() >= 64 {
+    if std.os.target() == .Linux && attrs.is_empty() && !auto && !crlf && jobs.len() >= 16 {
         let bytes: u64 = 0
         let hash_now = false
         for job in jobs {
@@ -516,7 +528,9 @@ priv fn stage_verified(dest: str, state: str, batch: Vec<Entry>, jobs: Vec<Clone
             if !job.patch_first { hash_now = true }
         }
         // Don't start a set of Git processes that would hash no files.
-        if hash_now && bytes >= 1048576 { return verify_runs(state, jobs, bytes, batch[0].oid.len())? }
+        if hash_now && ((jobs.len() >= 64 && bytes >= 1048576) || (!writers && bytes >= 8388608)) {
+            return verify_runs(state, jobs, bytes, batch[0].oid.len())?
+        }
         if !hash_now { width = 8 }
     }
     let seed = Seed { auto, native_crlf: crlf, raw: true }
@@ -588,10 +602,22 @@ priv fn plan_jobs(source: str, state: str, batch: Vec<Entry>, renames: bool, mut
         let primary = false
         let size: Option<u64> = if !grouped { file_size(source, path) }
             else if sizes[i] < 0 { .None } else { .Some(sizes[i].to_u64()) }
+        let alternate = renames && seed.revision && (seed.unsized || e.blob_size >= 4096)
+        let hint: Option<Location> = if alternate || (renames && size.is_none()) { other_path(source, e.oid, mut seed) } else { .None }
+        // A rotation leaves every name present, but at a different
+        // revision the right blob may be under a neighboring name.
+        // If several names claim it, prefer an existing local path.
+        if alternate && size.is_some() && hint is .Some(found) && found.unique && found.path != path {
+            let length = regular_size(source, found.path)
+            if length > 0 && (seed.unsized || length == e.blob_size) {
+                path = found.path.clone()
+                size = .Some(length)
+            }
+        }
         if size == .Some(0) { continue }
         if size.is_none() {
             if !renames { return [] }
-            path = other_path(source, e.oid, mut seed)
+            path = if hint is .Some(found) { found.path.clone() } else { "" }
             if !path.is_empty() && path != e.path { size = file_size(source, path) }
             if size.is_none() {
                 if !seed.cones.is_empty() {
@@ -610,7 +636,7 @@ priv fn plan_jobs(source: str, state: str, batch: Vec<Entry>, renames: bool, mut
         let mode: u16 = if e.executable { 0o777 } else { 0o666 }
         let direct = !primary && seed.attr_free && !seed.auto && !seed.native_crlf && path == e.path &&
             patchable(size ?? 0, e.blob_size) && (size != .Some(e.blob_size) ||
-            (seed.revision && other_path(source, e.oid, mut seed).is_empty()))
+            (seed.revision && hint.is_none()))
         let from = if primary { std.path.join(seed.primary.root, path) } else { std.path.join(source, path) }
         jobs.push(CloneJob { index: i, from, temp, name, bytes: size ?? 0,
                              mode, moved: path != e.path, primary, patch_first: direct })
@@ -664,7 +690,7 @@ priv fn clone_batch(source: str, dest: str, state: str, batch: Vec<Entry>, last:
 }
 
 priv fn publish_batch(state: str, dest: str, batch: Vec<Entry>, jobs: Vec<CloneJob>, mut folders: Vec<Folder>, verified: Verified, mut seed: Seed)
-    needs { std.sys.Fs, Extents } fails { Problem, std.sys.IoError } {
+    needs { std.sys.Fs, Extents, std.tasks.Tasks } fails { Problem, std.sys.IoError } {
     let files = verified.files
     let expected = folders.len()
     for j in 0..files.len() {
@@ -704,13 +730,17 @@ priv fn publish_batch(state: str, dest: str, batch: Vec<Entry>, jobs: Vec<CloneJ
     for folder in mut folders {
         folder.published = publish_linux(folder.temp, dest, folder.target, folder.verified.to_i32())?
     }
+    let remaining: Vec<u64> = []
     for j in 0..files.len() {
         let job = jobs[files[j].job]
         let e = batch[job.index]
         if verified.hashes[j] != e.oid { continue }
-        if job.folder is .Some(k) && folders[k].published { continue }
+        if job.folder is .Some(k) {
+            if !folders[k].published { let _ = publish_linux(job.temp, dest, e.path, -1)? }
+            continue
+        }
         if std.os.target() == .Linux {
-            let _ = publish_linux(job.temp, dest, e.path, -1)?
+            remaining.push(files[j].job)
             continue
         }
         let target = std.path.join(dest, e.path)
@@ -718,6 +748,20 @@ priv fn publish_batch(state: str, dest: str, batch: Vec<Entry>, jobs: Vec<CloneJ
         std.sys.Fs.make_dir_all(parent)?
         if std.sys.Fs.exists(target)? { fail Problem { message: "path collision: ${e.path}" } }
         std.sys.Fs.rename(job.temp, target)?
+    }
+    // Long lists of scattered files have no common directory to
+    // rename. Join every no-replace move before checking for failure.
+    if remaining.len() >= 32 {
+        let outcomes = std.tasks.for_n_bounded(remaining.len(), checkout_width(), |i: u64| -> Result<bool, Problem> {
+            let job = jobs[remaining[i]]
+            try publish_linux(job.temp, dest, batch[job.index].path, -1)
+        })
+        for outcome in move outcomes { let _ = outcome? }
+    } else {
+        for j in remaining {
+            let job = jobs[j]
+            let _ = publish_linux(job.temp, dest, batch[job.index].path, -1)?
+        }
     }
     for folder in folders {
         if !folder.published { let _ = publish_linux(folder.temp, dest, folder.target, 0)? }
@@ -864,13 +908,23 @@ priv fn no_attributes(dest: str, oid: str, tree: Option<str>) -> bool needs { st
     answer == .Some("")
 }
 
+// Tree walks can map a whole pack for one small header per object.
+// Bound just the two Git readers, not the user's repository settings.
+priv fn tree_windows() -> Vec<str> {
+    ["-c", "core.packedGitWindowSize=1m", "-c", "core.packedGitLimit=2m"]
+}
+
 // Inspect the pinned tree while registering a linked checkout. Avoid
 // size lookups on copy-only volumes and prefer the index for sparse cones.
 priv fn list_tree(repo: str, oid: str, volume: i32, sparse: bool) -> Option<str>
     needs { std.sys.Process } fails { Problem, std.sys.IoError } {
     if sparse || volume == 1 { return .None }
-    let flags = if volume == 2 { "-rlz" } else { "-rz" }
-    .Some(git(repo, ["ls-tree", flags, oid.clone()])?)
+    if volume != 2 { return .Some(git(repo, ["ls-tree", "-rz", oid.clone()])?) }
+    let args = tree_windows()
+    args.push("ls-tree")
+    args.push("-rlz")
+    args.push(oid.clone())
+    .Some(git(repo, move args)?)
 }
 
 // Concurrent Git registrations can observe an empty commondir while
@@ -959,7 +1013,9 @@ priv fn prepare(dest: str, tip: Tip, opt: Add, volume: i32, move listing: Option
     }
     // Only Git initializes the new index. Pin the object rather than
     // using a moving branch; scope index.version to this command.
-    let init: Vec<str> = if opt.compact_index { ["-c", "index.version=4", "read-tree"] } else { ["read-tree"] }
+    let init: Vec<str> = if volume == 2 { tree_windows() } else { [] }
+    if opt.compact_index { init.push("-c"); init.push("index.version=4") }
+    init.push("read-tree")
     // A linked checkout may inherit a sparse index even without --only.
     // Plain read-tree would first expand every excluded directory.
     if (opt.linked && opt.cones.is_empty()) || (opt.compact_index && !opt.cones.is_empty()) { init.push("-m") }
@@ -987,6 +1043,9 @@ priv fn populate(source: str, dest: str, state: str, volume: i32, plan: Prepared
     if opt.linked && !copy { seed.cones = opt.cones.clone() }
     let with_eol = !copy && (cfg.auto || cfg.native_crlf)
     let use_tree = plan.tree.is_some() && !cfg.sparse && !with_eol
+    // Full index listings on APFS, ReFS and XFS have no blob sizes.
+    // Never expand a sparse source just to try additional locations.
+    seed.unsized = !use_tree && !cfg.sparse && opt.cones.is_empty()
     seed.attr_free = use_tree && plan.attr_free
     let listing: Vec<str> = ["ls-files", "-stz"]
     if with_eol { listing.push("--eol") }
