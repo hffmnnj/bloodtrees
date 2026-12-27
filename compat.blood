@@ -140,22 +140,23 @@ priv fn compact_build(base: str, dest: str, apply: bool) -> Sharing
     let files = inventory(out)?
     let links: Map<str, u64> = Map.new()
     for file in files {
-        let guard = file.guard
-        if guard.links <= 1 { continue }
+        let guard = file.info
+        if guard.nlink <= 1 { continue }
         let key = "${guard.dev}:${guard.inode}"
         let count = links.get(key) ?? 0
         let _ = links.insert(key, count + 1)
     }
     for file in files {
-        let guard = file.guard
-        if file.size < 4096 || guard.links == 0 || guard.inode == 0 { continue }
+        let guard = file.info
+        if guard.len < 4096 || guard.nlink == 0 || guard.inode == 0 { continue }
         let name = std.path.relative(out, file.path)
         if !relative_name(name) || regular_size(from, name) < 4096 { continue }
-        if guard.links > 1 {
+        if guard.nlink > 1 {
             let count = links.remove("${guard.dev}:${guard.inode}") ?? 0
-            if count != guard.links { continue }
+            if count != guard.nlink { continue }
         }
-        compare_pair(std.path.join(from, name), file.path, guard, apply, mut report)
+        let info = LinkGuard { dev: guard.dev, inode_hi: guard.inode_hi, inode: guard.inode, links: guard.nlink }
+        compare_pair(std.path.join(from, name), file.path, info, apply, mut report)
     }
     report
 }

@@ -1203,6 +1203,53 @@ raise SystemExit(17)
         self._git(dest, "diff", "--quiet", "HEAD")
         self.assertEqual(self._source_snapshot(), before)
 
+    def test_unchanged_build_preserves_manifest_and_unmanaged_files(self):
+        dest = self.scratch / "rebuild"
+        self._bt(self.source, "add", dest)
+        out = dest / ".git/bloodtrees/build"
+        record = out.parent / "outputs.json"
+        self._bt(dest, "run", "--", sys.executable, "-Bc",
+                 'import pathlib,os; (pathlib.Path(os.environ["BLOODTREES_OUT"])/"out").write_bytes(b"object")')
+        (out / "personal").write_bytes(b"keep")
+        contents = record.read_bytes()
+        before = record.stat()
+        self._bt(dest, "run", "--", sys.executable, "-Bc", "pass")
+        self.assertTrue(os.path.samestat(before, record.stat()))
+        self.assertEqual(record.stat().st_mtime_ns, before.st_mtime_ns)
+        self.assertEqual(record.read_bytes(), contents)
+        # One missing output and one new one must not cancel each other out.
+        self._bt(dest, "run", "--", sys.executable, "-Bc",
+                 'import pathlib,os; d=pathlib.Path(os.environ["BLOODTREES_OUT"]); '
+                 '(d/"out").rename(d/"replacement")')
+        self.assertNotEqual(record.read_bytes(), contents)
+        self.assertIn("1 files, 6 logical bytes", self._bt(dest, "clean", "--apply"))
+        self.assertFalse((out / "replacement").exists())
+        self.assertFalse(record.exists())
+        self.assertEqual((out / "personal").read_bytes(), b"keep")
+        self.assertIn("0 files", self._bt(dest, "clean", "--apply"))
+
+    def test_build_does_not_overwrite_replaced_manifest(self):
+        dest = self.scratch / "changed manifest"
+        self._bt(self.source, "add", dest)
+        state = dest / ".git/bloodtrees"
+        self._bt(dest, "run", "--", sys.executable, "-Bc",
+                 'import pathlib,os; (pathlib.Path(os.environ["BLOODTREES_OUT"])/"out").touch()')
+        record = state / "outputs.json"
+        before = record.read_bytes()
+        proc = self._bt_proc(dest, "run", "--", sys.executable, "-Bc", """
+import os, pathlib
+d = pathlib.Path(os.environ["BLOODTREES_OUT"])
+manifest = d.parent / "outputs.json"
+manifest.rename(d.parent / "saved")
+manifest.write_bytes(b"[]")
+(d / "extra").write_bytes(b"work")
+""")
+        self.assertIn("manifest changed", proc.stderr)
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertEqual((state / "saved").read_bytes(), before)
+        self.assertEqual(record.read_bytes(), b"[]")
+        self.assertEqual((state / "build/extra").read_bytes(), b"work")
+
     @unittest.skipUnless(POSIX, "requires POSIX inode and link counts")
     def test_cleanup_counts_only_the_last_managed_link(self):
         dest = self.scratch / "build links"
@@ -1225,6 +1272,45 @@ os.link(out / "published", "keep")
         self.assertEqual(removed.strip(), preview.replace("Reclaimable:", "Removed:"))
         self.assertEqual((dest / "keep").read_bytes(), b"b" * 4096)
         self.assertEqual((dest / "keep").stat().st_nlink, 1)
+
+    def test_build_does_not_manage_redirects(self):
+        dest = self.scratch / "redirect"
+        self._bt(self.source, "add", dest)
+        state = dest / ".git/bloodtrees"
+        out = state / "build"
+        record = state / "outputs.json"
+        self._bt(dest, "run", "--", sys.executable, "-Bc", """
+import os, pathlib
+out = pathlib.Path(os.environ["BLOODTREES_OUT"])
+(out / "dir").mkdir()
+(out / "dir/note").write_bytes(b"product")
+if os.name == "posix":
+    (out / "link").symlink_to(out / "dir/note")
+    (out / "dangling").symlink_to(out / "absent")
+""")
+        self.assertEqual(len(json.loads(record.read_bytes())), 1)
+        outside = dest / "outside"
+        (out / "dir").rename(outside)
+        if POSIX:
+            (out / "dir").symlink_to(outside, target_is_directory=True)
+        else:
+            subprocess.run(["cmd.exe", "/d", "/c", "mklink", "/J", out / "dir", outside],
+                           cwd=dest, env=self.env, check=True, timeout=TIMEOUT)
+        proc = self._bt_proc(dest, "clean", "--apply")
+        self.assertEqual((outside / "note").read_bytes(), b"product")
+        if proc.returncode == 0:
+            self.assertIn("0 files", proc.stdout)
+        else:
+            self.assertIn("bloodtrees:", proc.stderr)
+        if POSIX:
+            self.assertTrue((out / "link").is_symlink())
+            self.assertTrue((out / "dangling").is_symlink())
+            self.assertFalse(record.exists())
+            record.symlink_to(state / "missing")
+            proc = self._bt_proc(dest, "run", "--", sys.executable, "-Bc", "pass")
+            self.assertNotEqual(proc.returncode, 0)
+            self.assertIn("invalid build manifest", proc.stderr)
+            self.assertFalse((state / "missing").exists())
 
     def test_busy_checkout_and_modified_artifacts_are_protected(self):
         dest = self.scratch / "busy"

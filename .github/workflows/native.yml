@@ -50,6 +50,7 @@ jobs:
           ln -s bloodtrees btree
           python3 tests/aliases.py ./bloodtrees ./btree
           python3 tests/journey.py ./bloodtrees
+          if [[ "$RUNNER_OS" = Linux ]]; then python3 tests/cleanup.py ./bloodtrees; fi
           python3 tests/compat.py ./btree
           python3 tests/convert.py ./bloodtrees
           for profile in small medium mixed large; do

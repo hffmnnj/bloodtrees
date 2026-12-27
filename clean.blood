@@ -1,0 +1,109 @@
+namespace bloodtrees
+
+priv struct BuildOwner {
+    state: str
+    root: std.sys.FileId
+    lock: std.sys.FileId
+    manifest: Option<std.sys.Stat>
+}
+
+priv fn manifest_info(path: str) -> Option<std.sys.Stat> needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
+    if !std.sys.Fs.exists(path)? { return .None }
+    let st = std.sys.Fs.stat(path)?
+    if st.kind != .File || st.nlink != 1 || st.file_id().is_none() {
+        fail Problem { message: "invalid build manifest: $path" }
+    }
+    .Some(st)
+}
+
+priv fn check_owner(owner: BuildOwner)
+    needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
+    if std.sys.Fs.stat(owner.state)?.file_id() != .Some(owner.root) ||
+       std.sys.Fs.stat(std.path.join(owner.state, "busy"))?.file_id() != .Some(owner.lock) {
+        fail Problem { message: "build state changed" }
+    }
+    if manifest_info(std.path.join(owner.state, "outputs.json"))? != owner.manifest {
+        fail Problem { message: "build manifest changed" }
+    }
+}
+
+priv fn check_build(owner: BuildOwner, build: Option<std.sys.FileId>)
+    needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
+    check_owner(owner)?
+    let out = std.path.join(owner.state, "build")
+    if (build.is_some() && std.sys.Fs.stat(out)?.file_id() != build) ||
+       (build.is_none() && std.sys.Fs.exists(out)?) {
+        fail Problem { message: "build directory changed" }
+    }
+}
+
+@derive(Copy)
+priv struct Retired {
+    count: u64 = 0
+    changed: i64 = 0
+}
+
+// The only path outside build/ eligible for deletion is the unchanged
+// output manifest itself. Its absence is the empty set on the next run.
+priv fn retire_output(owner: BuildOwner, build: Option<std.sys.FileId>, name: str, st: std.sys.Stat, prior: Retired, watch: i32) -> i64
+    needs { Extents } fails { Problem } {
+    let dir = build ?? std.sys.FileId { dev: 0, low: 0 }
+    if st.file_id().is_none() || prior.count >= st.nlink { fail Problem { message: "invalid output identity: $name" } }
+    let guard: [u64; 12] = [
+        owner.root.dev, owner.root.low, owner.root.high,
+        dir.dev, dir.low, dir.high, st.dev, st.inode, st.inode_hi,
+        st.len, st.nlink - prior.count, prior.count
+    ]
+    let changed = if prior.count == 0 { st.changed.ns } else { prior.changed }
+    provide { std.mem.Arena } {
+        let root = std.ffi.CStr.from_str(owner.state) catch { std.Malformed { .. } => fail Problem { message: "invalid build state path" } }
+        let item = std.ffi.CStr.from_str(name) catch { std.Malformed { .. } => fail Problem { message: "invalid output name" } }
+        let status = Extents.retire_output(root, item, guard[0..12], st.modified.ns, changed, watch)
+        if status == -2 { fail Problem { message: "cleanup stopped at $name; inspect ${owner.state}/clean-pending" } }
+        if status == -3 { fail Problem { message: "cleanup may be incomplete at $name; inspect ${owner.state}" } }
+        if status < 0 { fail Problem { message: "output changed or unavailable; cleanup stopped at $name" } }
+        status
+    }
+}
+
+priv fn build_totals(owner: BuildOwner, out: str, known: Set<str>, apply: bool) -> (u64, u64)
+    needs { std.sys.Fs, std.sys.Stdio, Extents } fails { Problem, std.sys.IoError } {
+    let build: Option<std.sys.FileId> = if std.sys.Fs.exists(out)? { std.sys.Fs.stat(out)?.file_id() } else { .None }
+    let files = inventory(out)?
+    check_build(owner, build)?
+    let watch = if apply && owner.manifest.is_some() { Extents.clean_open() } else { 0 }
+    if watch < 0 { fail Problem { message: "cannot monitor output changes; cleanup stopped" } }
+    defer {
+        if apply && owner.manifest.is_some() && Extents.clean_close(watch) != 0 {
+            std.sys.Stdio.eprintln("bloodtrees: failed to close cleanup monitor")
+        }
+    }
+    let count: u64 = 0
+    let bytes: u64 = 0
+    let links: Map<str, Retired> = Map.new()
+    for f in files {
+        if !known.contains(f.stamp) { continue }
+        let st = f.info
+        let key = if st.nlink > 1 { "${st.dev}:${st.inode_hi}:${st.inode}" } else { "" }
+        let prior = if key.is_empty() { Retired {} } else { links.get(key) ?? Retired {} }
+        let changed = if apply {
+            if build.is_none() { fail Problem { message: "unknown build directory identity" } }
+            let name = std.path.relative_in(std.path.host_flavor(), out, f.path)
+            retire_output(owner, build, name, st, prior, watch)?
+        } else { 0i64 }
+        count += 1
+        // Count a Cargo binary's bytes only if we own its last name.
+        if st.nlink > 1 {
+            if st.file_id().is_none() { continue }
+            let seen = prior.count + 1
+            let _ = links.insert(key, Retired { count: seen, changed })
+            if seen != st.nlink { continue }
+        }
+        bytes += st.len
+    }
+    if apply && owner.manifest is .Some(record) {
+        check_build(owner, build)?
+        let _ = retire_output(owner, .None, "outputs.json", record, Retired {}, watch)?
+    }
+    (count, bytes)
+}
