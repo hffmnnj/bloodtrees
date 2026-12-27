@@ -111,7 +111,7 @@ priv struct Seed {
     raw: bool
     revision: bool = false
     repair: bool = false
-    attr_free: bool = false
+    prechecked: bool = false
     unsized: bool = false
     sparse_tip: str = ""
     locations: Locations = Locations {}
@@ -526,10 +526,10 @@ priv fn verify_runs(state: str, jobs: Vec<CloneJob>, bytes: u64, oid_len: u64) -
     result
 }
 
-priv fn stage_verified(dest: str, state: str, batch: Vec<Entry>, jobs: Vec<CloneJob>, auto: bool, crlf: bool, attr_free: bool, writers: bool) -> Verified
+priv fn stage_verified(dest: str, state: str, batch: Vec<Entry>, jobs: Vec<CloneJob>, auto: bool, crlf: bool, prechecked: bool, writers: bool) -> Verified
     needs { std.sys.Process, std.sys.Fs, Extents, std.tasks.Tasks } fails { Problem, std.sys.IoError } {
     let width: u64 = if jobs.len() < 8 { 1 } else { 4 }
-    let attrs = if attr_free { "" } else { attributes(dest, batch)? }
+    let attrs = if prechecked { "" } else { attributes(dest, batch)? }
     if std.os.target() == .Linux && attrs.is_empty() && !auto && !crlf && jobs.len() >= 16 {
         let bytes: u64 = 0
         let hash_now = false
@@ -621,7 +621,7 @@ priv fn plan_jobs(source: str, state: str, batch: Vec<Entry>, renames: bool, mut
             let length = regular_size(source, found.path)
             // A moved file can also have a local insertion or deletion.
             // Try a resized snapshot only when we can patch it privately.
-            let resized = seed.attr_free && !seed.auto && !seed.native_crlf &&
+            let resized = seed.prechecked && !seed.auto && !seed.native_crlf &&
                 patchable(length, e.blob_size) && length <= 2 * e.blob_size && e.blob_size <= 2 * length
             if length > 0 && (seed.unsized || length == e.blob_size || resized) {
                 path = found.path.clone()
@@ -648,7 +648,7 @@ priv fn plan_jobs(source: str, state: str, batch: Vec<Entry>, renames: bool, mut
         let name = "candidate-$i"
         let temp = std.path.join(state, name)
         let mode: u16 = if e.executable { 0o777 } else { 0o666 }
-        let direct = !primary && seed.attr_free && !seed.auto && !seed.native_crlf && path == e.path &&
+        let direct = !primary && seed.prechecked && !seed.auto && !seed.native_crlf && path == e.path &&
             patchable(size ?? 0, e.blob_size) && (size != .Some(e.blob_size) ||
             (seed.revision && hint.is_none()))
         let from = if primary { std.path.join(seed.primary.root, path) } else { std.path.join(source, path) }
@@ -671,14 +671,14 @@ priv fn clone_batch(source: str, dest: str, state: str, batch: Vec<Entry>, last:
     let names = if last { seed.git_paths.clone() } else { [] }
     let auto = seed.auto
     let crlf = seed.native_crlf
-    let attr_free = seed.attr_free
+    let prechecked = seed.prechecked
     let (verified, raw) = all {
-        stage_verified(dest, state, batch, jobs, auto, crlf, attr_free, names.len() >= 256)?,
-        checkout_paths(dest, names, false, attr_free)?
+        stage_verified(dest, state, batch, jobs, auto, crlf, prechecked, names.len() >= 256)?,
+        checkout_paths(dest, names, false, prechecked)?
     }
     if !names.is_empty() { seed.wrote_paths = true }
     if !raw || !verified.raw { seed.raw = false }
-    if attr_free && !auto && !crlf {
+    if prechecked && !auto && !crlf {
         seed.totals.partial_bytes += patch_misses(state, batch, jobs, mut verified)?
     } else if !seed.sparse_tip.is_empty() && verified.attr_free && !auto && !crlf {
         if sparse_sizes(dest, seed.sparse_tip, batch, jobs, verified)? is .Some(sized) {
@@ -817,7 +817,7 @@ priv fn checkout_runs(dest: str, paths: Vec<str>, first: u64, end: u64)
 // Let Git handle inline-sized files and copy-only volumes in parallel.
 // Don't populate the stat cache here: a non-invertible filter must still
 // fail the final comparison, even across a filesystem timestamp boundary.
-priv fn checkout_paths(dest: str, names: Vec<str>, entire: bool, attr_free: bool) -> bool
+priv fn checkout_paths(dest: str, names: Vec<str>, entire: bool, prechecked: bool) -> bool
     needs { std.sys.Process, std.tasks.Tasks, Extents } fails { Problem, std.sys.IoError } {
     let raw = true
     let i: u64 = 0
@@ -825,7 +825,7 @@ priv fn checkout_paths(dest: str, names: Vec<str>, entire: bool, attr_free: bool
     let parallel = std.os.target() == .Linux && names.len() >= 256
     // The preflight already bounded the complete listing (not just
     // this subset) to 64 KiB of paths and fewer than 4096 arguments.
-    if parallel && attr_free {
+    if parallel && prechecked {
         checkout_runs(dest, names, 0, names.len())?
         return true
     }
@@ -841,7 +841,7 @@ priv fn checkout_paths(dest: str, names: Vec<str>, entire: bool, attr_free: bool
             length += names[i].len() + 1
             i += 1
         }
-        if attr_free {
+        if prechecked {
             let _ = git(dest, move args)?
         } else if parallel {
             // Never split a filter protocol across Git processes. Use
@@ -899,16 +899,37 @@ priv struct Prepared {
     admin: str
     cfg: Settings
     tree: Option<str>
-    attr_free: bool
+    rules: Option<str>
 }
 
-// Query the pinned tree in the *destination's* configuration while Git
-// initializes the index. Only an empty answer for the entire listing can
-// replace the per-batch checks. Old Git and longer lists use --cached.
-priv fn no_attributes(dest: str, oid: str, tree: Option<str>) -> bool needs { std.sys.Process } {
-    if std.os.target() != .Linux { return false }
-    let .Some(listing) = tree else { return false }
-    if listing.is_empty() || listing.len() > 524288 { return false }
+// LF rules cannot add bytes on checkout with conversion disabled.
+// They can still affect check-in, so Git must verify the finished files.
+// Unknown attributes (including filters) take the general path.
+priv fn lf_rules(answer: str) -> bool {
+    if answer.is_empty() { return true }
+    if answer.len() > 524288 || !answer.ends_with("\0") { return false }
+    let fields = answer.split("\0")
+    let i: u64 = 0
+    while i + 2 < fields.len() {
+        let key = fields[i + 1]
+        let value = fields[i + 2]
+        if fields[i].is_empty() { return false }
+        if key == "text" {
+            if value != "set" && value != "unset" && value != "auto" { return false }
+        } else if key == "eol" {
+            if value != "lf" { return false }
+        } else if key != "linguist-generated" && key != "linguist-vendored" { return false }
+        i += 3
+    }
+    i + 1 == fields.len()
+}
+
+// Compare the complete check-attr result from the pinned tree against
+// the eventual checkout. Old Git and long lists use per-batch checks.
+priv fn tree_rules(dest: str, oid: str, tree: Option<str>) -> Option<str> needs { std.sys.Process } {
+    if std.os.target() != .Linux { return .None }
+    let .Some(listing) = tree else { return .None }
+    if listing.is_empty() || listing.len() > 524288 { return .None }
     let args: Vec<str> = ["check-attr"]
     if !oid.is_empty() { args.push("--source=$oid") }
     args.push("--all")
@@ -917,14 +938,14 @@ priv fn no_attributes(dest: str, oid: str, tree: Option<str>) -> bool needs { st
     let length: u64 = 0
     for row in listing.split("\0") {
         if row.is_empty() { continue }
-        let tab = row.find("\t") catch { NotFound { .. } => return false }
+        let tab = row.find("\t") catch { NotFound { .. } => return .None }
         let name = row[tab + 1..row.len()].clone()
         length += name.len() + 1
-        if length > 65536 || args.len() >= 4096 { return false }
+        if length > 65536 || args.len() >= 4096 { return .None }
         args.push(name)
     }
     let answer: Option<str> = try git(dest, move args)
-    answer == .Some("")
+    if answer is .Some(data) && lf_rules(data) { answer } else { .None }
 }
 
 // Tree walks can map a whole pack for one small header per object.
@@ -1039,18 +1060,19 @@ priv fn prepare(dest: str, tip: Tip, opt: Add, volume: i32, move listing: Option
     // Plain read-tree would first expand every excluded directory.
     if (opt.linked && opt.cones.is_empty()) || (opt.compact_index && !opt.cones.is_empty()) { init.push("-m") }
     init.push(tip.oid.clone())
-    let (admin, _, cfg, independent_tree, attr_free) = all {
+    let (admin, _, cfg, independent_tree, rules) = all {
         checked_admin(dest, tip)?,
         git(dest, init.clone())?,
         settings(dest)?,
         list_tree(dest, tip.oid, volume, opt.linked || !opt.cones.is_empty())?,
-        no_attributes(dest, tip.oid, tree)
+        tree_rules(dest, tip.oid, tree)
     }
     if !opt.linked {
         tree = independent_tree
-        attr_free = no_attributes(dest, tip.oid, tree)
+        rules = tree_rules(dest, tip.oid, tree)
     }
-    Prepared { admin, cfg, tree, attr_free }
+    if rules != .Some("") && (!cfg.raw || cfg.auto || cfg.native_crlf || volume != 2) { rules = .None }
+    Prepared { admin, cfg, tree, rules }
 }
 
 priv fn populate(source: str, dest: str, state: str, volume: i32, plan: Prepared, opt: Add, oid: str, checking: bool) -> Counts
@@ -1066,7 +1088,7 @@ priv fn populate(source: str, dest: str, state: str, volume: i32, plan: Prepared
     // Never expand a sparse source just to try additional locations.
     seed.unsized = !use_tree && !cfg.sparse && opt.cones.is_empty()
     if volume == 2 && (cfg.sparse || !opt.cones.is_empty()) { seed.sparse_tip = oid.clone() }
-    seed.attr_free = use_tree && plan.attr_free
+    seed.prechecked = use_tree && plan.rules.is_some()
     let listing: Vec<str> = ["ls-files", "-stz"]
     if with_eol { listing.push("--eol") }
     let compact_cones = if opt.cones.is_empty() { opt.linked && cfg.sparse } else { opt.compact_index }
@@ -1108,18 +1130,19 @@ priv fn populate(source: str, dest: str, state: str, volume: i32, plan: Prepared
     let covered = staged + seed.git_paths.len()
     if !seed.git_paths.is_empty() && !seed.wrote_paths && covered == totals.selected {
         if seed.sparse_checked { seed.git_paths.sort() }
-        let raw = checkout_paths(dest, seed.git_paths, staged == 0 && totals.skipped == 0, seed.attr_free)?
+        let raw = checkout_paths(dest, seed.git_paths, staged == 0 && totals.skipped == 0, seed.prechecked)?
         seed.wrote_paths = true
         if !raw { seed.raw = false }
     }
     // The commit is immutable, but info/attributes, the global
     // attributes file and the destination's own files are not.
-    if seed.attr_free && !no_attributes(dest, "", plan.tree) {
+    if seed.prechecked && tree_rules(dest, "", plan.tree) != plan.rules {
         fail Problem { message: "checkout attributes changed during creation" }
     }
     // Every path was either hash-verified or written by Git from the
     // index. Only untransformed trees can skip the working-file scan.
-    if seed.raw && covered == totals.selected && totals.skipped == 0 {
+    let check_lf = seed.prechecked && plan.rules != .Some("")
+    if seed.raw && !check_lf && covered == totals.selected && totals.skipped == 0 {
         if !checking { verify_tree_index(dest)? }
         return totals
     }
@@ -1134,13 +1157,17 @@ priv fn populate(source: str, dest: str, state: str, volume: i32, plan: Prepared
         let _ = checkout_paths(dest, missing, false, false)?
     }
     if totals.skipped > 0 {
-        verify_sparse_files(dest, batch, seed)?
+        verify_working_files(dest, batch, seed)?
         if seed.sparse_checked {
             if !attributes(dest, batch)?.is_empty() { fail Problem { message: "checkout attributes changed during creation" } }
             if seed.sparse_index != .Some(std.sys.Fs.stat(index)?) {
                 fail Problem { message: "sparse index changed during creation" }
             }
         }
+    } else if check_lf {
+        verify_working_files(dest, batch, seed)?
+        if !checking { verify_tree_index(dest)? }
+        if tree_rules(dest, "", plan.tree) != plan.rules { fail Problem { message: "checkout attributes changed during verification" } }
     } else {
         let _ = git(dest, ["diff", "--quiet", "--no-ext-diff", "HEAD", "--"])?
     }
@@ -1152,13 +1179,13 @@ priv fn populate(source: str, dest: str, state: str, volume: i32, plan: Prepared
 // Recheck every published path, not just repairs. Status compares both
 // the index and working files in one refresh. Split only a complete,
 // bounded batch; otherwise Git must enumerate the whole selection.
-priv fn verify_sparse_files(dest: str, batch: Vec<Entry>, seed: Seed)
+priv fn verify_working_files(dest: str, batch: Vec<Entry>, seed: Seed)
     needs { std.sys.Process, Extents, std.tasks.Tasks } fails { Problem, std.sys.IoError } {
     let width: u64 = 1
-    if seed.sparse_index is .Some(index) {
-        if seed.sparse_checked && std.os.target() == .Linux && seed.totals.bytes >= 2097152 && index.len < 524288 {
-            width = std.num.min(checkout_width(), std.num.min(batch.len(), seed.totals.bytes / 1048576))
-        }
+    let complete = seed.prechecked && seed.totals.skipped == 0 && seed.totals.selected == batch.len()
+    let sparse = seed.sparse_checked && seed.sparse_index is .Some(index) && index.len < 524288
+    if (complete || sparse) && std.os.target() == .Linux && seed.totals.bytes >= 2097152 {
+        width = std.num.min(checkout_width(), std.num.min(batch.len(), seed.totals.bytes / 1048576))
     }
     let jobs: Vec<std.sys.Command> = []
     for i in 0..width {
@@ -1176,7 +1203,7 @@ priv fn verify_sparse_files(dest: str, batch: Vec<Entry>, seed: Seed)
     }
     for result in std.sys.run_batch(jobs, width)? {
         if result.status != .Code(0) { fail Problem { message: "git status: ${result.stderr.trim()}" } }
-        if !result.stdout.is_empty() { fail Problem { message: "sparse checkout differs from HEAD: $dest" } }
+        if !result.stdout.is_empty() { fail Problem { message: "checkout differs from HEAD: $dest" } }
     }
 }
 

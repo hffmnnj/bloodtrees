@@ -19,6 +19,20 @@ test "an early listing must agree with every pinned regular file, path, mode and
     assert draft_batch("120000 blob $a\tlink\0", 40).is_empty()
 }
 
+test "LF preflight declines conversions and incomplete attribute records" {
+    assert lf_rules("")
+    assert lf_rules("a\0text\0set\0a\0eol\0lf\0b\0text\0unset\0")
+    assert lf_rules("c\0text\0auto\0c\0linguist-generated\0true\0")
+    assert !lf_rules("a\0text\0set\0a\0eol\0crlf\0")
+    assert !lf_rules("a\0text\0auto\0a\0filter\0unspecified\0")
+    assert !lf_rules("a\0crlf\0set\0")
+    assert !lf_rules("a\0ident\0set\0")
+    assert !lf_rules("a\0working-tree-encoding\0UTF-16\0")
+    assert !lf_rules("a\0other\0set\0")
+    assert !lf_rules("a\0text\0")
+    assert !lf_rules("a\0text\0set")
+}
+
 test "Git's line protocol keeps each hash path in a single record" {
     let line = std.bytes.Bytes.new()
     hash_path("\"quoted\\path\r\n", mut line)

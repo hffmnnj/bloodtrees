@@ -145,7 +145,7 @@ priv fn linked_setup(info: SourceInfo, dest: str, tip: Tip, fresh: bool, opt: Ad
     // An attribute introduced by a hook before preflight is ordinary
     // configuration. The normal checkout handles it; the final attribute
     // check still rejects a change after a successful preflight.
-    if !plan.attr_free || volume_type(plan.admin) != 2 || std.sys.Fs.stat(plan.admin)?.dev != std.sys.Fs.stat(state)?.dev {
+    if plan.rules != .Some("") || volume_type(plan.admin) != 2 || std.sys.Fs.stat(plan.admin)?.dev != std.sys.Fs.stat(state)?.dev {
         discard_draft(state, draft)?
         return (plan, .None)
     }
@@ -182,7 +182,7 @@ priv fn registration_result(info: SourceInfo, dest: str, tip: Tip, fresh: bool, 
 
 priv fn finish_draft(source: str, dest: str, state: str, volume: i32, plan: Prepared, opt: Add, tip: Tip, move draft: Draft) -> Counts
     needs { std.sys.Process, std.sys.Fs, std.sys.Stdio, Extents, std.tasks.Tasks } fails { Problem, std.sys.IoError } {
-    let usable = volume == 2 && plan.attr_free && plan.cfg.raw && !plan.cfg.sparse &&
+    let usable = volume == 2 && plan.rules == .Some("") && plan.cfg.raw && !plan.cfg.sparse &&
         !plan.cfg.native_crlf && draft.verified.raw && draft.verified.files.len() == draft.batch.len() &&
         same_batch(plan.tree, tip.oid.len(), mut draft.batch)
     if !usable {
@@ -202,12 +202,12 @@ priv fn finish_draft(source: str, dest: str, state: str, volume: i32, plan: Prep
         if seed.git_paths.len() >= 256 { seed.git_paths.sort() }
         let _ = checkout_paths(dest, seed.git_paths, false, true)?
     }
-    let (attrs_ok, _, admin) = all {
-        no_attributes(dest, "", plan.tree),
+    let (attrs, _, admin) = all {
+        tree_rules(dest, "", plan.tree),
         verify_tree_index(dest)?,
         checked_admin(dest, tip)?
     }
-    if !attrs_ok || admin != plan.admin { fail Problem { message: "checkout changed during creation" } }
+    if attrs != .Some("") || admin != plan.admin { fail Problem { message: "checkout changed during creation" } }
     seed.totals.partial_bytes += share_misses(source, dest, seed.mismatches)
     seed.totals
 }
