@@ -386,17 +386,24 @@ priv struct Lane {
     cost: u64 = 0
 }
 
-// A few small files can push a byte threshold just past a whole
-// number of large blobs. Assign the next clone to the lightest lane
-// instead, accounting for the fixed cost of opening even a tiny file.
+// Balance bytes rather than file counts. The caller allocates enough
+// lanes for the entire batch, even with a cap on requests per reader.
+priv fn assign_lane(mut lanes: Vec<Lane>, index: u64, cost: u64, limit: u64) {
+    let pick: u64 = 0
+    for i in 1..lanes.len() {
+        if lanes[pick].indices.len() == limit ||
+           (lanes[i].indices.len() < limit && lanes[i].cost < lanes[pick].cost) { pick = i }
+    }
+    lanes[pick].indices.push(index)
+    lanes[pick].cost += cost
+}
+
 priv fn verification_lanes(jobs: Vec<CloneJob>, width: u64) -> Vec<Lane> {
     let lanes: Vec<Lane> = []
     for _ in 0..width { lanes.push(Lane {}) }
     for j in 0..jobs.len() {
-        let pick: u64 = 0
-        for i in 1..width { if lanes[i].cost < lanes[pick].cost { pick = i } }
-        lanes[pick].indices.push(j)
-        lanes[pick].cost += std.num.max(jobs[j].bytes, 8192u64)
+        // Even a tiny file has a fixed cost to open.
+        assign_lane(mut lanes, j, std.num.max(jobs[j].bytes, 8192u64), jobs.len())
     }
     lanes
 }
@@ -425,15 +432,21 @@ priv fn verify_runs(state: str, jobs: Vec<CloneJob>, bytes: u64, oid_len: u64) -
 
 priv fn stage_verified(dest: str, state: str, batch: Vec<Entry>, jobs: Vec<CloneJob>, auto: bool, crlf: bool, attr_free: bool, writers: bool) -> Verified
     needs { std.sys.Process, std.sys.Fs, Extents, std.tasks.Tasks } fails { Problem, std.sys.IoError } {
+    let width: u64 = if jobs.len() < 8 { 1 } else { 4 }
     if attr_free && !auto && !crlf && jobs.len() >= 64 {
         let bytes: u64 = 0
-        for job in jobs { bytes += job.bytes }
-        if bytes >= 1048576 { return verify_runs(state, jobs, bytes, batch[0].oid.len())? }
+        let hash_now = false
+        for job in jobs {
+            bytes += job.bytes
+            if !job.patch_first { hash_now = true }
+        }
+        // Don't start a set of Git processes that would hash no files.
+        if hash_now && bytes >= 1048576 { return verify_runs(state, jobs, bytes, batch[0].oid.len())? }
+        if !hash_now { width = 8 }
     }
     let seed = Seed { auto, native_crlf: crlf, raw: true }
     let attrs = if attr_free { "" } else { attributes(dest, batch)? }
     let flags = transform_flags(attrs, batch, mut seed)?
-    let width: u64 = if jobs.len() < 8 { 1 } else { 4 }
     let results = std.tasks.for_n_bounded(jobs.len(), width, |j: u64| -> Result<bool, std.sys.IoError> {
         let job = jobs[j]
         if flags[job.index] { return .Ok(false) }
@@ -474,136 +487,6 @@ priv fn git_reader(cwd: str, args: Vec<str>) -> std.sys.ReadPipeChild
     std.sys.spawn_stdout_raw(std.sys.RawCommand { argv, cwd: cwd.clone() },
         std.sys.SpawnOptions { stdin: .Null, stdout: .Inherit, stderr: .Inherit,
                                own_group: true, reset_sigpipe: true })?
-}
-
-// Keep a single partial window across pipe reads. Full windows start at
-// aligned offsets even if an interrupted producer splits a 4 KiB block.
-priv fn stream_blob(state: str, e: Entry, input: i32, fd: i32) -> u64
-    needs { Extents, std.sys.Process } fails { Problem, std.sys.IoError } {
-    let child = git_reader(state, ["cat-file", "blob", e.oid.clone()])?
-    let offset: u64 = 0
-    let shared: u64 = 0
-    let pending: [i64; 1] = [0]
-    {
-        errdefer child.abort()
-        let buf = std.bytes.Bytes.with_capacity(65536)
-        while child.read_some(mut buf)? > 0 {
-            if buf.len() > e.blob_size - offset {
-                fail Problem { message: "oversized Git blob for ${e.path}" }
-            }
-            while buf.len() >= 32768 || (!buf.is_empty() && buf.len() == e.blob_size - offset) {
-                let n = std.num.min(buf.len(), 32768u64)
-                let matching = Extents.delta_write(input, fd, offset, buf.view_range(0, n), mut pending[0..1])
-                if matching < 0 { fail Problem { message: "could not patch ${e.path}" } }
-                shared += matching.to_u64()
-                offset += n
-                buf.consume(n)
-            }
-        }
-    }
-    if child.close()? != .Code(0) || offset != e.blob_size || pending[0] != 0 {
-        fail Problem { message: "unexpected Git blob for ${e.path}" }
-    }
-    shared
-}
-
-// A Git checkout followed by deduplication first allocates the whole
-// blob. Instead assemble it from verified ranges, private bytes and holes
-// in an unnamed file. The entire result still has to pass Git's hash.
-priv fn delta_candidate(state: str, e: Entry, job: CloneJob, info: std.sys.Stat) -> (bool, Option<u64>)
-    needs { Extents, std.sys.Process } fails { Problem, std.sys.IoError } {
-    provide { std.mem.Arena } {
-        let dir = std.ffi.CStr.from_str(std.path.parent(job.temp) ?? "") catch { std.Malformed { .. } => fail Problem { message: "invalid stage" } }
-        let name = std.ffi.CStr.from_str(std.path.file_name(job.temp) ?? "") catch { std.Malformed { .. } => fail Problem { message: "invalid stage" } }
-        let fds: [i32; 3] = [-1, -1, -1]
-        let opened = Extents.delta_open(dir, name, info.dev, info.inode, job.mode.to_i32(), e.blob_size, mut fds[0..3])
-        if opened < 0 { fail Problem { message: "unsafe patch input: ${e.path}" } }
-        if opened == 0 { return (false, .None) }
-        let shared = stream_blob(state, e, fds[0], fds[1]) catch {
-            Problem { message } => {
-                if Extents.delta_close(fds[0], fds[1], fds[2]) < 0 { fail Problem { message: "$message; failed to close patch" } }
-                fail Problem { message }
-            },
-            std.sys.IoError { path, kind } => {
-                if Extents.delta_close(fds[0], fds[1], fds[2]) < 0 { fail Problem { message: "$path ($kind); failed to close patch" } }
-                fail std.sys.io(kind, path)
-            },
-        }
-        let linked = Extents.delta_finish(fds[0], fds[1], fds[2], name, e.blob_size)
-        if linked < 0 { fail Problem { message: "could not stage changed file: ${e.path}" } }
-        if linked == 0 { return (true, .None) }
-        (true, .Some(shared))
-    }
-}
-
-// A donor can be slightly shorter than the smallest eligible target.
-// Use the same limits when planning and when checking the real snapshot.
-priv fn patchable(source: u64, target: u64) -> bool {
-    source >= 131072 && target >= 262144 && target <= 134217728
-}
-
-priv fn patch_one(state: str, e: Entry, job: CloneJob, source: Candidate) -> (Candidate, Option<u64>)
-    needs { std.sys.Process, std.sys.Fs, Extents } fails { Problem, std.sys.IoError } {
-    if std.sys.Fs.stat(job.temp)? != source.info { fail Problem { message: "candidate changed: ${e.path}" } }
-    let (removed, replacement) = delta_candidate(state, e, job, source.info)?
-    let .Some(shared) = replacement else {
-        // A failed open leaves the original for the normal discard pass.
-        return (Candidate { job: source.job, info: source.info, discarded: removed }, .None)
-    }
-    let info = std.sys.Fs.stat(job.temp)?
-    if info.kind != .File || info.nlink != 1 || info.len != e.blob_size || info.mode != source.info.mode {
-        fail Problem { message: "unsafe patched candidate: ${e.path}" }
-    }
-    (Candidate { job: source.job, info, private_copy: shared == 0 }, .Some(shared))
-}
-
-// Patch disjoint files concurrently. Limit the number of Git processes
-// mapping large objects. Always join the full batch before verification.
-priv fn patch_misses(state: str, batch: Vec<Entry>, jobs: Vec<CloneJob>, mut verified: Verified) -> u64
-    needs { std.sys.Process, std.sys.Fs, Extents, std.tasks.Tasks } fails { Problem, std.sys.IoError } {
-    let todo: Vec<Candidate> = []
-    let positions: Vec<u64> = []
-    let large: u64 = 1
-    for j in 0..verified.files.len() {
-        let f = verified.files[j]
-        let job = jobs[f.job]
-        let e = batch[job.index]
-        if verified.hashes[j] == e.oid || job.moved || !patchable(f.info.len, e.blob_size) { continue }
-        todo.push(f.clone())
-        positions.push(j)
-        large = std.num.max(large, e.blob_size)
-    }
-    if todo.is_empty() { return 0 }
-    let width = std.num.min(std.tasks.Tasks.width(), std.num.clamp(16777216u64 / large, 1u64, 8u64))
-    let results = std.tasks.for_n_bounded(todo.len(), width, |i: u64| -> Result<(Candidate, Option<u64>), Problem> {
-        let job = jobs[todo[i].job]
-        try {
-            .Ok(patch_one(state, batch[job.index], job, todo[i])?)
-        } catch {
-            Problem { message } => .Err(Problem { message }),
-            std.sys.IoError { path, kind } => .Err(Problem { message: "$path ($kind)" }),
-        }
-    })
-    let patched: Vec<Candidate> = []
-    let indices: Vec<u64> = []
-    let total: u64 = 0
-    for i in 0..results.len() {
-        let (file, replacement) = results[i].clone()?
-        let .Some(shared) = replacement else { verified.files[positions[i]] = file; continue }
-        total += shared
-        patched.push(file)
-        indices.push(positions[i])
-    }
-    if !patched.is_empty() {
-        let hashes = verify_candidates(state, patched, jobs, false)?
-        for i in 0..patched.len() {
-            let e = batch[jobs[patched[i].job].index]
-            if hashes[i] != e.oid { fail Problem { message: "failed to verify patched candidate: ${e.path}" } }
-            verified.files[indices[i]] = patched[i].clone()
-            verified.hashes[indices[i]] = hashes[i].clone()
-        }
-    }
-    total
 }
 
 priv fn grouped_sizes(source: str, batch: Vec<Entry>, mut sizes: [i64]) -> bool needs { Extents } {

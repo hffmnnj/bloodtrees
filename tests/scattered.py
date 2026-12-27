@@ -206,36 +206,7 @@ def streamed_delta(binary, scratch):
         check(dest, run(src, binary, "add", dest, older, *args))
         require((dest / ".git").is_dir() == (mode == "independent"), "wrong Git ownership")
 
-    # Packet-mode writes force unaligned reads without relying on timing.
-    wrapper = scratch / "stream-bin/git"
-    wrapper.parent.mkdir()
-    wrapper.write_text("""#!/usr/bin/env python3
-import fcntl, os, subprocess, sys
-from pathlib import Path
-
-real = os.environ["REAL_GIT"]
-args = [real, *sys.argv[1:]]
-if args[1:3] != ["cat-file", "blob"]:
-    os.execv(real, args)
-data = subprocess.check_output(args)
-Path(os.environ["PROBE"]).touch()
-fault = os.environ["FAULT"]
-if fault == "fragment":
-    fcntl.fcntl(1, fcntl.F_SETFL, fcntl.fcntl(1, fcntl.F_GETFL) | os.O_DIRECT)
-    for pos in range(0, len(data), 3001):
-        packet = data[pos:pos + 3001]
-        if os.write(1, packet) != len(packet):
-            sys.exit(8)
-elif fault == "corrupt":
-    sys.stdout.buffer.write(data[:-1] + bytes([data[-1] ^ 1]))
-else:
-    sys.stdout.buffer.write(data)
-    if fault == "oversize":
-        sys.stdout.buffer.write(b"x")
-    if fault == "nonzero":
-        sys.exit(7)
-""")
-    wrapper.chmod(0o755)
+    wrapper = blob_proxy(scratch / "stream-bin/git")
     for fault, message in (("oversize", "oversized Git blob"), ("nonzero", "unexpected Git blob"),
                            ("corrupt", "failed to verify patched candidate"), ("fragment", "")):
         probe = scratch / f"stream-probe-{fault}"
@@ -252,6 +223,54 @@ else:
             require(result.returncode == 0, str(result))
             check(dest, result.stdout)
     require(before == source_state(), "source state changed")
+
+
+def blob_proxy(wrapper):
+    # Packet-mode writes force unaligned reads without relying on timing.
+    wrapper.parent.mkdir()
+    wrapper.write_text("""#!/usr/bin/env python3
+import fcntl, os, subprocess, sys
+from pathlib import Path
+
+real = os.environ["REAL_GIT"]
+args = [real, *sys.argv[1:]]
+batch = args[-2:] == ["cat-file", "--batch"]
+probe = Path(os.environ["PROBE"])
+if "cat-file" not in args or batch != probe.is_dir():
+    os.execv(real, args)
+if batch:
+    ids = sys.stdin.buffer.read()
+    (probe / str(os.getpid())).write_bytes(ids)
+    data = bytearray(subprocess.check_output(args, input=ids))
+else:
+    probe.touch()
+    data = bytearray(subprocess.check_output(args))
+fault = os.environ["FAULT"]
+if fault == "header":
+    # Break the second frame, after a complete first blob.
+    end = data.index(10)
+    data[end + int(data[:end].split()[-1]) + 2] ^= 1
+elif fault == "delimiter":
+    data[-1] = ord("!")
+elif fault == "short":
+    del data[-2:]
+elif fault == "corrupt":
+    data[-2 if batch else -1] ^= 1
+if fault == "fragment":
+    fcntl.fcntl(1, fcntl.F_SETFL, fcntl.fcntl(1, fcntl.F_GETFL) | os.O_DIRECT)
+    for pos in range(0, len(data), 3001):
+        packet = data[pos:pos + 3001]
+        if os.write(1, packet) != len(packet):
+            sys.exit(8)
+else:
+    sys.stdout.buffer.write(data)
+    if fault == "oversize":
+        sys.stdout.buffer.write(b"x")
+    if fault == "nonzero":
+        sys.exit(7)
+""")
+    wrapper.chmod(0o755)
+    return wrapper
 
 
 def mixed_batch(binary, scratch):
@@ -286,6 +305,29 @@ def mixed_batch(binary, scratch):
         require((dest / name).stat().st_nlink == 1 and digest((src / name).read_bytes()) == current[name],
                 f"source mutation or link: {name}")
     require(exclusive([dest / p for p in names]) == (18 + 9 * 2) * BLOCK, "unexpected batch extents")
+
+    wrapper = blob_proxy(scratch / "group-bin/git")
+    index = index_digest(src)
+    for fault, error in (("fragment", ""), ("header", "unexpected Git batch header"),
+                         ("delimiter", "missing Git batch delimiter"), ("short", "unexpected Git blob"),
+                         ("oversize", "oversized Git blob"), ("nonzero", "unexpected Git blob"),
+                         ("corrupt", "failed to verify patched candidate")):
+        probe = scratch / f"requests-{fault}"
+        probe.mkdir()
+        dest = scratch / f"batch-{fault}"
+        env = dict(ENV, REAL_GIT=shutil.which("git"), PROBE=str(probe), FAULT=fault,
+                   PATH=f"{wrapper.parent}:{ENV['PATH']}")
+        result = subprocess.run([binary, "add", dest, "--linked", revision], cwd=src,
+                                env=env, text=True, capture_output=True, timeout=60)
+        groups = [f.read_bytes().splitlines() for f in probe.iterdir()]
+        require(groups and all(1 < len(g) <= 32 for g in groups), f"missing batched requests: {result}")
+        if error:
+            require(result.returncode > 0 and error in result.stderr and not (dest / "data").exists(), str(result))
+        else:
+            require(result.returncode == 0 and not status(dest), str(result))
+            require({k: digest((dest / k).read_bytes()) for k in names} == target, "bad batch data")
+        require(index_digest(src) == index and not status(src), "batch changed source Git state")
+    require({k: digest((src / k).read_bytes()) for k in names} == current, "batch changed source files")
 
 
 def main(argv):

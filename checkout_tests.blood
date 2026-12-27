@@ -50,6 +50,20 @@ test "verification lanes cover every clone once without rounding whole blobs int
     assert single.len() == 1 && single[0].indices.len() == jobs.len()
 }
 
+test "uneven blob sizes cannot overfill one reader or lose a request" {
+    let lanes: Vec<Lane> = []
+    for _ in 0..8 { lanes.push(Lane {}) }
+    for i in 0..256 {
+        assign_lane(mut lanes, i, if i < 7 { 134217728 } else { 262144 }, 32)
+    }
+    let seen: Set<u64> = Set.new()
+    for lane in lanes {
+        assert lane.indices.len() == 32
+        for i in lane.indices { assert i < 256 && seen.insert(i) }
+    }
+    assert seen.len() == 256
+}
+
 test "index parser preserves whitespace and accepts both Git object formats" {
     let short = "abcdef0123456789abcdef0123456789abcdef01"
     let long = "${short}abcdef0123456789abcdef01"
