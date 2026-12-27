@@ -344,6 +344,8 @@ btree compact --zstd ../review ../feature --apply   # compress outputs
 
 **Already packed one build?** Include it with the new one, in either order. In [four separate passes](bench/README.md#one-build-at-a-time), each later worktree reused **18 of 29** outputs, ending **34.5% smaller** than the previous version managed. Only the named linked worktrees participate. Ignored `target/` outputs match other `target/` outputs, and `build/` matches `build/`. The primary checkout never supplies compressed files.
 
+With three older builds, the [new preview](bench/README.md#previewing-the-next-build) took **58 ms instead of 132 ms**. It read 66% fewer bytes and found the same matches. Those timings are for the scan, not the build or the write.
+
 <details>
 <summary>What changes on disk?</summary>
 

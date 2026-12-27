@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import platform
 import shlex
+import subprocess
 import sys
 import tempfile
 
@@ -144,10 +145,46 @@ def load(root, phase):
     return data
 
 
-def measure(root, binary):
+def compare_previews(root, trees, binary, baseline):
+    """Measure equivalent plans on the same files before applying either one."""
+    src = root / "source"
+    labels = {"baseline": baseline, "current": binary}
+    stats = {name: {"timings": []} for name in labels}
+    args = ["compact", "--zstd", *trees, "--json"]
+    plan = None
+    for name, cli in labels.items():
+        # Profile reads in a separate process, not in the timed runs.
+        # WNOWAIT keeps Linux's child I/O counters readable until reaping.
+        with subprocess.Popen([cli, *args], cwd=src, stdout=subprocess.PIPE, env=ENV) as child:
+            report = json.load(child.stdout)
+            os.waitid(os.P_PID, child.pid, os.WEXITED | os.WNOWAIT)
+            lines = Path(f"/proc/{child.pid}/io").read_text().splitlines()
+            counters = dict(line.split(": ") for line in lines)
+            require(child.wait() == 0 and report["complete"] and not report["apply"], "preview failed")
+            require(not int(counters["write_bytes"]), "profiling pass wrote data")
+            stats[name]["rchar"] = int(counters["rchar"])
+            stats[name]["syscr"] = int(counters["syscr"])
+        if plan is None:
+            plan = report
+        require(plan == report and [t["path"] for t in report["worktrees"]] == list(map(str, trees)),
+                "different preview or worktree scope")
+    for i in range(8):
+        order = list(labels) if i % 2 == 0 else list(reversed(labels))
+        for name in order:
+            raw = run(src, root / "meter", labels[name], *args)
+            report, meter = (json.loads(line) for line in raw.splitlines() if line.strip())
+            require(report == plan and meter[2] == 0, "preview changed or wrote data")
+            stats[name]["timings"].append(dict(ms=meter[0], maxrss_kib=meter[1], output_blocks=meter[2]))
+    return stats
+
+
+def measure(root, binary, baseline=None):
     data = load(root, "before")
     require(not (root / "after.json").exists(), "already measured")
     require(digest(binary.read_bytes()).hex() == data["binary_sha256"], "binary changed")
+    if baseline:
+        require(data.get("rolling"), "use --compare-preview with a --rolling fixture")
+        data["baseline_sha256"] = digest(baseline.read_bytes()).hex()
     samples = data["samples"]
     groups = [(data, samples)] if data.get("together") else [(s, [s]) for s in samples]
     if data.get("rolling"):
@@ -155,6 +192,8 @@ def measure(root, binary):
         groups = [(s, samples[i::-1]) for i, s in enumerate(samples)]
     for row, group in groups:
         trees = [root / s["name"] for s in group]
+        if baseline:
+            row["comparison"] = compare_previews(root, trees, binary, baseline)
         for step in ("preview", "apply", "repeat"):
             args = ["--apply"] if step == "apply" else []
             raw = run(root / "source", root / "meter", binary, "compact", "--zstd", *trees, "--json", *args)
@@ -188,16 +227,21 @@ if __name__ == "__main__":
     phase.add_argument("--apply", type=Path, metavar="FIXTURE")
     phase.add_argument("--report", type=Path, metavar="FIXTURE")
     cli.add_argument("--serde", action="store_true", help="use locally cached serde and serde_json")
+    cli.add_argument("--compare-preview", type=Path, metavar="BASELINE",
+                     help="during --apply on a rolling fixture, compare read-only previews before each pass")
     order = cli.add_mutually_exclusive_group()
     order.add_argument("--together", action="store_true", help="prepare a single pass across all four outputs")
     order.add_argument("--rolling", action="store_true", help="include all previously packed trees with each new build")
     args = cli.parse_args()
     if (args.together or args.rolling) and not args.parent:
         cli.error("choose the order only with --parent; later steps read the saved setting")
+    if args.compare_preview and not args.apply:
+        cli.error("--compare-preview requires --apply")
     if args.report:
         print(json.dumps(load(args.report.resolve(strict=True), "after"), indent=2))
     elif args.binary and args.apply:
-        measure(args.apply.resolve(strict=True), args.binary.resolve(strict=True))
+        previous = args.compare_preview.resolve(strict=True) if args.compare_preview else None
+        measure(args.apply.resolve(strict=True), args.binary.resolve(strict=True), previous)
     elif args.binary and args.parent:
         prepare(args.parent.resolve(strict=True), args.binary.resolve(strict=True), args.serde, args.together, args.rolling)
     else:

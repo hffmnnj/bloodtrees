@@ -448,7 +448,7 @@ Size and fingerprint only select candidates. Before counting an exact match, Blo
 
 The CLI now also checks previously packed files. A single pass collects plans for the named trees. It reads the contents of a compressed donor only if a private candidate in the same scope, on the same device, has a matching size. Existing compressed files are read-only sources, not targets. Before applying, Bloodtrees rechecks Git registrations and eligibility. Stop other writers first: these checks are not locks.
 
-The [cross-run test](../tests/pack_rebuild.py) puts new files first, includes same-size decoys and tests both privately compressed and already-shared sources. It stages a donor and then a target between Git listings. Both attempts stop without remapping. The [short-response test](../tests/pack_suffix.py) also simulates a kernel declining the first donor: the next identical file is evaluated separately and can still supply the third.
+The [cross-run test](../tests/pack_rebuild.py) puts new files first, includes same-size decoys with long common prefixes and checks privately compressed and already-shared sources. It covers a first match, a last match, no match, and a mix of previously compressed and new copies. It also stages a donor, a recipient and an unrelated later output in separate runs. Each staged change stops the pass before the first remap. The [short-response test](../tests/pack_suffix.py) simulates a kernel declining the first donor: the next identical file is evaluated separately and can still supply the third.
 
 Replay one run in Bash with the same prerequisites as above. Use `--together` only at creation. To compare versions, repeat with each executable and a fresh fixture.
 
@@ -480,6 +480,31 @@ The same four Cargo worktrees now enter **four separate passes**. The first name
 Order: previous, new, new, previous. All runs used the same Git revision and Cargo lockfile. Each retained 1,132 outputs with unchanged fingerprints, Git edits and executable results. All 16 repeat previews found zero remaining files to compress. Comparing with older compressed files took more preview time. Apply times were noisy: 3.49–6.85 s for the new version and 4.98–5.90 s for the previous one. The disk result was consistent; don't infer an apply speedup.
 
 Replay the [combined measurement](#share-compressed-builds) above, replacing `--together` with `--rolling` on the `--parent` command. Keep the single combined `compsize` measurements.
+
+### Previewing the next build
+
+[64 timed previews and four applies](pack-rebuild.json) · [Harness](pack.py) · [Baseline CLI](https://github.com/hffmnnj/bloodtrees/tree/684e762ab83e2de88133aea6079e4ff2c5464848)
+
+How much does it cost to look back through old builds? We repeated the rolling experiment, running both versions on **the same files** before each apply. The new scanner produced the same plan in all 32 pairs. With three older builds it took **57.8 ms instead of 132.4 ms**, reading **66% fewer bytes** through system calls.
+
+| Already packed | Median preview, previous → new | Bytes read, previous → new | Median peak RSS, previous → new |
+| ---: | ---: | ---: | ---: |
+| 0 | 70.5 → 68.8 ms | 70.6 → 70.6 MiB | 5,848 → 5,932 KiB |
+| 1 | 101.2 → 41.7 ms | 242.9 → 122.4 MiB | 6,052 → 5,994 KiB |
+| 2 | 117.4 → 50.0 ms | 297.0 → 122.6 MiB | 6,050 → 5,926 KiB |
+| 3 | 132.4 → 57.8 ms | 361.9 → 123.2 MiB | 6,004 → 5,926 KiB |
+
+The first build needs independent compression estimates. Later builds can skip that work for exact matches. For a single possible destination of a given size, the scanner compares both ends first, checks the entire middle on a match, then stops looking for another source. With multiple destinations it uses fingerprints to avoid an all-pairs search. Exact matches still require a byte comparison. The kernel verifies each range again on apply.
+
+Each cell uses eight fresh processes per version, alternating order. Summing the four medians gives **421.5 → 218.3 ms**. Peak RSS is the largest single process, not a sum. A separate untimed pass per version reads Linux's `/proc/<pid>/io` counters before reaping the process. `rchar` includes cached reads and waited-for children, not just storage device traffic. All timed previews recorded zero output blocks.
+
+Only the new version applied changes. The four applies took 12.80 s in total on a busy host. This test does **not** establish a write speedup. Combined `compsize` disk usage fell from 335,880,223 to 78,647,327 bytes (**76.6%**), with 54 duplicate outputs reused. All 1,132 file fingerprints, Git edits, indexes and executable checks passed. Repeat previews found no remaining work.
+
+To reproduce, prepare the same `--serde --rolling` fixture and capture the combined before/after measurements as [above](#one-build-at-a-time). Use this in place of the apply step, with a baseline executable that supports cross-run sharing:
+
+```sh
+python3 -B bench/pack.py ./bloodtrees --apply "$root" --compare-preview /path/to/previous/btree
+```
 
 ### Compression preview cost
 
