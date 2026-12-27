@@ -216,6 +216,8 @@ btree add ../portable --copy
 
 `--only` selects Git sparse cones, including root files. Without it, a linked checkout honors the sparse selection Git inherits from the caller. `--copy` disables working-file cloning. In an independent checkout, `origin` points to the local source. Bring a branch back with `git fetch ../fix fix` and inspect `git log HEAD..FETCH_HEAD`.
 
+**Working on the UI and need the API?** Run the `--linked --only` example above from your UI worktree. If the API files are missing there, Bloodtrees can share matching tracked files from the primary checkout without expanding yours. On Btrfs, [48 MiB of API files needed 0 B of private file data](bench/README.md#switching-sparse-cones). In a second 8 MiB test with an uncommitted edit in the primary, the new checkout got the committed version and kept just **4 KiB** private. Tuned Git was faster to first status in both tests.
+
 **Large repository?** `--compact-index` asks Git to compress repeated path prefixes with index v4. With `--only`, Git also represents excluded directories with one entry each. On a [65,569-path fixture](bench/README.md#compact-indexes), the same 257 files needed **44 KiB instead of 8,752 KiB** of private index data. Expand later with `git -C ../api sparse-checkout add docs`. Omit the flag if your tools require a full index or use `core.splitIndex` with sparse cones.
 
 If you set `GIT_INDEX_VERSION`, unset it or choose `4` before using `--compact-index`. The flag doesn't change your default Git index version.
@@ -442,7 +444,7 @@ Use the same volume. Typical ext4 and NTFS setups or cross-volume checkouts may 
 
 A missing path triggers a lookup by Git object ID. The source index is a hint, not proof. Git checks attributes before any private copies become working files. On Linux, up to eight workers stream private filenames to Git for verification. Git can hash the first copy while the same worker clones the next file.
 
-On Linux, `btree` looks up neighboring source files through one open directory instead of walking the same path for each file. When it opens a file for cloning, it checks the path again without following symlinks on kernels with `openat2`. It rechecks each private copy after Git hashes it, then publishes verified siblings with one directory rename when possible. It never replaces a destination name. Directories with default ACLs or inherited group settings use Git's own checkout.
+On Linux, `btree` looks up neighboring source files through one open directory instead of walking the same path for each file. It opens candidates without following symlinks, using `openat2` or walking the path one directory at a time on older kernels. It rechecks each private copy after Git hashes it, then publishes verified siblings with one directory rename when possible. It never replaces a destination name. Directories with default ACLs or inherited group settings use Git's own checkout.
 
 On Btrfs, some linked checkouts of `HEAD` start cloning while Git registers the worktree, with or without `--branch`. If the first listing disagrees with the pinned commit or a filter applies, `btree` falls back to the regular checkout path. A local edit no longer invalidates the entire batch. Bloodtrees keeps verified copies and repairs the mismatches from Git. [How this is tested](tests/wide.py)
 

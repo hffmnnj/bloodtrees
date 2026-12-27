@@ -126,6 +126,36 @@ Each fixture runs all six tool orders on Linux Btrfs with Git 2.55.0. Git compac
 
 Times are medians. Ready includes creation and the first `git status`; cycle adds removal, excluding verification and storage measurements. Medians don't add. Each timed command includes its [meter](meter.c) launch, three for Git's cone sequence and one for the other cases. Git can enable `extensions.worktreeConfig` on the first sparse checkout and expand the sparse index during removal. Those costs stay in the results. Storage is exclusive non-inline extent data after status, not logical size, total filesystem metadata or peak allocation. The meter records maximum single-process RSS during creation, not the sum of workers. Output blocks measure write activity, not retained space.
 
+## Switching sparse cones
+
+[All 36 samples](cones.json) · [Harness](cones.py) · [Donor and race tests](../tests/sparse_donor.py)
+
+Start with a full primary checkout and an edited, UI-only linked worktree. From the UI worktree, create an API-only one at the same commit. The caller has none of the API files. The [previous build](https://github.com/hffmnnj/bloodtrees/tree/3598032fe5adc60d460abc61235c9ca6fb7549f5) asked Git to write them all. Now `btree add --linked --only data/api` can borrow them from the primary without checking them out in the UI tree.
+
+| API files | Tool | Private data | Peak RSS | Create | Ready | Cycle |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 24 × 2 MiB | Git compact | 48 MiB | 6,912 KiB | 61.50 ms | **217.37 ms** | 380.68 ms |
+| | btree before | 48 MiB | 9,724 KiB | 403.48 ms | 558.51 ms | 572.99 ms |
+| | btree now | **0 B** | 5,970 KiB | 79.50 ms | 236.07 ms | **344.40 ms** |
+| 512 × 16 KiB, one dirty | Git compact | 8 MiB | 7,116 KiB | 27.38 ms | **61.06 ms** | **119.91 ms** |
+| | btree before | 8 MiB | 14,226 KiB | 94.94 ms | 127.34 ms | 186.00 ms |
+| | btree now | **4 KiB** | 6,326 KiB | 66.37 ms | 99.51 ms | 155.65 ms |
+
+The first run kept all 48 MiB shared. In the second, the primary had an uncommitted change at the start of one 16 KiB file. Git rejected the clone's hash and wrote the committed file. The kernel then matched the remaining 12 KiB. The original edit stayed in the primary. The harness checks hashes, Git state and the caller's sparse selection. It measures the extra physical ranges across both copies and checks them against exclusive file data. The index cost another **4 KiB** and **36 KiB** respectively for all three tools. Inline data and filesystem metadata are excluded.
+
+Only an explicit `--linked --only` selection enables this lookup. Bloodtrees checks the caller's registration against the new checkout, asks Git about just the requested cones in a normal primary checkout, and matches paths and object IDs in index order. It skips untracked, conflicted, assume-unchanged and skip-worktree entries there. Git verifies the private clones, not the primary's index or timestamps. If the primary lookup fails, normal checkout continues. `--copy` bypasses the lookup.
+
+For one complete batch of untransformed candidates, Git checks the index against HEAD and rechecks attributes before publication. Only paths that needed repair get another working-file scan. Larger selections, missing candidates and filters still get a full check. All three tools use compact indexes and all six orders, with [the same timing rules](#compact-indexes). Ready includes first status. Cycle also counts normal Git removal. Peak RSS is the median maximum for a single process during creation. Git was ready sooner in both tests, and won the smaller-file cycle too.
+
+```sh
+# Build the previous revision in a fresh directory, then compare on Btrfs.
+prior=$(mktemp -d)
+git archive 3598032fe5adc60d460abc61235c9ca6fb7549f5 | tar -x -C "$prior"
+(cd "$prior" && blood build -o ./bloodtrees)
+python3 -B bench/cones.py ./bloodtrees --baseline "$prior/bloodtrees" \
+  --parent /path/on/btrfs > cones.json
+```
+
 ## Scattered edits
 
 ![Exclusive data in the older version: 16 MiB for Git and git twig, 256 KiB for btree.](../art/pages.svg)

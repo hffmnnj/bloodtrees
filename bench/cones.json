@@ -1,0 +1,181 @@
+{
+  "host": "Linux-7.2.6-arch2-1-x86_64-with-glibc2.44",
+  "git": "git version 2.55.0",
+  "binaries": {
+    "previous": "911a7b0df5927f069681b2c75fa997fdd7de712ffbb45362390c0246997ea617",
+    "btree": "b1b56128f06109531ae95eceed52e6f603448c1be9a36db762a41e48d5a9bb28"
+  },
+  "columns": [
+    "round",
+    "tool",
+    "create_ms",
+    "status_ms",
+    "ready_ms",
+    "remove_ms",
+    "cycle_ms",
+    "maxrss_kib",
+    "output_blocks"
+  ],
+  "large": {
+    "revision": "7104956195df24345aee20bd9f33787ee4c464c6",
+    "files": 24,
+    "bytes_per_file": 2097152,
+    "dirty_primary": false,
+    "sizes": {
+      "git-compact": {
+        "version": 4,
+        "entries": 27,
+        "sparse_dirs": 2,
+        "index_bytes": 2077,
+        "index_exclusive_bytes": 4096,
+        "workfile_exclusive_bytes": 50331648
+      },
+      "previous": {
+        "version": 4,
+        "entries": 27,
+        "sparse_dirs": 2,
+        "index_bytes": 2077,
+        "index_exclusive_bytes": 4096,
+        "workfile_exclusive_bytes": 50331648
+      },
+      "btree": {
+        "version": 4,
+        "entries": 27,
+        "sparse_dirs": 2,
+        "index_bytes": 2077,
+        "index_exclusive_bytes": 4096,
+        "workfile_exclusive_bytes": 0
+      }
+    },
+    "medians": {
+      "git-compact": {
+        "create_ms": 61.504,
+        "status_ms": 155.879,
+        "ready_ms": 217.37,
+        "remove_ms": 163.579,
+        "cycle_ms": 380.678,
+        "maxrss_kib": 6912,
+        "output_blocks": 98432
+      },
+      "previous": {
+        "create_ms": 403.48,
+        "status_ms": 155.292,
+        "ready_ms": 558.514,
+        "remove_ms": 10.936,
+        "cycle_ms": 572.992,
+        "maxrss_kib": 9724,
+        "output_blocks": 98496
+      },
+      "btree": {
+        "create_ms": 79.5,
+        "status_ms": 156.508,
+        "ready_ms": 236.07,
+        "remove_ms": 89.836,
+        "cycle_ms": 344.399,
+        "maxrss_kib": 5970,
+        "output_blocks": 168
+      }
+    },
+    "samples": [
+      [1,"git-compact",61.233,154.839,216.071,10.397,226.468,6924,98448],
+      [1,"previous",401.706,155.311,557.017,163.751,720.768,9780,98496],
+      [1,"btree",85.573,156.161,241.733,13.008,254.742,6260,184],
+      [2,"git-compact",61.876,155.987,217.863,163.514,381.377,6800,98448],
+      [2,"btree",73.427,156.98,230.407,166.091,396.498,5688,184],
+      [2,"previous",409.098,154.46,563.557,163.012,726.57,9664,98496],
+      [3,"previous",402.959,2.583,405.542,11.129,416.671,9740,98496],
+      [3,"git-compact",61.189,155.771,216.96,10.221,227.181,6960,98416],
+      [3,"btree",70.928,156.58,227.508,13.05,240.558,5760,152],
+      [4,"previous",405.13,160.041,565.172,10.463,575.635,9724,98496],
+      [4,"btree",122.523,157.336,279.859,13.58,293.439,6056,152],
+      [4,"git-compact",61.775,156.007,217.781,167.408,385.19,6900,98416],
+      [5,"btree",71.989,156.436,228.425,166.935,395.36,5884,184],
+      [5,"git-compact",61.955,158.398,220.354,167.673,388.026,6896,98448],
+      [5,"previous",402.148,155.273,557.421,10.119,567.54,9512,98464],
+      [6,"btree",147.767,156.183,303.95,167.636,471.586,6092,152],
+      [6,"previous",404.001,155.605,559.607,10.742,570.349,9724,98464],
+      [6,"git-compact",61.211,155.125,216.336,163.644,379.98,6928,98416]
+    ]
+  },
+  "dirty": {
+    "revision": "be98b4a80a273fc7f8a05c35f3e9493dd7a2cf22",
+    "files": 512,
+    "bytes_per_file": 16384,
+    "dirty_primary": true,
+    "sizes": {
+      "git-compact": {
+        "version": 4,
+        "entries": 515,
+        "sparse_dirs": 2,
+        "index_bytes": 35806,
+        "index_exclusive_bytes": 36864,
+        "workfile_exclusive_bytes": 8388608
+      },
+      "previous": {
+        "version": 4,
+        "entries": 515,
+        "sparse_dirs": 2,
+        "index_bytes": 35806,
+        "index_exclusive_bytes": 36864,
+        "workfile_exclusive_bytes": 8388608
+      },
+      "btree": {
+        "version": 4,
+        "entries": 515,
+        "sparse_dirs": 2,
+        "index_bytes": 35806,
+        "index_exclusive_bytes": 36864,
+        "workfile_exclusive_bytes": 4096
+      }
+    },
+    "medians": {
+      "git-compact": {
+        "create_ms": 27.381,
+        "status_ms": 33.493,
+        "ready_ms": 61.062,
+        "remove_ms": 58.093,
+        "cycle_ms": 119.914,
+        "maxrss_kib": 7116,
+        "output_blocks": 16848
+      },
+      "previous": {
+        "create_ms": 94.945,
+        "status_ms": 32.413,
+        "ready_ms": 127.343,
+        "remove_ms": 58.287,
+        "cycle_ms": 186.001,
+        "maxrss_kib": 14226,
+        "output_blocks": 17024
+      },
+      "btree": {
+        "create_ms": 66.373,
+        "status_ms": 33.044,
+        "ready_ms": 99.511,
+        "remove_ms": 56.227,
+        "cycle_ms": 155.651,
+        "maxrss_kib": 6326,
+        "output_blocks": 696
+      }
+    },
+    "samples": [
+      [1,"git-compact",28.795,33.488,62.283,57.01,119.293,7060,16912],
+      [1,"previous",94.641,32.199,126.84,58.511,185.351,14400,17024],
+      [1,"btree",66.795,33.012,99.807,57.973,157.78,6356,760],
+      [2,"git-compact",26.488,33.487,59.975,57.362,117.337,7104,16848],
+      [2,"btree",65.654,33.228,98.882,56.059,154.941,6272,696],
+      [2,"previous",93.609,33.09,126.699,59.395,186.094,14292,17024],
+      [3,"previous",91.626,31.845,123.471,57.605,181.076,14188,17024],
+      [3,"git-compact",27.844,33.499,61.343,58.487,119.83,7192,16816],
+      [3,"btree",64.892,32.712,97.604,56.105,153.709,6352,728],
+      [4,"previous",95.248,32.598,127.845,58.063,185.909,14212,16992],
+      [4,"btree",67.561,32.308,99.87,56.49,156.36,6300,696],
+      [4,"git-compact",26.918,33.239,60.157,59.841,119.998,7208,16848],
+      [5,"btree",66.606,35.824,102.43,56.349,158.779,5912,632],
+      [5,"git-compact",26.815,33.967,60.781,59.327,120.108,7128,16880],
+      [5,"previous",98.131,33.288,131.419,60.454,191.873,14240,17056],
+      [6,"btree",66.139,33.077,99.216,55.525,154.741,6356,664],
+      [6,"previous",98.962,32.229,131.191,56.904,188.095,14008,17024],
+      [6,"git-compact",31.097,34.015,65.111,57.699,122.81,7084,16848]
+    ]
+  }
+}
