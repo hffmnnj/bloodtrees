@@ -190,14 +190,6 @@ Requires **Git 2.37+**. Choose a [release archive](https://github.com/hffmnnj/bl
 | [macOS arm64](https://github.com/hffmnnj/bloodtrees/releases/latest/download/bloodtrees-macos-arm64.tar.gz) | Apple Silicon, macOS 15+ | Cross-compiled only |
 | [Windows x64](https://github.com/hffmnnj/bloodtrees/releases/latest/download/bloodtrees-windows-x64.zip) | x86-64-v3 | Wine with Git for Windows |
 
-**npm** · With Node.js 18+, run `npx bloodtrees --help` to try it, or install both commands:
-
-```sh
-npm install -g bloodtrees
-```
-
-You can also install the [v0.1.0 npm tarball](https://github.com/hffmnnj/bloodtrees/releases/download/v0.1.0/bloodtrees-0.1.0.tgz) directly with `npm install -g ./bloodtrees-0.1.0.tgz`. It bundles the native executables without a postinstall download.
-
 **Homebrew** · macOS or Linux
 
 ```sh
@@ -211,6 +203,16 @@ brew install hffmnnj/bloodtrees/bloodtrees
 scoop bucket add bloodtrees https://github.com/hffmnnj/bloodtrees.git
 scoop install bloodtrees/bloodtrees
 ```
+
+**npm** · Node.js 18+
+
+Download the [v0.1.0 npm tarball](https://github.com/hffmnnj/bloodtrees/releases/download/v0.1.0/bloodtrees-0.1.0.tgz) and run this in the download directory. Both commands and all three native builds are included. There’s no postinstall download.
+
+```sh
+npm install -g ./bloodtrees-0.1.0.tgz
+```
+
+If the [npm registry](https://www.npmjs.com/package/bloodtrees) lists `0.1.0`, you can also use `npm install -g bloodtrees@0.1.0`. The `0.0.0-stage` placeholder has no CLI.
 
 Run `btree --version` to check the install. See [platforms](#platforms) for filesystem requirements.
 
