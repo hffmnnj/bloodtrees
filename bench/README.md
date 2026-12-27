@@ -15,6 +15,9 @@ python3 bench/rescan.py ./bloodtrees --baseline /path/to/previous --parent /path
 # Compile a local Rust library and executable with Cargo, without downloading crates
 python3 bench/cargo.py ./bloodtrees --parent /path/on/btrfs > cargo.json
 
+# Compare managed no-op commands and explicit cleanup in new disposable fixtures
+python3 bench/manifest.py ./bloodtrees --baseline /path/to/previous --parent /path/on/btrfs > manifest.json
+
 # Space instead of time: include stock Git, tuned Git, git twig and btree
 for profile in large small medium mixed; do
   python3 bench/race.py ./bloodtrees --profile "$profile" --all-tools --space-only --parent /path/on/btrfs > "$profile-space.json"
@@ -370,6 +373,24 @@ python3 -B bench/compression.py --report "$root" > local-builds.json
 ```
 
 Repeat with `--serde` on the first command and a different report filename. That run requires serde 1.0.230, serde_json 1.0.157 and their dependencies in the local Cargo cache. Neither project downloads crates. The report step verifies that file names, identities, modification times and contents still match the completed builds.
+
+## Unchanged builds and cleanup
+
+[36 no-op commands and 36 cleanups](manifest.json) · [Harness](manifest.py) · [Previous build](https://github.com/hffmnnj/bloodtrees/tree/d454f1c71c39f12a8e3e9d388c2217d20faf5e2b) · [Guarded build](https://github.com/hffmnnj/bloodtrees/tree/f0653a73335e34ed86886207c1b8960b4f43d488)
+
+Each pair of columns shows the previous build → the guarded build. These are medians from six runs per tool on Linux Btrfs. The first tool alternates each round.
+
+| Managed files | No-op ms | No-op peak KiB | No-op output blocks | Cleanup ms |
+| ---: | ---: | ---: | ---: | ---: |
+| 64 | 34 → 6 | 4,066 → 4,038 | 256 → 0 | 37 → 17 |
+| 4,096 | 51 → 44 | 7,764 → 7,288 | 1,176 → 0 | 193 → 663 |
+| 16,384 | 180 → 164 | 22,292 → 19,540 | 3,960 → 0 | 794 → 2,852 |
+
+The previous CLI generates eight-byte files under nested directories in a fresh repository for each run. We add one unmanaged file, then time `btree run -- /usr/bin/true`. This measures bookkeeping, not a compiler. The new build kept the same manifest inode, timestamps and bytes in all 18 runs. The previous build replaced the manifest every time. A 16,384-file manifest here was 1,835,009 bytes.
+
+We count Linux `wait4` output blocks and maximum single-process RSS, not physical device writes or total memory across processes. Even an unchanged build still scans the directory before and after the command. Outside the timer we check the file stamps, contents, manifest and cleanup preview. We then time only `btree clean --apply` and verify the unmanaged file survived.
+
+**Cleanup cost more on the larger fixtures.** The new POSIX path checks each entry through directory descriptors, watches for writes, moves the file without clobbering an occupied name, then rechecks the file and parent before removal. [Linux handoff tests](../tests/cleanup.py) replace files and directories between those steps, interrupt cleanup and exercise a retry. Run `python3 -B tests/cleanup.py ./bloodtrees` on Linux with a C compiler. The [journey tests](../tests/journey.py) also exercise build locks, hard links and changes to the manifest.
 
 ## Create → inspect → edit → restore → remove
 

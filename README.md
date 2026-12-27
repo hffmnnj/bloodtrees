@@ -290,6 +290,8 @@ btree status                          # see the policy and logical bytes
 
 **Short-lived Rust checkout?** `btree run --lean-cargo -- cargo build` skips incremental caches and dev debug info on any platform. You can combine both flags on Btrfs. Lean builds can make repeated edits slower. Changing Cargo settings doesn't remove existing outputs.
 
+**Already up to date?** If a command leaves the recorded outputs unchanged, Bloodtrees skips rewriting their manifest. With 16,384 outputs, that saved a [1.75 MiB write](bench/README.md#unchanged-builds-and-cleanup) on every no-op run. The extra checks at removal made large cleanups slower.
+
 <details>
 <summary>How build storage and cleanup work</summary>
 
@@ -309,7 +311,11 @@ Build compaction compares bytes, never reuses one branch’s cached result as va
 
 In a Cargo smoke test on Btrfs, a debug executable with two names went from **4,489,216 exclusive bytes to 8,192**. Its SHA-256 stayed the same. Cleaning that checkout left the other executable runnable.
 
-Cleanup checks identity, size and timestamps against a manifest. It leaves unrelated files, changed outputs, symlinks, empty `.lock` files and directories alone. Locks keep managed builds and cleanup apart. Don't keep valuable files there: Git can retire the whole admin directory with the worktree.
+Cleanup checks identity, size and timestamps against a manifest. It leaves unrelated files, changed outputs, symlinks, empty `.lock` files and directories alone. Managed builds and cleanup take the same lock. **Stop other writers before cleanup.** If a file changes during removal, the command can stop after removing earlier files. Don't keep valuable files there: Git can retire the entire admin directory with the worktree.
+
+On Linux and macOS, cleanup moves one file at a time into a private slot without replacing an existing name. It checks for writes and verifies the file and parent directory again. Linux needs inotify and `/proc/self/fd`. Windows checks each directory for junctions and deletes through the same open file handle it inspected.
+
+**Interrupted cleanup?** Check `git rev-parse --absolute-git-dir`. Inside that directory, inspect `bloodtrees/clean-pending` and `bloodtrees/outputs.json`. If there's a pending file, move it somewhere safe without overwriting anything. Run `btree clean` to preview what's left.
 
 </details>
 
