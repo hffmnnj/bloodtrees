@@ -23,6 +23,9 @@ python3 bench/run.py ./bloodtrees --parent /path/on/btrfs --baseline /path/to/ol
 # Older revision, 64 scattered 4 KiB changes in a 16 MiB file
 python3 bench/pages.py ./bloodtrees --parent /path/on/btrfs --baseline /path/to/old/bloodtrees > pages.json
 
+# Changing lengths, output blocks and peak RSS. Requires a C compiler.
+python3 bench/stream.py ./bloodtrees --parent /path/on/btrfs --baseline /path/to/old/bloodtrees > stream.json
+
 # Full lifecycle: also requires git-twig 0.4.0
 python3 bench/race.py ./bloodtrees --parent /path/on/btrfs > race.json
 for profile in small medium mixed; do
@@ -108,9 +111,51 @@ We changed one 4 KiB block in every 256 KiB of a 16 MiB binary, committed the ed
 
 **Git won on speed, btree on storage.** All five samples per tool agreed on exclusive file data. We timed creation only, not first status or removal. Output blocks are the Linux `ru_oublock` delta for creation and its children, including Git administration. This is a separate counter from file extents, not a measure of physical device writes.
 
-For a fresh checkout, btree gets the pinned blob from Git and writes just the differing blocks to an anonymous copy-on-write clone. It only tries this for same-path, same-size, untransformed files between 256 KiB and 16 MiB on Linux Btrfs. It handles one blob at a time. Git hashes the resulting private files, and btree checks their identities, modes and timestamps before publication. If anonymous clones are unsupported, Git writes the file normally.
+The build in this comparison handled same-path, same-size, untransformed files between 256 KiB and 16 MiB on Linux Btrfs. The [streaming version](#streaming-large-files) also handles length changes and larger files.
 
 In a live checkout, btree never writes patches. The pre-delta binary could spend all 127 kernel comparisons per 16 MiB repeatedly subdividing mismatched ranges. Now it tries the whole window once, then scans a miss for matching 4 KiB runs and submits at most the 126 longest to `FIDEDUPERANGE`. Only the kernel can approve a remap. The dirty-file regression test verifies the private bytes fell from 16 MiB to 256 KiB and checks both files, their inodes, Git status and both indexes. The extent counter cannot tell how much storage snapshots or partly referenced physical allocations retain.
+
+## Streaming large files
+
+[144 samples](stream.json) · [Harness](stream.py) · [Native meter](meter.c) · [Failure tests](../tests/scattered.py)
+
+The previous build could share blocks after Git wrote the whole file. Streaming avoids that initial write even when the two revisions have different lengths. Both btree versions ended with the same exclusive data in every case. **Git was faster on all three single-file revision changes.**
+
+| Single-file checkout | Tool | Create | Ready | Peak KiB | Output blocks | Private data |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Longer source | btree | 144 ms | 200 ms | 21,850 | 600 | 260 KiB |
+| | Previous | 429 ms | 484 ms | 22,474 | 32,944 | 260 KiB |
+| | Git | 70 ms | 124 ms | 22,574 | 32,840 | 16,388 KiB |
+| Shorter source | btree | 137 ms | 193 ms | 21,942 | 600 | 268 KiB |
+| | Previous | 239 ms | 293 ms | 22,496 | 32,960 | 268 KiB |
+| | Git | 71 ms | 126 ms | 22,528 | 32,872 | 16,388 KiB |
+| Text edits | btree | 88 ms | 138 ms | 6,744 | 800 | 256 KiB |
+| | Previous | 144 ms | 194 ms | 20,692 | 720 | 256 KiB |
+| | Git | 24 ms | 73 ms | 7,294 | 33,040 | 16 MiB |
+| Clean HEAD | btree | 123 ms | 227 ms | 5,984 | 256 | 0 B |
+| | Previous | 120 ms | 224 ms | 36,992 | 192 | 0 B |
+| | Git | 132 ms | 237 ms | 39,838 | 65,848 | 32,772 KiB |
+
+Each row shows medians over all six running orders. “Previous” is [d74f7af](https://github.com/hffmnnj/bloodtrees/tree/d74f7af3e206c4e70c065b7f78bf3882523461f7). The two binary targets are 16 MiB + 27 bytes, with 64 scattered 4 KiB edits and a source longer or shorter by 8,203 bytes. The text fixture changes ten bytes in each of 64 blocks of a compressible 16 MiB file. The clean control checks out 32 MiB + 21 bytes at the current commit. The source is flushed before the first run. Each checkout must have its own inode, the right contents, registration and detached HEAD, and a clean status.
+
+Ready is creation plus the first `git status --porcelain`. Only creation contributes to Linux `wait4` counters. Peak is the largest single process's resident set, including waited-for Git children, **not** their sum. The meter forks from a small native process to avoid inheriting the fixture generator's peak. Output blocks (`ru_oublock`) include Git administration and aren't physical writes. They fell by 98% for the two length changes, but rose slightly for the text and clean controls. Git may still map a large compressed object, so the memory reduction depends on the data.
+
+Timings vary. In the [earlier single-reader trial](stream-single.json), the same previous build took 241 ms rather than 429 ms on the longer source. The streamed version took 144 ms in both runs. The clean control here was 3 ms slower to create than the previous build.
+
+### More than one changed file
+
+| Files changed | btree create / ready | Previous | Stock Git | Private data, btree / Git |
+| --- | ---: | ---: | ---: | ---: |
+| 12 of 32 | 59 / 166 ms | 484 / 589 ms | 133 / 240 ms | 432 / 32,896 KiB |
+| 16 of 16 | 45 / 101 ms | 272 / 327 ms | 72 / 128 ms | 572 / 16,448 KiB |
+| 80 of 80 | 63 / 133 ms | 306 / 375 ms | 24 / 95 ms | 2,880 / 20,800 KiB |
+| 2 of 80 | 35 / 105 ms | 314 / 384 ms | 24 / 94 ms | 72 / 20,800 KiB |
+
+The first two workloads use files of 1 MiB + 73 bytes. The other two use 256 KiB + 73 bytes. We edit eight 4 KiB blocks per changed file, cycling through an unchanged length, a 4,124-byte reduction and an 8,230-byte extension in the source. Every timing includes all files. The instrumented `git status` is separate from creation.
+
+[Ready time vs. exclusive data](../art/stream.svg) · [Chart source](../art/stream.d)
+
+Bloodtrees reads Git blobs in windows of at most 32 KiB. Up to eight readers can patch separate files. Large blobs get fewer readers, down to one for targets over 8 MiB. Each reader compares against a private snapshot, never the mutable source, and only writes to an unnamed clone. A different EOF always gets a private partial block. Eligible files have a same-path source of at least 128 KiB, a target of 256 KiB to 128 MiB, and a tree-wide check that found no attributes. Git hashes the result before publication. For raw verification above 1 MiB, the Git child uses `core.bigFileThreshold=1m` without changing repository configuration. If the filesystem can't stage an anonymous clone, Git checks out the file instead.
 
 ## Estimate savings
 
@@ -394,5 +439,6 @@ Run these from the repository root. The cover and replay use Instrument Serif Re
 - `bash art/cover.sh` uses fontconfig, librsvg and ImageMagick to lay the lettering over the [original maple illustration](../art/grove.webp).
 - `bash art/replay.sh` renders [race.json](race.json) with LDC, librsvg and FFmpeg. Each frame advances 100 ms until the last measured removal, then holds the final result. Each segment fills over the measured time for one cycle. The edited count advances when the whole batch finishes. The script writes `art/race.gif` and prints the location of the individual SVG frames.
 - `ldc2 -run art/pages.d` checks the five-way storage results and draws the [scattered edits chart](../art/pages.svg).
+- `ldc2 -run art/stream.d` checks the six runs for each btree and Git bar and draws the [large-file comparison](../art/stream.svg).
 - `ldc2 -run art/field.d` draws the [field test](../art/field.svg) and [tuned Git comparison](../art/parallel.svg) from the eight Btrfs races.
 - `ldc2 -run art/repeat.d` draws the [two-run comparison](../art/repeat.svg). Its bars show (fastest rival time − btree time) / fastest rival time.

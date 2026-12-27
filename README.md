@@ -45,6 +45,7 @@ Separate [four-round storage run](bench/linux-btrfs.json), timed to command exit
 - `wt add` runs a full Git checkout, then shares matching blocks. `add --linked` shares from the start.
 - **Renames:** 16 MiB moved to new paths, **0 B** of exclusive file data in both clone-first modes.
 - **Different revisions:** two files differed by 260 KiB. Git allocated 2 MiB; both clone-first modes used **260 KiB**. In a [separate test with 64 scattered edits](bench/README.md#scattered-edits), the older version of a 16 MiB file used **256 KiB** with btree versus 16 MiB with Git and git twig. Git was faster.
+- **Files that grew or shrank:** streaming avoided writing a full 16 MiB file before sharing it. Linux counted **98% fewer output blocks** than the previous build. On a clean 32 MiB file, peak memory for the largest process fell from 36.1 to 5.8 MiB. [All 144 runs](bench/README.md#streaming-large-files)
 - **Existing worktrees:** compacting a dirty Git checkout reduced its 64 MiB to **64 KiB** without replacing an inode or changing Git status.
 
 [Measurement details](bench/README.md) · [Benchmark script](bench/run.py)
@@ -173,6 +174,17 @@ Ready includes creation **and the first `git status`**. Stage columns are median
 
 [Raw timings](bench/race.json) · [All ten races and outliers](bench/README.md#two-complete-runs) · [Where the time went](bench/README.md#finding-the-bottleneck) · [Reproduce](bench/README.md)
 
+<details>
+<summary>Switching revisions: eight more comparisons with stock Git</summary>
+
+With 12 of 32 files changed, `btree` was ready in **166 ms with 432 KiB of private file data**. Git took 240 ms and used 32,896 KiB. Git won five of the eight ready-time comparisons, including all three single-file revision changes.
+
+![Time through first Git status and reduction in exclusive file extents across eight workloads](art/stream.svg)
+
+[Samples and method](bench/README.md#streaming-large-files)
+
+</details>
+
 **Tested on itself.** Eight concurrent worktrees built from one dirty checkout kept nine edits to the same file isolated. The [dogfood test](tests/dogfood.py) rebuilt and ran `btree` inside one of them. A separate stress run registered **80 worktrees in groups of 16**, mixing adds and conversions. Another checked **5,250 file hashes and link counts** across SHA-1 and SHA-256 repositories.
 
 ## Switch from Git
@@ -204,7 +216,7 @@ function git { & btree git @args }
 
 </details>
 
-Clone-first `add` starts detached unless you pass `--branch`. It uses Git's no-checkout plumbing rather than the normal post-checkout hook sequence. Choose a new directory outside the source, with an existing parent.
+Clone-first `add` starts detached unless you pass `--branch`. It uses Git's no-checkout plumbing rather than the normal post-checkout hook sequence. Choose a new directory outside the source, with an existing parent. If creation fails, for example because attributes changed during checkout, inspect the unfinished directory and `git worktree list` before retrying. Some files may already be in place.
 
 ```sh
 btree add ../fix HEAD~2 --branch fix
@@ -288,7 +300,7 @@ New files get fresh timestamps. Backdating them can make a same-size edit invisi
 
 Btrfs can store small files directly in metadata. For full trees of at least 256 paths, `btree` uses target blob sizes to send files below 2 KiB to Git. This is a heuristic, not a measurement of the volume's inline limit. On Linux, batches without attributes can run in up to eight parallel Git checkout processes.
 
-On Linux Btrfs, when a same-size file differs, btree can patch a private clone with the changed 4 KiB blocks from Git. The file stays unnamed until those writes finish. Git verifies its full blob ID before publication. This path covers untransformed files from 256 KiB through 16 MiB. Other files can still share blocks after Git checks them out.
+On Linux Btrfs, btree can stream the requested Git blob in 32 KiB windows and write only the differing 4 KiB blocks. The file stays unnamed until the stream finishes successfully. Git verifies its full blob ID before publication. This works even when the file has grown or shrunk. It requires a same-path source of at least 128 KiB, a target from 256 KiB through 128 MiB and a successful tree-wide check for absent attributes. Other files can still share blocks after Git checks them out.
 
 Live compaction never patches your files. It compares up to eight tracked files at a time, groups matching blocks into runs, and asks the kernel to verify them again before sharing them in place.
 

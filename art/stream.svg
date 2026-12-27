@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1184 676" role="img" aria-labelledby="title desc">
+<title id="title">Eight Btrfs comparisons: ready time and exclusive working-file data</title>
+<desc id="desc">Shorter bars mean less time through the first Git status. Percentages compare exclusive file extents with stock Git. Each row uses six runs per tool.</desc>
+<rect width="1184" height="676" rx="24" fill="#171210"/>
+<g font-family="Helvetica Neue, Arial, sans-serif"><text x="42" y="61" font-size="38" fill="#f6eada" text-anchor="start">Time to first status</text>
+<text x="1142" y="58" font-size="22" fill="#c8a38d" text-anchor="end">LINUX  /  BTRFS</text>
+<text x="42" y="115" font-size="20" fill="#c8a38d" text-anchor="start">CHECKOUT</text>
+<text x="315" y="115" font-size="20" fill="#c8a38d" text-anchor="start">MEDIAN TIME</text>
+<text x="812" y="115" font-size="21" fill="#ff704d" text-anchor="end">btree</text>
+<text x="930" y="115" font-size="21" fill="#f6eada" text-anchor="end">Git</text>
+<text x="1142" y="115" font-size="20" fill="#c8a38d" text-anchor="end">LESS DATA</text>
+<path d="M42 135H1142" stroke="#50352c"/><text x="42" y="172" font-size="24" fill="#f6eada" text-anchor="start">12 of 32 changed</text>
+<rect x="315" y="151" width="262.55" height="10" rx="5" fill="#ff704d"/><text x="812" y="172" font-size="23" fill="#ff704d" text-anchor="end">166 ms</text>
+<rect x="315" y="166" width="380.00" height="10" rx="5" fill="#f6eada"/><text x="930" y="172" font-size="23" fill="#f6eada" text-anchor="end">240 ms</text>
+<text x="1142" y="172" font-size="25" fill="#f6eada" text-anchor="end">98.7%</text>
+<path d="M42 193H1142" stroke="#50352c"/><text x="42" y="230" font-size="24" fill="#f6eada" text-anchor="start">16 of 16 changed</text>
+<rect x="315" y="209" width="159.08" height="10" rx="5" fill="#ff704d"/><text x="812" y="230" font-size="23" fill="#ff704d" text-anchor="end">101 ms</text>
+<rect x="315" y="224" width="202.40" height="10" rx="5" fill="#f6eada"/><text x="930" y="230" font-size="23" fill="#f6eada" text-anchor="end">128 ms</text>
+<text x="1142" y="230" font-size="25" fill="#f6eada" text-anchor="end">96.5%</text>
+<path d="M42 251H1142" stroke="#50352c"/><text x="42" y="288" font-size="24" fill="#f6eada" text-anchor="start">80 of 80 changed</text>
+<rect x="315" y="267" width="210.94" height="10" rx="5" fill="#ff704d"/><text x="812" y="288" font-size="23" fill="#ff704d" text-anchor="end">133 ms</text>
+<rect x="315" y="282" width="149.66" height="10" rx="5" fill="#f6eada"/><text x="930" y="288" font-size="23" fill="#f6eada" text-anchor="end">95 ms</text>
+<text x="1142" y="288" font-size="25" fill="#f6eada" text-anchor="end">86.2%</text>
+<path d="M42 309H1142" stroke="#50352c"/><text x="42" y="346" font-size="24" fill="#f6eada" text-anchor="start">2 of 80 changed</text>
+<rect x="315" y="325" width="165.80" height="10" rx="5" fill="#ff704d"/><text x="812" y="346" font-size="23" fill="#ff704d" text-anchor="end">105 ms</text>
+<rect x="315" y="340" width="149.03" height="10" rx="5" fill="#f6eada"/><text x="930" y="346" font-size="23" fill="#f6eada" text-anchor="end">94 ms</text>
+<text x="1142" y="346" font-size="25" fill="#f6eada" text-anchor="end">99.7%</text>
+<path d="M42 367H1142" stroke="#50352c"/><text x="42" y="404" font-size="24" fill="#f6eada" text-anchor="start">Longer source</text>
+<rect x="315" y="383" width="316.47" height="10" rx="5" fill="#ff704d"/><text x="812" y="404" font-size="23" fill="#ff704d" text-anchor="end">200 ms</text>
+<rect x="315" y="398" width="196.68" height="10" rx="5" fill="#f6eada"/><text x="930" y="404" font-size="23" fill="#f6eada" text-anchor="end">124 ms</text>
+<text x="1142" y="404" font-size="25" fill="#f6eada" text-anchor="end">98.4%</text>
+<path d="M42 425H1142" stroke="#50352c"/><text x="42" y="462" font-size="24" fill="#f6eada" text-anchor="start">Shorter source</text>
+<rect x="315" y="441" width="305.28" height="10" rx="5" fill="#ff704d"/><text x="812" y="462" font-size="23" fill="#ff704d" text-anchor="end">193 ms</text>
+<rect x="315" y="456" width="198.64" height="10" rx="5" fill="#f6eada"/><text x="930" y="462" font-size="23" fill="#f6eada" text-anchor="end">126 ms</text>
+<text x="1142" y="462" font-size="25" fill="#f6eada" text-anchor="end">98.4%</text>
+<path d="M42 483H1142" stroke="#50352c"/><text x="42" y="520" font-size="24" fill="#f6eada" text-anchor="start">Text edits</text>
+<rect x="315" y="499" width="219.12" height="10" rx="5" fill="#ff704d"/><text x="812" y="520" font-size="23" fill="#ff704d" text-anchor="end">138 ms</text>
+<rect x="315" y="514" width="116.06" height="10" rx="5" fill="#f6eada"/><text x="930" y="520" font-size="23" fill="#f6eada" text-anchor="end">73 ms</text>
+<text x="1142" y="520" font-size="25" fill="#f6eada" text-anchor="end">98.4%</text>
+<path d="M42 541H1142" stroke="#50352c"/><text x="42" y="578" font-size="24" fill="#f6eada" text-anchor="start">Clean HEAD</text>
+<rect x="315" y="557" width="359.42" height="10" rx="5" fill="#ff704d"/><text x="812" y="578" font-size="23" fill="#ff704d" text-anchor="end">227 ms</text>
+<rect x="315" y="572" width="374.72" height="10" rx="5" fill="#f6eada"/><text x="930" y="578" font-size="23" fill="#f6eada" text-anchor="end">237 ms</text>
+<text x="1142" y="578" font-size="25" fill="#f6eada" text-anchor="end">100.0%</text>
+<text x="42" y="642" font-size="21" fill="#c8a38d" text-anchor="start">Less data = reduction in exclusive file extents vs Git. Does not include metadata or Git administration.</text>
+</g></svg>

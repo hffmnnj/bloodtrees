@@ -1,0 +1,169 @@
+#!/usr/bin/env python3
+"""Compare old revisions and clean HEAD, measuring each command in a fresh process."""
+import argparse
+import hashlib
+import itertools
+import json
+import os
+from pathlib import Path
+import platform
+import shlex
+import statistics
+import subprocess
+import sys
+import tempfile
+import time
+
+from run import ENV, digest, exclusive, inode, payload, require, run, verify
+
+BLOCK = 4096
+COLUMNS = ["fixture", "round", "tool", "create_ms", "first_status_ms", "ready_ms",
+           "maxrss_kib", "oublock", "exclusive_file_bytes"]
+
+
+def single(tag):
+    if tag == "text":
+        target = b"".join((hashlib.shake_256(str(i).encode()).hexdigest(256).encode() + b"\n")
+                          .ljust(BLOCK, b" ") for i in range(4096))
+    else:
+        size = (32 << 20) + 21 if tag == "clean" else (16 << 20) + 27
+        target = payload(f"stream-{tag}-target", size)
+
+    donor = bytearray(target)
+    if tag != "clean":
+        if tag == "longer":
+            donor.extend(payload("stream-longer-tail", 8203))
+        elif tag == "shorter":
+            del donor[-8203:]
+        span = min(len(target), len(donor))
+        for i in range(64):
+            if tag == "text":
+                offset, edit = i * 262144 + 16384, b"New line!\n"
+            else:
+                offset = (i * span // (64 * BLOCK) + 2) * BLOCK
+                edit = payload(f"stream-{tag}-edit-{i}", BLOCK)
+            end = offset + len(edit)
+            require(end <= span and edit != target[offset:end], "invalid edit")
+            donor[offset:end] = edit
+    yield "text.txt" if tag == "text" else "data.bin", target, donor
+
+
+def batch(count, size, changed):
+    # Include a growing file that crosses the 256 KiB patch threshold.
+    for i in range(count):
+        target = payload((i, count), size + 73)
+        donor = bytearray(target)
+        if i < changed:
+            for j in range(8):
+                offset = j * size // 8 + BLOCK
+                donor[offset:offset + BLOCK] = payload((i, j), BLOCK)
+            if i % 3 == 1:
+                del donor[size - BLOCK + 45:]
+            if i % 3 == 2:
+                donor.extend(bytes(2 * BLOCK + 38))
+        yield f"data/{i:03}.bin", target, donor
+
+
+def fixture(root, tag, files):
+    src = root / f"{tag}-source"
+    run(root, "git", "init", "-q", "-b", "bench", src)
+    targets, donors = {}, {}
+    for name, target, donor in files:
+        targets[name], donors[name] = target, donor
+
+    def commit(message, data):
+        for name, content in data.items():
+            path = src / name
+            path.parent.mkdir(exist_ok=True)
+            path.write_bytes(content)
+        run(src, "git", "add", "--", ".")
+        run(src, "git", "-c", "user.name=Benchmark", "-c", "user.email=bench@example.invalid",
+            "commit", "-qm", message)
+        return run(src, "git", "rev-parse", "HEAD")
+
+    revision = commit("target", targets)
+    head = revision if targets == donors else commit("donor", donors)
+    info = dict(files=len(targets), target_revision=revision, donor_revision=head,
+                target_bytes=sum(map(len, targets.values())), donor_bytes=sum(map(len, donors.values())))
+    current = {name: digest(data) for name, data in donors.items()}
+    verify(src, head, current)
+    exclusive([src / name for name in targets])  # Flush each source before its first run.
+    return src, info, {name: digest(data) for name, data in targets.items()}, current
+
+
+def measure(meter, cmd, src, dest, info, expected, current, seen):
+    rev = info["target_revision"]
+    p = subprocess.run([meter, *cmd, dest, rev], cwd=src, env=ENV, capture_output=True,
+                       text=True, timeout=300)
+    require(p.returncode == 0, f"meter or command failed ({p.returncode}): {p.stdout} {p.stderr}")
+    add, rss, writes = json.loads(p.stdout.splitlines()[-1])
+    start = time.monotonic_ns()
+    require(not run(dest, "git", "status", "--porcelain"), "dirty checkout")
+    status = round((time.monotonic_ns() - start) / 1e6, 3)
+
+    # All verification and extent queries are outside the measured commands.
+    require((dest / ".git").is_file() and not (dest / ".git").is_symlink(), "not linked")
+    common = run(dest, "git", "rev-parse", "--path-format=absolute", "--git-common-dir")
+    require((src / ".git").samefile(common), "unexpected worktree registry")
+    require(not run(dest, "git", "branch", "--show-current"), "not detached")
+    verify(dest, rev, expected)
+    verify(src, info["donor_revision"], current)
+    paths = [dest / name for name in expected]
+    for p in paths:
+        identity = inode(p)
+        require(identity not in seen, "checkout reused a working file inode")
+        seen.add(identity)
+    return [add, status, round(add + status, 3), rss, writes, exclusive(paths)]
+
+
+def benchmark(binary, parent, baseline):
+    require(run(parent, "stat", "-f", "-c", "%T", ".") == "btrfs", "choose a Btrfs --parent")
+    root = Path(tempfile.mkdtemp(prefix="bloodtrees-stream-", dir=parent))
+    print(f"Retained fixture: {root}", file=sys.stderr)
+    ENV.update(XDG_CONFIG_HOME=str(root / "isolated"), TMPDIR=str(root))
+    meter = root / "meter"
+    run(root, *shlex.split(os.environ.get("CC", "cc")), "-std=c11", "-O2", "-Wall", "-Wextra",
+        "-Werror", "-pedantic", "-o", meter, Path(__file__).resolve().with_name("meter.c"))
+    commands = {"git": ["git", "worktree", "add", "--detach"], "btree": [binary, "add", "--linked"]}
+    if baseline:
+        commands["previous"] = [baseline, "add", "--linked"]
+    samples, fixtures, medians = [], {}, {}
+    cases = {tag: single(tag) for tag in ("longer", "shorter", "text", "clean")}
+    cases.update(mixed=batch(32, 1 << 20, 12), all=batch(16, 1 << 20, 16),
+                 many=batch(80, 256 << 10, 80), few=batch(80, 256 << 10, 2))
+    for tag, files in cases.items():
+        src, info, expected, current = fixture(root, tag, files)
+        fixtures[tag] = info
+        stamps = {src / name: (src / name).stat() for name in expected}
+        seen = {inode(path) for path in stamps}
+        for i, order in enumerate(itertools.permutations(commands), 1):
+            for tool in order:
+                dest = root / f"{tag}-{i}-{tool}"
+                values = measure(meter, commands[tool], src, dest, info, expected, current, seen)
+                for path, st in stamps.items():
+                    after = path.stat()
+                    require(os.path.samestat(after, st) and after.st_mtime_ns == st.st_mtime_ns, "source changed")
+                samples.append([tag, i, tool, *values])
+        medians[tag] = {}
+        for tool in commands:
+            rows = [r for r in samples if r[0] == tag and r[2] == tool]
+            medians[tag][tool] = {COLUMNS[k]: round(statistics.median(r[k] for r in rows), 4)
+                                  for k in range(3, len(COLUMNS))}
+    return dict(host=platform.platform(), filesystem="btrfs", git=run(root, "git", "--version"),
+                binary_sha256=digest(binary.read_bytes()).hex(),
+                baseline_sha256=digest(baseline.read_bytes()).hex() if baseline else None,
+                fixtures=fixtures, columns=COLUMNS, medians=medians, samples=samples)
+
+
+if __name__ == "__main__":
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("binary", type=Path)
+    cli.add_argument("--parent", type=Path, required=True)
+    cli.add_argument("--baseline", type=Path)
+    args = cli.parse_args()
+    baseline = args.baseline.resolve(strict=True) if args.baseline else None
+    result = benchmark(args.binary.resolve(strict=True), args.parent.resolve(strict=True), baseline)
+    samples = result.pop("samples")
+    print(json.dumps(result, indent=2).removesuffix("\n}") + ',\n  "samples": [')
+    print(",\n".join("    " + json.dumps(row) for row in samples))
+    print("  ]\n}")
