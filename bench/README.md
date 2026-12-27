@@ -565,6 +565,32 @@ sudo compsize -xb "${targets[@]}" > "$root/combined-segments.txt"
 python3 -B bench/pack_links.py --segments --report "$root" > local-segments.json
 ```
 
+### Smaller build outputs
+
+[Raw measurements](small-files.json) · [Reproduction script](pack_links.py) · [Size, scope and alias tests](../tests/pack_small.py) · [Donor rechecks](../tests/pack_rebuild.py)
+
+**320.33 → 30.95 MiB, or 90.3% less stored file data.** We ran the full sequence again on four fresh Cargo debug builds. These are cumulative measurements on one set of outputs. Don't combine them with the separate segment benchmark above. At each step one `compsize -xb` call covered all four `target/` directories, counting shared data once.
+
+| After each step | Stored bytes | MiB |
+| --- | ---: | ---: |
+| Build, edit and rebuild | 335,887,379 | 320.33 |
+| Compress and share whole files | 78,650,387 | 75.01 |
+| Include hard-link pairs | 54,795,283 | 52.26 |
+| Share compressed segments | 37,620,755 | 35.88 |
+| Include smaller outputs | **32,455,699** | **30.95** |
+
+The last step saved **5,165,056 bytes** (13.7% of what remained). Its estimate was 5,029,888 bytes. The default scan found nothing left to compress. Adding `--small-files` found 332 files, including nine that could reuse another output. Preview and apply agreed. The next preview found zero. The harness rechecked all 1,132 output names, file contents, identities, link counts, modes, modification and change times, Git indexes, source status and executable output.
+
+**Tradeoff:** the additional preview took 194 ms and applying it took 2.66 seconds on this host. Each candidate has to be opened and checked even if it won't compress. The default minimum stays at 128 KiB. `--small-files` lowers it to 4,097 bytes for `compact --zstd` and `space --include-ignored --zstd`. Files occupying a single 4 KiB sector can't give back a whole sector. The flag doesn't affect pooling or `--segments`.
+
+For the chart, we used [e2a139b](https://github.com/hffmnnj/bloodtrees/tree/e2a139bdbdeff770ab0633a40e35add17d0d1e9e) through the segment pass and a build of the small-file change for the final pass. Both binary digests are in the raw data. To reproduce with a current binary, continue from the [segment benchmark](#share-compressed-segments), retaining `root`, `targets` and the earlier measurements:
+
+```bash
+python3 -B bench/pack_links.py ./bloodtrees --small-files --apply "$root" || exit 1
+sudo compsize -xb "${targets[@]}" > "$root/combined-small.txt"
+python3 -B bench/pack_links.py --small-files --report "$root" > local-small.json
+```
+
 ### Compression preview cost
 
 [48 samples](pack-scan.json) · [Harness](pack_scan.py)
@@ -646,6 +672,39 @@ In the latest tuned tests the first btree add took **1,287 ms on large files, 15
 
 ## Finding the bottleneck
 
+### Keeping verified files when the source is dirty
+
+[144 samples](linked.json) · [Benchmark](linked.py) · [Early hashing and failure tests](../tests/pipeline.py) · [Boundary and repair tests](../tests/wide.py)
+
+One local edit used to send an entire early batch back through checkout. Now `btree` keeps the copies Git verified and repairs only the mismatches. With a 4 KiB edit in a 32 KiB file, median time through the first `git status` fell from **114.44 to 34.07 ms**. The checkout needed 4 KiB of exclusive file data in both versions. Four-worker Git was nearly as fast at 34.59 ms and needed 4 MiB.
+
+| Source | Paths | Previous, ms | btree, ms | Git, ms | Private KiB, btree / Git |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Clean | 161 | 33.823 | 32.665 | 36.358 | 0 / 4,096 |
+| One dirty 32 KiB file | 161 | 114.438 | 34.072 | 34.589 | 4 / 4,096 |
+| One dirty 1 MiB file | 165 | 89.276 | 65.117 | 60.880 | 4 / 8,192 |
+| Deep directories | 545 | 77.674 | 51.172 | 45.692 | 0 / 4,096 |
+| Deep, new branch | 545 | 87.475 | 51.874 | 53.133 | 0 / 4,096 |
+| Mostly inline | 545 | 65.102 | 60.564 | 46.386 | 0 / 4,096 |
+| Many 4 KiB files | 1,569 | 181.956 | 125.455 | 81.038 | 0 / 6,144 |
+| 64 MiB | 97 | 318.634 | 373.305 | 319.395 | 0 / 65,536 |
+
+The new build beat [the previous one](https://github.com/hffmnnj/bloodtrees/tree/e2a139bdbdeff770ab0633a40e35add17d0d1e9e) on seven of eight medians. **Git won five.** The larger files were slower this time. Bloodtrees took 282–391 ms on that fixture. A 408 ms inline run also stays in the data. These are six samples per tool on a busy host, not a claim that a narrow lead will hold elsewhere.
+
+Each fixture uses the same settled source for all six orders of the three commands. Git uses four checkout workers and a parallel threshold of 16. The clock includes creation and the first status. The script then checks tracked paths, hashes, inode isolation, Git registration, branch and source edits. It times Git removal separately. `cycle_ms` is the sum of timed phases, excluding checks and measurement. `maxrss_kib` is the largest single process during creation, not the sum. For the dirty 32 KiB case the median fell from 6,120 to 5,866 KiB. CPU time across processes fell from 218 ms to 81 ms; Git used 39 ms.
+
+The storage column measures exclusive Btrfs working-file data in the first round, outside the timer. Both Bloodtrees builds used the same amount. It excludes Git administration, filesystem metadata and inline data. A zero does **not** mean a free checkout.
+
+```bash
+# Use a separate build of e2a139b as the baseline. Linux Btrfs, Git, btrfs-progs and a C compiler.
+python3 -B bench/linked.py ./bloodtrees --baseline /path/to/previous-btree \
+  --parent /path/on/btrfs > local-linked.json
+```
+
+The early path accepts linked `HEAD` checkouts with or without `--branch`. A 4–80 KiB primary index is a hint. The batch must have 64–768 regular files, 1–128 MiB of data and a 64 KiB path budget. At 256 or more paths it skips prediction if more than a quarter are under 2 KiB. Normal checkout can also use wider batches on Linux.
+
+Git still lists the pinned tree independently. All paths, modes and object IDs must agree before a prediction is usable. If the tree is stale or needs conversion, Bloodtrees discards its private candidates and falls back. A dirty file either gets a verified patch from a Git blob or gets written from the new index. A branch switch fails even if the new branch points at the right commit. This is not a transaction: a late change can leave a checkout for inspection.
+
 ### Starting private clones during registration
 
 The medium fixture was small enough that waiting for Git to finish setup cost nearly as much time as copying and verifying the files. We tried reading the list of paths alongside `rev-parse` and starting private clones while Git registers the checkout. [Trace2 samples](pipeline.json) show the first hash worker started before registration finished on **18 of 18** pipelined adds and **none of 18** with grouped lookups alone. The diagnostics in this section use the first integrated build (`ee5000fffae7…`), before the registration failure fixes.
@@ -673,7 +732,7 @@ The [trace file](pipeline.json) has three separate 54-add diagnostics: `prototyp
 
 The [first integrated build](pipeline-trial.json) won only 5 of 10 comparisons and 41 of 60 rounds. In the tuned races its first large, medium and mixed checkouts took 567, 240 and 297 ms respectively. We retained all those samples. The next revision handled attributes introduced during registration, a failed directory move across mount boundaries and a cleanup error during a rejected registration.
 
-The shipping path is for detached `HEAD` on Linux Btrfs. An index size of 4–24 KiB is only a hint that the tree fits in one batch. Staging is limited to 64–255 regular files totaling 1–16 MiB. If the authoritative listing by commit ID disagrees on even one path, mode or object ID, or conversion is needed, btree discards its verified private copies and takes the normal path. Failed conversions or interrupted creation can leave a private stage for inspection.
+That version was limited to detached `HEAD` on Linux Btrfs, an index size of 4–24 KiB and 64–255 regular files totaling 1–16 MiB. The current limits and dirty-source behavior are described below. Failed conversions or interrupted creation can leave a private stage for inspection.
 
 Run `TMPDIR=/path/on/btrfs python3 tests/pipeline.py ./bloodtrees` on Linux with Git, `timeout` and multiple cores. The [test](../tests/pipeline.py) makes registration wait for a hash worker, forces a registration failure and checks external CRLF attributes. It also supplies an obsolete file list whose hashes **all match** the dirty source and checks that only the requested revision reaches the destination.
 

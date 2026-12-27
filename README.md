@@ -56,6 +56,8 @@ Ready includes creation **and the first `git status`**. Stage columns are median
 <details>
 <summary>Switching revisions: speed, memory and disk use</summary>
 
+**One local edit.** A new linked checkout of 161 files took **34 ms instead of 114 ms** through first status, using **4 KiB** of private file data. Tuned Git took 35 ms and used 4 MiB. Git was faster on five of eight workloads. [All 144 checkouts](bench/README.md#keeping-verified-files-when-the-source-is-dirty)
+
 **80 changed files, one packed repository.** Reusing Git readers cut creation time from 74 to 55 ms. Through first status, Git was faster: 104 vs 124 ms. Bloodtrees used **2,880 vs 20,800 KiB** of private file data, and its largest process peaked at **11.6 vs 41.6 MiB** during creation. [Loose and packed repositories](bench/README.md#reusing-git-readers)
 
 In an earlier run with 12 of 32 files changed, `btree` was ready in **166 ms with 432 KiB of private file data**. Git took 240 ms and used 32,896 KiB. Git won five of the eight ready-time comparisons, including all three single-file revision changes. [Samples and method](bench/README.md#streaming-large-files)
@@ -75,7 +77,7 @@ In an earlier run with 12 of 32 files changed, `btree` was ready in **166 ms wit
 
 That’s **71.2% less file data**, counting the original files too. The measurement counts the union of file extents, not the size of the repository or the change in free disk space. [Reproduce the test](bench/README.md#pool-existing-worktrees)
 
-**Builds can outweigh the source.** Four Cargo debug builds went from **320.32 to 36.32 MiB** on disk, with debug information and incremental caches intact. [How to compress and share builds](#compress-existing-builds)
+**Builds can outweigh the source.** Four Cargo debug builds went from **320.33 to 30.95 MiB** on disk, with debug information and incremental caches intact. [How to compress and share builds](#compress-existing-builds)
 
 ### What an edit costs
 
@@ -315,7 +317,7 @@ Pause builds and installs before adding `--apply`. Ignored-file pooling starts a
 
 <picture>
   <source media="(max-width: 600px)" srcset="art/press/builds-tall.svg">
-  <img src="art/press/builds-wide.svg" alt="Plate IV. Four Cargo builds: 320.32 MiB after rebuilding, 75.01 MiB after compressing and sharing whole files, 52.26 MiB including hard-link pairs, 36.32 MiB after sharing compressed segments. Total reduction: 88.7%. On a separate scale, one Rust project with serde: 80.08 MiB plain, 24.45 MiB with --zstd, 12.67 MiB with --zstd --lean-cargo.">
+  <img src="art/press/builds-wide.svg" alt="Plate IV. Four Cargo builds: 320.33 MiB after rebuilding, 75.01 MiB after compressing and sharing whole files, 52.26 MiB including hard-link pairs, 35.88 MiB after sharing compressed segments, 30.95 MiB after including smaller files. Total reduction: 90.3%. On a separate scale, one Rust project with serde: 80.08 MiB plain, 24.45 MiB with --zstd, 12.67 MiB with --zstd --lean-cargo.">
 </picture>
 
 ### Compress new builds
@@ -336,7 +338,7 @@ btree status                          # see the policy and logical bytes
 
 ### Compress existing builds
 
-**88.7% less file data across four Cargo builds.** We built the same Rust project in four worktrees, edited the source and rebuilt. The four `target/` directories used **320.32 MiB**. Sharing compressed copies of identical files got them to **75.01 MiB**. Including Cargo's hard-link pairs brought that to **52.26 MiB**. Matching parts of different files got it down to **36.32 MiB**. All 1,132 paths kept their contents, inodes, permissions and timestamps. [Measurements and replay](bench/README.md#share-compressed-segments)
+**90.3% less file data across four Cargo builds.** We edited and rebuilt the same Rust project in four worktrees. Compressing and sharing whole files took the four `target/` directories from **320.33 to 75.01 MiB**. Including hard-link pairs, matching sections of different files and compressing smaller outputs brought them down to **30.95 MiB**. All 1,132 paths kept their contents, inodes, permissions and modification times. All four binaries still ran. [Measurements and replay](bench/README.md#smaller-build-outputs)
 
 ```sh
 # From the primary checkout, with builds stopped
@@ -365,14 +367,22 @@ btree compact --segments ../review ../feature --link-pairs
 btree compact --segments ../review ../feature --link-pairs --apply
 ```
 
-Omit `--link-pairs` to skip hard links. The preview reports **logical matches**, not space freed. In the four builds above, 55.38 MiB of matches saved 15.94 MiB on disk because the data was already compressed. Keep writers stopped through both passes.
+Omit `--link-pairs` to skip hard links. The preview reports **logical matches**, not space freed. In a [separate run](bench/README.md#share-compressed-segments), 55.38 MiB of matching content saved 15.94 MiB on disk because the data was already compressed.
+
+**Many small outputs?** Add `--small-files` to `--zstd` to include files over 4 KiB instead of starting at 128 KiB. You can do this on the first pass or later. On the four builds above, 332 more files saved **4.93 MiB**. The extra scan and per-file writes can cost more time than they're worth. Preview first and keep writers stopped while applying.
+
+```sh
+btree space --include-ignored --zstd --small-files
+btree compact --zstd ../review ../feature --small-files --link-pairs
+btree compact --zstd ../review ../feature --small-files --link-pairs --apply
+```
 
 <details>
 <summary>What changes on disk?</summary>
 
 Bloodtrees compresses an unnamed copy-on-write clone, not the original. If an identical compressed output is available, Bloodtrees checks the entire file and Btrfs compares each range again before sharing. Directory settings stay unchanged. Use `add --zstd` or `run --zstd` for future writes.
 
-Both passes require Linux Btrfs with 4 KiB blocks and `openat2`. Files must be owned and writable by the caller and between 128 KiB and 1 GiB. Symlinks, `node_modules`, `.lock` and `.part.bin` files are excluded. `--link-pairs` and `--segments` require `statx` mount IDs.
+Both passes require Linux Btrfs with 4 KiB blocks and `openat2`. Files must be owned and writable by the caller and between 128 KiB and 1 GiB by default. Only `--zstd --small-files` lowers the minimum to 4,097 bytes. Symlinks, `node_modules`, `.lock` and `.part.bin` files are excluded. `--link-pairs` and `--segments` require `statx` mount IDs.
 
 `--zstd` also needs unnamed temporary files and `libzstd.so.1`. Only fully allocated, private, uncompressed files can change in this pass. Existing files with at least half their data compressed can supply blocks, even when already shared.
 
@@ -424,15 +434,15 @@ Use the same volume. Typical ext4 and NTFS setups or cross-volume checkouts may 
 <details>
 <summary>How Bloodtrees verifies a checkout</summary>
 
-A missing path triggers a lookup by Git object ID. The source index is a hint, not proof. Git checks attributes first, so files that need conversion never enter the cloning pool. On Linux, up to eight workers stream private filenames to Git for verification. Git can hash the first copy while the same worker clones the next file.
+A missing path triggers a lookup by Git object ID. The source index is a hint, not proof. Git checks attributes before any private copies become working files. On Linux, up to eight workers stream private filenames to Git for verification. Git can hash the first copy while the same worker clones the next file.
 
 On Linux, `btree` looks up neighboring source files through one open directory instead of walking the same path for each file. When it opens a file for cloning, it checks the path again without following symlinks on kernels with `openat2`. It rechecks each private copy after Git hashes it, then publishes verified siblings with one directory rename when possible. It never replaces a destination name. Directories with default ACLs or inherited group settings use Git's own checkout.
 
-On Btrfs, some detached `HEAD` checkouts can start cloning while Git registers the worktree. The copies stay private. If the first listing disagrees with the pinned commit, a filter applies, or the source has local edits, `btree` falls back to the regular checkout path. [How this is tested](tests/pipeline.py)
+On Btrfs, some linked checkouts of `HEAD` start cloning while Git registers the worktree, with or without `--branch`. If the first listing disagrees with the pinned commit or a filter applies, `btree` falls back to the regular checkout path. A local edit no longer invalidates the entire batch. Bloodtrees keeps verified copies and repairs the mismatches from Git. [How this is tested](tests/wide.py)
 
 New files get fresh timestamps. Backdating them can make a same-size edit invisible to Git if an editor restores the prior modification time. Git still owns the index and checks for those edits before removal.
 
-Btrfs can store small files directly in metadata. For full trees of at least 256 paths, `btree` uses target blob sizes to send files below 2 KiB to Git. This is a heuristic, not a measurement of the volume's inline limit. On Linux, batches without attributes can run in up to eight parallel Git checkout processes.
+Btrfs can store small files directly in metadata. Outside early cloning, `btree` uses target blob sizes to send files below 2 KiB to Git on full trees of at least 256 paths. This is a heuristic, not a measurement of the volume's inline limit. On Linux, batches without attributes can run in up to eight parallel Git checkout processes.
 
 On Linux Btrfs, btree can stream the requested Git blob in 32 KiB windows. It assembles an unnamed, sparse file from matching ranges and new writes. Whole blocks of zeroes need no allocation. When the length changes by a multiple of 4 KiB, it also checks for a shifted suffix. Git verifies the full blob ID before publication. This needs a same-path source of at least 128 KiB, a target from 256 KiB through 128 MiB and a successful tree-wide check for absent attributes. Other files can still share blocks after Git checks them out.
 

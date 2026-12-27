@@ -254,23 +254,27 @@ struct Build {
 /// One step on the same four built worktrees. Each keeps what came before it.
 struct Step {
     double bytes;
-    string name, note; // wide layout
-    string[2] stacked; // narrow layout
-    string cls;
+    string name, note, cls;
 }
 
-Step[4] ladder() {
-    auto data = load("bench/segments.json");
+Step[5] ladder() {
+    auto data = load("bench/small-files.json");
     double disk(string key) {
         return number(data[key]["disk_bytes"]);
     }
 
-    Step[4] steps = [
-        Step(disk("before"), "Built, then edited", "the starting point", ["Built,", "then edited"], "ink"),
-        Step(disk("compressed"), "Compress and share", "whole identical files", ["Compress,", "share files"],
-                "wash"),
-        Step(disk("pairs"), "Include link pairs", "existing hard links", ["Include", "link pairs"], "wash"),
-        Step(disk("after"), "Share segments", "of compressed files", ["Share", "segments"], "red"),
+    // Without the flag nothing is left to match, so step five is its own gain.
+    enforce(data["default"]["files"].integer == 0 && data["repeat"]["files"].integer == 0,
+            "The small-file run has matches outside its step");
+    foreach (key; ["files", "input_bytes", "estimated_savings_bytes"])
+        enforce(data["apply"][key] == data["preview"][key], "Apply differs from its preview: " ~ key);
+
+    Step[5] steps = [
+        Step(disk("before"), "Built, then edited", "the starting point", "ink"),
+        Step(disk("compressed"), "Compress and share", "whole identical files", "wash"),
+        Step(disk("pairs"), "Include link pairs", "existing hard links", "wash"),
+        Step(disk("segments"), "Share segments", "of compressed files", "wash"),
+        Step(disk("after"), "Include small files", "over 4 KiB", "red"),
     ];
     foreach (i; 1 .. steps.length)
         enforce(steps[i].bytes > 0 && steps[i].bytes < steps[i - 1].bytes,
@@ -278,60 +282,93 @@ Step[4] ladder() {
     return steps;
 }
 
-/// A staircase on one zero-based scale, one square per MiB. Each figure rides
-/// its own column, with the disk it gave back above it.
-void staircase(Doc d, ref Faces faces, const Step[4] steps, double base, bool narrow) {
-    // These widths leave every step a mostly full top row, not a lone sliver.
-    const columns = narrow ? 14 : 19;
-    const pitch = narrow ? 9.0 : 13.4;
-    const side = narrow ? 7.4 : 11.2;
-    const left = narrow ? 36.0 : 56.0;
+/// One MiB square standing on `floor`, cut down to the part of a MiB it holds.
+string mibSquare(double x, double floor, double side, double part) {
+    const high = side * min(1.0, part);
+    return format("M%s %sh%sv%sh-%sz", num(x), num(floor - high), num(side), num(high), num(side));
+}
+
+string givenBack(const Step[] steps, size_t i) {
+    return format("−%s MiB", mibText(steps[i - 1].bytes - steps[i].bytes));
+}
+
+/// Wide: a staircase on one zero-based scale, one square per MiB. Each figure
+/// rides its own column, with the disk it gave back above it.
+void staircase(Doc d, ref Faces faces, const Step[] steps, double base) {
+    // Fourteen across leaves every step a few squares on its top row, never one.
+    enum columns = 14;
+    enum pitch = 14.4, side = 12.0, left = 56.0, size = 60.0;
     const span = (columns - 1) * pitch + side;
     const gap = (d.width - 2 * left - steps.length * span) / (steps.length - 1);
     enforce(gap > 0, "The staircase is wider than the plate");
 
-    void fits(string line, double size, const ref Face face, double indent = 0) {
-        enforce(indent + d.measure(line, size, face) <= span + gap - 4, "Label overflows its step: " ~ line);
+    void fits(double width, string what) {
+        enforce(width <= span + gap - 4, "Label overflows its step: " ~ what);
     }
 
-    d.path(format("M%s %sH%s", num(left), num(base + 8), num(d.width - left)), "line", 1.5);
+    // The key sits in the air the tall first column leaves above the others.
+    const right = d.width - left;
+    const keyed = d.text("1 MiB of measured disk use", right, 270, 18, faces.bold, "ink", Anchor.end);
+    d.rect(right - keyed - side - 10, 270 - side, side, side, "ink");
+    d.text("not logical file size.", right, 297, 17, faces.sans, "soft", Anchor.end);
+    d.text("Each step keeps the ones before it.", right, 322, 17, faces.sans, "soft", Anchor.end);
+
+    d.path(format("M%s %sH%s", num(left), num(base + 8), num(right)), "line", 1.5);
     foreach (i, step; steps) {
         const x = left + i * (span + gap);
         const units = mib(step.bytes);
         const cells = cast(size_t) ceil(units);
         auto squares = appender!string;
-        foreach (n; 0 .. cells) {
-            const filled = side * min(1.0, units - n); // the last square is partial
-            squares.put(format("M%s %sh%sv%sh-%sz", num(x + (n % columns) * pitch),
-                    num(base - (n / columns) * pitch - filled), num(side), num(filled), num(side)));
-        }
+        foreach (n; 0 .. cells)
+            squares.put(mibSquare(x + (n % columns) * pitch, base - (n / columns) * pitch, side, units - n));
         d.path(squares.data, step.cls);
 
         const top = base - ((cells - 1) / columns) * pitch - side;
-        const cls = i == steps.length - 1 ? "red" : "ink";
-        const gave = i ? format("−%s MiB", mibText(steps[i - 1].bytes - step.bytes)) : "";
-        const ordinal = format("%s", i + 1);
-        if (narrow) {
-            fits(gave, 19, faces.bold);
-            const value = mibText(step.bytes);
-            d.text(value, x - 1, top - 36, 46, faces.serif, cls);
-            d.text("MiB", x, top - 12, 20, faces.sans, "soft");
-            if (i) d.text(gave, x, top - 84, 19, faces.bold, "soft");
-            d.text(ordinal, x, base + 44, 34, faces.serif, "red");
-            foreach (j, line; step.stacked) {
-                fits(line, 20, faces.bold);
-                d.text(line, x, base + 72 + j * 24, 20, faces.bold, "ink");
-            }
-        } else {
-            figure(d, faces, step.bytes, x - 2, top - 18, 70, cls);
-            if (i) d.text(gave, x, top - 86, 19, faces.bold, "soft");
-            d.text(ordinal, x, base + 50, 46, faces.serif, "red");
-            const indent = 34.0;
-            fits(step.name, 19, faces.bold, indent);
-            fits(step.note, 17, faces.sans, indent);
-            d.text(step.name, x + indent, base + 36, 19, faces.bold, "ink");
-            d.text(step.note, x + indent, base + 61, 17, faces.sans, "soft");
+        fits(figure(d, faces, step.bytes, x - 2, top - 18, size, i == steps.length - 1 ? "red" : "ink"),
+                step.name);
+        if (i) d.text(givenBack(steps, i), x, top - 76, 19, faces.bold, "soft");
+
+        const indent = 30.0;
+        d.text(format("%s", i + 1), x, base + 50, 46, faces.serif, "red");
+        fits(indent + d.text(step.name, x + indent, base + 36, 18, faces.bold, "ink"), step.name);
+        fits(indent + d.text(step.note, x + indent, base + 61, 17, faces.sans, "soft"), step.note);
+    }
+}
+
+/// Narrow: the same steps as rows on one zero-based scale, six squares to a
+/// column, so length is disk used. Faint squares are the disk given back.
+void ledger(Doc d, ref Faces faces, const Step[] steps, double top, double rowHeight) {
+    // Six high leaves no stray dash at the end of the longest bar.
+    enum rows = 6;
+    enum pitch = 9.7, side = 7.9, left = 36.0, indent = 36.0;
+    const right = d.width - left;
+
+    string bar(double units, double y) {
+        auto squares = appender!string;
+        foreach (n; 0 .. cast(size_t) ceil(units))
+            squares.put(mibSquare(left + (n / rows) * pitch, y + (rows - 1 - n % rows) * pitch + side, side,
+                    units - n));
+        return squares.data;
+    }
+
+    const start = mib(steps[0].bytes);
+    enforce((ceil(start / rows) - 1) * pitch + side <= right - left, "The ledger is wider than the plate");
+    d.defs = `<path id="start" d="` ~ bar(start, 0) ~ `"/>`;
+
+    foreach (i, step; steps) {
+        const y = top + i * rowHeight;
+        if (i) d.path(format("M%s %sH%s", num(left), num(y - 8), num(right)), "line", 1);
+        d.text(format("%s", i + 1), left, y + 43, 44, faces.serif, "red");
+        const name = d.text(step.name, left + indent, y + 26, 22, faces.bold, "ink");
+        d.text(step.note, left + indent, y + 54, 20, faces.sans, "soft");
+        const value = figure(d, faces, step.bytes, right, y + 36, 48, i == steps.length - 1 ? "red" : "ink",
+                Anchor.end);
+        enforce(left + indent + name + 16 <= right - value, "Label meets its figure: " ~ step.name);
+        if (i) {
+            d.text(givenBack(steps, i), right, y + 62, 19, faces.bold, "soft", Anchor.end);
+            d.put(format(`<use href="#start" y="%s" class="ghost"/>`, num(y + 74)));
         }
+        d.path(bar(mib(step.bytes), y + 74), step.cls);
     }
 }
 
@@ -362,7 +399,7 @@ public void builds(ref Faces faces, bool narrow) {
     const width = narrow ? 600.0 : 1200.0;
     const label = narrow ? 36.0 : 56.0;
     const saving = format("%.1f%%", 100 * (steps[0].bytes - steps[$ - 1].bytes) / steps[0].bytes);
-    auto d = new Doc(width, narrow ? 1260 : 980, faces);
+    auto d = new Doc(width, narrow ? 1624 : 1048, faces);
     d.plate("BUILD OUTPUT", "Pl. IV",
             narrow ? ["Keep the build,", "not the bulk."] : ["Keep the build, not the bulk."], narrow);
     if (narrow) {
@@ -386,24 +423,25 @@ public void builds(ref Faces faces, bool narrow) {
 
     rule(narrow ? 280 : 178, narrow ? ["FOUR CARGO WORKTREES", "COMPRESS WHAT EXISTS"]
             : ["FOUR CARGO WORKTREES  ·  COMPRESS WHAT IS ALREADY BUILT"]);
-    staircase(d, faces, steps, narrow ? 646 : 540, narrow);
-    note(narrow ? 784 : 642, narrow
-            ? ["One square is 1 MiB of measured disk use,", "not logical file size. Steps are cumulative."]
-            : ["One square is 1 MiB of measured disk use, not logical file size. "
-                ~ "Each step keeps the ones before it."]);
+    if (narrow) ledger(d, faces, steps[], 372, 146);
+    else staircase(d, faces, steps[], 640);
+    if (narrow)
+        note(1124, ["One square is 1 MiB of measured disk use,", "not logical file size. Steps are cumulative.",
+                "Faint squares are disk given back."]);
 
-    rule(narrow ? 840 : 672, narrow ? ["ONE RUST PROJECT WITH SERDE", "COMPRESS NEW BUILDS, OWN SCALE"]
+    const split = narrow ? 1204.0 : 740.0; // where the second, separate measurement starts
+    rule(split, narrow ? ["ONE RUST PROJECT WITH SERDE", "COMPRESS NEW BUILDS, OWN SCALE"]
             : ["ONE RUST PROJECT WITH SERDE  ·  COMPRESS NEW BUILDS AS THEY LAND  ·  SEPARATE SCALE"]);
     foreach (i, row; newer.sizes) {
         const share = row.bytes / newer.sizes[0].bytes;
         if (narrow) {
-            const top = 921 + i * 76.0;
+            const top = split + 81 + i * 76.0;
             d.text(row.label, label, top + 20, 21, faces.mono, "ink");
             d.rect(label, top + 32, 340, 26, "ghost");
             d.rect(label, top + 32, 340 * share, 26, row.cls);
             figure(d, faces, row.bytes, width - label, top + 58, 40, row.cls, Anchor.end);
         } else {
-            const top = 726 + i * 54.0;
+            const top = split + 54 + i * 54.0;
             d.text(row.label, label, top + 28, 18, faces.mono, "ink");
             d.rect(316, top + 4, 610, 36, "ghost");
             d.rect(316, top + 4, 610 * share, 36, row.cls);
@@ -412,18 +450,19 @@ public void builds(ref Faces faces, bool narrow) {
     }
 
     const rebuild = format("%.0f ms with --zstd, %.0f ms without", newer.rebuild[1], newer.rebuild[0]);
-    note(narrow ? 1176 : 920, narrow
-            ? ["Median rebuild after the edit:", rebuild ~ ".", "bench/segments.json, compression.json"]
+    note(split + (narrow ? 336 : 248), narrow
+            ? ["Median rebuild after the edit:", rebuild ~ ".", "bench/small-files.json, compression.json"]
             : ["compsize disk usage on Linux Btrfs after a source edit. Median rebuild: " ~ rebuild ~ ".",
-                "bench/segments.json, bench/compression.json"]);
+                "bench/small-files.json, bench/compression.json"]);
     d.save(narrow ? "art/press/builds-tall.svg" : "art/press/builds-wide.svg",
             "Build output on Linux Btrfs, before and after compression",
-            format("Measured disk use of four existing Cargo worktrees, in cumulative steps: "
+            format("Measured disk use of four existing Cargo worktrees, in five cumulative steps: "
                 ~ "%s MiB built, then edited; %s MiB after compressing and sharing whole files; "
                 ~ "%s MiB after also allowing pairs of existing hard links; "
-                ~ "%s MiB after also sharing compressed segments: %s less. Separately, a new build of one "
+                ~ "%s MiB after also sharing compressed segments; "
+                ~ "%s MiB after also including files over 4 KiB: %s less. Separately, a new build of one "
                 ~ "project with serde: %s MiB, %s MiB with --zstd, %s MiB with --zstd --lean-cargo.",
                 mibText(steps[0].bytes), mibText(steps[1].bytes), mibText(steps[2].bytes),
-                mibText(steps[3].bytes), saving,
+                mibText(steps[3].bytes), mibText(steps[4].bytes), saving,
                 mibText(newer.sizes[0].bytes), mibText(newer.sizes[1].bytes), mibText(newer.sizes[2].bytes)));
 }

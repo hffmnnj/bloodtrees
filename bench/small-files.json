@@ -1,0 +1,102 @@
+{
+  "host": "Linux-7.2.6-arch2-1-x86_64-with-glibc2.44",
+  "cargo": "cargo 1.100.0 (3acc79c0c 2026-11-05)",
+  "rustc": "rustc 1.100.0 (0ef1bc386 2026-11-09)",
+  "fixture": "ef1c8a544d8a432e6f24999b8b34bc8a6483894e",
+  "lock_sha256": "a61bc872afa6bee2d28f0011e0c37f297251a8bda067ea99498f5eca32c9e82c",
+  "names": 1132,
+  "baseline_sha256": "5786e2a35f74dff2b8fdeebb458181fa377f986ba7ed27eb3eb7a3a35ff64938",
+  "binary_sha256": "5d1789492f142a60441cbfe5fb6f2abb19078980a2c90229f42388b9bf58991d",
+  "before": {
+    "disk_bytes": 335887379,
+    "zstd_bytes": 0
+  },
+  "compressed": {
+    "disk_bytes": 78650387,
+    "zstd_bytes": 38809600
+  },
+  "pair_sizes": [
+    910834,
+    7121886,
+    910834,
+    7121886,
+    910930,
+    7121894,
+    910890,
+    7121894
+  ],
+  "pairs": {
+    "disk_bytes": 54795283,
+    "zstd_bytes": 47099904
+  },
+  "pairs_sha256": "5786e2a35f74dff2b8fdeebb458181fa377f986ba7ed27eb3eb7a3a35ff64938",
+  "segments": {
+    "disk_bytes": 37620755,
+    "zstd_bytes": 29925376
+  },
+  "segments_sha256": "5786e2a35f74dff2b8fdeebb458181fa377f986ba7ed27eb3eb7a3a35ff64938",
+  "default": {
+    "ms": 331.498,
+    "maxrss_kib": 4992,
+    "output_blocks": 0,
+    "version": 1,
+    "complete": true,
+    "apply": false,
+    "candidates": 124,
+    "files": 0,
+    "input_bytes": 0,
+    "reused_files": 0,
+    "reused_bytes": 0,
+    "estimated_savings_bytes": 0,
+    "unavailable": 0
+  },
+  "preview": {
+    "ms": 193.799,
+    "maxrss_kib": 6684,
+    "output_blocks": 0,
+    "version": 1,
+    "complete": true,
+    "apply": false,
+    "candidates": 456,
+    "files": 332,
+    "input_bytes": 6607279,
+    "reused_files": 9,
+    "reused_bytes": 463026,
+    "estimated_savings_bytes": 5029888,
+    "unavailable": 0
+  },
+  "apply": {
+    "ms": 2657.478,
+    "maxrss_kib": 6512,
+    "output_blocks": 14784,
+    "version": 1,
+    "complete": true,
+    "apply": true,
+    "candidates": 456,
+    "files": 332,
+    "input_bytes": 6607279,
+    "reused_files": 9,
+    "reused_bytes": 463026,
+    "estimated_savings_bytes": 5029888,
+    "unavailable": 0
+  },
+  "repeat": {
+    "ms": 42.404,
+    "maxrss_kib": 4892,
+    "output_blocks": 0,
+    "version": 1,
+    "complete": true,
+    "apply": false,
+    "candidates": 456,
+    "files": 0,
+    "input_bytes": 0,
+    "reused_files": 0,
+    "reused_bytes": 0,
+    "estimated_savings_bytes": 0,
+    "unavailable": 0
+  },
+  "after": {
+    "disk_bytes": 32455699,
+    "zstd_bytes": 32083968
+  }
+}
