@@ -101,6 +101,31 @@ After flushing the files, the harness totals the **exclusive** column of `btrfs 
 
 The edit pass changes one aligned 4 KiB block in each of 16 files. It checks the edited, sibling and source contents. A separate pass compacts the dirty Git checkout and checks hashes, inode identity and Git status. Finally the harness changes the first 256 KiB of one file, a single 4 KiB block of another, and moves 16 more files unchanged. It checks out the old revision and measures the two groups separately.
 
+## Compact indexes
+
+[All 36 samples](indexes.json) · [Harness](indexes.py) · [Index, expansion and collision tests](../tests/compact_index.py)
+
+```sh
+python3 -B bench/indexes.py ./bloodtrees --parent /path/on/btrfs > indexes.json
+```
+
+On the cone fixture we kept **257 files out of 65,569**. Ordinary `btree add --linked --only data/product-000` left every path in the index. Adding `--compact-index` left just 513 entries: the same files plus 256 excluded directories. Private index data fell **99.5%**, median time through first status fell **887 → 77 ms**, and the median peak for a single process during creation fell **35,594 → 10,630 KiB**. Tuned Git was faster. It produced the same compact index size but wrote a private copy of the selected data.
+
+| Selection | Tool | Index | Private work files | Ready | Remove | Cycle |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 257 files | Git compact | 44 KiB | 1 MiB | **33.70 ms** | 87.22 ms | **120.60 ms** |
+| | btree | 8,752 KiB | 0 B | 887.24 ms | 104.50 ms | 973.14 ms |
+| | btree compact | 44 KiB | 0 B | 76.92 ms | 81.29 ms | 159.42 ms |
+| 2,081 files | Git compact | 148 KiB | 8 MiB | **101.31 ms** | 136.35 ms | **237.95 ms** |
+| | btree | 264 KiB | 0 B | 160.90 ms | 116.50 ms | 284.47 ms |
+| | btree compact | 148 KiB | 0 B | 153.29 ms | 134.93 ms | 286.82 ms |
+
+The 2,081-file fixture is a **full** checkout with long common prefixes. Git index v4 compresses those prefixes without dropping any paths. The cone fixture also uses Git's sparse index. Bloodtrees sets the patterns before Git writes the first index and asks Git for the collapsed listing, so setup doesn't have to enumerate every omitted file. Use `git sparse-checkout add DIR` to expand the selection. `git sparse-checkout reapply --no-sparse-index` keeps the selection but expands the index for tools that need it.
+
+Each fixture runs all six tool orders on Linux Btrfs with Git 2.55.0. Git compact uses `index.version=4`, four checkout workers and a threshold of 16. For cones its timed sequence is `worktree add --no-checkout --detach`, `sparse-checkout set --cone --sparse-index` and `read-tree -mu HEAD`. Both btree variants use `add --linked`. Every run checks HEAD, registration, names, hashes, link counts, staged and unstaged state, index format and entry counts before normal Git removal. The source index must stay byte-identical.
+
+Times are medians. Ready includes creation and the first `git status`; cycle adds removal, excluding verification and storage measurements. Medians don't add. Git can expand the sparse index during removal; that cost stays in the results. Storage is exclusive non-inline extent data after status, not logical size, total filesystem metadata or peak allocation. The [meter](meter.c) records maximum single-process RSS during creation, not the sum of workers. Output blocks measure write activity, not retained space.
+
 ## Scattered edits
 
 ![Exclusive data in the older version: 16 MiB for Git and git twig, 256 KiB for btree.](../art/pages.svg)
@@ -860,7 +885,7 @@ Run the CLI against a fresh clone of the current commit with `python3 tests/dogf
 
 This caught an intermittent failure when Git read another registration's still-empty `commondir`. Linked adds and conversions now take an advisory lock on `bloodtrees-register` in the common Git directory. Conversions use a separate `bloodtrees-stage` lock in the source Git admin directory because `write-tree` can take `index.lock` even when the staged files haven't changed.
 
-The empty coordination files stay in place. A busy caller waits up to 15 seconds. Branch syntax checks can run alongside revision lookup. A linked add holds the registry lock through branch availability checks and Git registration, then releases it on success or rejection, even if Git is still listing the pinned tree. [Registration tests](../tests/journey.py) make the listing acquire the same lock in both cases and confirm that `read-tree` runs outside it. [Conversion tests](../tests/convert.py) mix simultaneous adds and conversions from the same staged source.
+The empty coordination files stay in place. A busy caller waits up to 15 seconds. Branch syntax checks can run alongside revision lookup. A linked add holds the registry lock through branch availability checks and Git registration. With `--only --compact-index` it also sets the initial cone patterns under that lock because Git may enable `extensions.worktreeConfig` in the common config. On success or rejection, the lock is released without waiting for a concurrent tree listing. [Registration tests](../tests/journey.py) make the listing acquire the same lock in both cases and confirm that `read-tree` runs outside it. [Conversion tests](../tests/convert.py) mix simultaneous adds and conversions from the same staged source.
 
 Run `ldc2 -i -Iart -run art/press/main.d` from the repository root to rebuild the [current README artwork](../art/press/). Install LDC, librsvg and ImageMagick. The D program typesets the wide and narrow covers over two committed illustrations and draws both sizes of the four plates and the footer. The [lettering](../art/press/glyphs.json) is included as outlines under the [SIL Open Font License](../art/press/OFL.txt).
 

@@ -210,11 +210,13 @@ Clone-first `add` starts detached unless you pass `--branch`. It uses Git's no-c
 
 ```sh
 btree add ../fix HEAD~2 --branch fix
-btree add ../api --linked --only api --only shared
+btree add ../api --linked --only api --only shared --compact-index
 btree add ../portable --copy
 ```
 
-`--only` selects Git sparse cones, including root files. `--copy` disables working-file cloning. In an independent checkout, `origin` points to the local source. Bring a branch back with `git fetch ../fix fix` and inspect `git log HEAD..FETCH_HEAD`.
+`--only` selects Git sparse cones, including root files. Without it, a linked checkout honors the sparse selection Git inherits from the caller. `--copy` disables working-file cloning. In an independent checkout, `origin` points to the local source. Bring a branch back with `git fetch ../fix fix` and inspect `git log HEAD..FETCH_HEAD`.
+
+**Large repository?** `--compact-index` asks Git to compress repeated path prefixes with index v4. With `--only`, Git also represents excluded directories with one entry each. On a [65,569-path fixture](bench/README.md#compact-indexes), the same 257 files needed **44 KiB instead of 8,752 KiB** of private index data. Expand later with `git -C ../api sparse-checkout add docs`. Omit the flag if your tools require a full index or use `core.splitIndex` with sparse cones.
 
 `add --zstd` sets a persistent Btrfs property on the **new checkout and its private Bloodtrees directory**. Cloned blocks stay shared. New files, including managed builds, inherit the policy. Btrfs decides what to compress. Files moved or linked in from elsewhere keep their original policy. No root access is needed. Use Linux Btrfs with anonymous file support and no inherited group or default ACL rules. Linked checkouts need private Git administration too. If `core.sharedRepository` enables group access, omit `--zstd`.
 
