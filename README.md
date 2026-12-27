@@ -91,6 +91,8 @@ btree compact --pool ../review ../feature ../experiment --apply  # share matchin
 
 In the [three-worktree test](#disk-use), the preview predicted 19,054,592 matching bytes after primary-only compaction. The measured reduction matched it exactly, including two files with private edits.
 
+**At larger scale:** we pooled 423 retained benchmark worktrees in 40 separate repositories. The sum of their measured file extents fell from **6.58 GiB to 1.90 GiB**. All 40 previews matched the reductions, and 70,601 tracked file entries passed the before-and-after checks. [Data and limits](bench/README.md#423-worktrees)
+
 The primary is read-only. Earlier worktrees in the list can supply blocks to later ones. Git object IDs help find renamed files, but the kernel compares the actual bytes before sharing. Files keep their own inodes and edits. A preview estimates matching private blocks, **not guaranteed free space**. Snapshots and partially referenced extents can retain storage.
 
 **Dependencies and builds are opt-in.** The default only checks tracked files. Each of these previews covers a separate set of ignored, untracked files:

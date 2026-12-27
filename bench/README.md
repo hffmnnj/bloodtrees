@@ -154,6 +154,21 @@ For the first occurrence of a size from 256 KiB through 16 MiB under `target`, t
 
 `TMPDIR=/path/on/btrfs python3 tests/pool.py ./bloodtrees` also checks missing donors, same-size decoys, tracked exceptions, nested installs, lock files, external hard links and redirected paths.
 
+### 423 worktrees
+
+We used [89363a5](https://github.com/hffmnnj/bloodtrees/tree/89363a5b2b2f263ae696ca42d07fead68ed60968) to pool previously measured, disposable Btrfs checkouts. [All 40 groups](dogfood.json) matched their previews. The sum of the reductions was **5,028,827,136 bytes**.
+
+| Retained fixture | Repos | Linked trees | Tracked entries | Before | After |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Checkout storage | 21 | 242 | 25,511 | 3.457 GiB | 1.326 GiB |
+| Scattered edits | 5 | 125 | 4,420 | 1.647 GiB | 0.079 GiB |
+| Four-way storage | 14 | 56 | 40,670 | 1.478 GiB | 0.493 GiB |
+| **Total** | **40** | **423** | **70,601** | **6.581 GiB** | **1.898 GiB** |
+
+These are historical fixtures, not a random sample of development projects. We selected known fixture commits and linked checkouts with private extents in data files of at least 64 KiB. Each group used one primary as a read-only donor. We measured the union of non-inline extents for tracked files of at least 2 KiB in that group, including the primary. Totals sum those per-repository unions, not device free space.
+
+For each group we ran `btree compact --pool` with the linked paths in sorted order, confirmed the preview again, then ran with `--apply`. A second preview found no additional matches. We compared HEAD, Git status, index bytes, content hashes, file identities, sizes, modes and modification times before and after. No user worktree was remapped. To repeat the method on a fresh, deterministic fixture, use [pool.py](pool.py).
+
 ## Cargo builds
 
 [Raw results](cargo.json) · [Offline fixture](cargo.py)
