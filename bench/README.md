@@ -461,6 +461,44 @@ sudo compsize -xb "${targets[@]}" > "$root/combined-after.txt"
 python3 -B bench/pack.py --report "$root" > local-combined.json
 ```
 
+### One build at a time
+
+[Raw observations](pack-rolling.json) · [Previous CLI](https://github.com/hffmnnj/bloodtrees/tree/b8c305b8ff1616b3ab404243fb7ae3da5ad95407) · [Cross-run sharing](https://github.com/hffmnnj/bloodtrees/tree/2ba6483e218b975aed60d37f412f02ca64ef9cf0)
+
+![Each later build reused 18 of its 29 files. Storage fell from 114.51 to 75.01 MiB.](../art/rolling.svg)
+
+The same four Cargo worktrees now enter **four separate passes**. The first names checkout A. The next names B, A. Then C, B, A. Finally D, C, B, A. This puts the new checkout before every older donor. Both versions start with 320.32 MiB. The earlier version shares only within a single invocation, so it compresses the duplicates again. The new version reuses **54 files** and stores **34.5% less**.
+
+| Mean of two runs per version | Previous | Cross-run sharing |
+| --- | ---: | ---: |
+| Final disk usage, all four trees | 114.51 MiB | **75.01 MiB** |
+| Output blocks during apply | 580,032 | **267,760** |
+| Peak single-process RSS during apply | 7,160 KiB | 7,054 KiB |
+| Four previews, total | **586 ms** | 1,041 ms |
+| Four applies, total | 5.44 s | 5.17 s |
+
+Order: previous, new, new, previous. All runs used the same Git revision and Cargo lockfile. Each retained 1,132 outputs with unchanged fingerprints, Git edits and executable results. All 16 repeat previews found zero remaining files to compress. Comparing with older compressed files took more preview time. Apply times were noisy: 3.49–6.85 s for the new version and 4.98–5.90 s for the previous one. The disk result was consistent; don't infer an apply speedup.
+
+Replay the [combined measurement](#share-compressed-builds) above, replacing `--together` with `--rolling` on the `--parent` command. Keep the single combined `compsize` measurements.
+
+### Compression preview cost
+
+[48 samples](pack-scan.json) · [Harness](pack_scan.py)
+
+For a fresh tree, Bloodtrees now loads `libzstd.so.1` once instead of opening and closing it per file. Each row compares eight new processes per version, alternating order on the same private files. The version pair is the same as in the rolling test. These are preview times only, not checkout or compression times.
+
+| Inputs, each 128 KiB | Median, previous → new | Median peak RSS, previous → new |
+| --- | ---: | ---: |
+| 1,024 distinct compressible outputs | 91.8 → **49.4 ms** | 6,214 → **5,136 KiB** |
+| 1,024 files with 32 unique contents | 211.1 → **156.4 ms** | 6,088 → **5,262 KiB** |
+| 256 incompressible files | 36.3 → **23.3 ms** | 5,970 → **5,454 KiB** |
+
+Each compressible file repeats a deterministic 4 KiB block. Both versions reported identical candidates, estimates and reuse counts, including 992 duplicates in the second case and no planned remaps in the third. Each preview wrote zero output blocks. The test compares file content, identity, timestamps and the extent union before and after. RSS is the maximum for a single process, not the sum across a process tree.
+
+```sh
+python3 -B bench/pack_scan.py ./bloodtrees --baseline /path/to/previous/btree --parent /path/on/btrfs > local-scan.json
+```
+
 ## Unchanged builds and cleanup
 
 [36 no-op commands and 36 cleanups](manifest.json) · [Harness](manifest.py) · [Previous build](https://github.com/hffmnnj/bloodtrees/tree/d454f1c71c39f12a8e3e9d388c2217d20faf5e2b) · [Guarded build](https://github.com/hffmnnj/bloodtrees/tree/f0653a73335e34ed86886207c1b8960b4f43d488)
@@ -693,4 +731,5 @@ Run these from the repository root. The cover and replay use Instrument Serif Re
 - `ldc2 -run art/field.d` draws the [field test](../art/field.svg) and [tuned Git comparison](../art/parallel.svg) from the eight Btrfs races.
 - `ldc2 -run art/packing.d` draws the [before and after](../art/packing.svg) from the four existing Cargo build directories.
 - `ldc2 -run art/peers.d` compares the [combined size](../art/peers.svg) of four builds in each of four runs.
+- `ldc2 -run art/rolling.d` draws the [files reused between runs](../art/rolling.svg), checking that both observations agree on each checkout's counts.
 - `ldc2 -run art/repeat.d` draws the [two-run comparison](../art/repeat.svg). Its bars show (fastest rival time − btree time) / fastest rival time.

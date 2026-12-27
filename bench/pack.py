@@ -64,7 +64,7 @@ def configure(root):
             ENV.pop(key)
 
 
-def prepare(parent, binary, deps, together):
+def prepare(parent, binary, deps, together, rolling):
     require(run(parent, "stat", "-f", "-c", "%T", ".") == "btrfs", "choose a Btrfs parent")
     root = Path(tempfile.mkdtemp(prefix="bloodtrees-pack-bench-", dir=parent))
     print("Retained fixture:", root, file=sys.stderr)
@@ -113,6 +113,7 @@ def prepare(parent, binary, deps, together):
         lock_sha256=digest((src / "Cargo.lock").read_bytes()).hex(),
         serde=deps,
         together=together,
+        rolling=rolling,
         samples=samples,
     )
     (root / "before.json").write_text(json.dumps(data, indent=2))
@@ -132,12 +133,13 @@ def load(root, phase):
     src = root / "source"
     require(src.resolve() == src and run(src, "git", "rev-parse", "HEAD") == data["fixture"], "wrong source")
     require(not run(src, "git", "status", "--porcelain"), "primary changed")
+    combined = data.get("together") or data.get("rolling")
     for row in data["samples"]:
         tree = root / row["name"]
         require(tree.resolve() == tree and fingerprint(tree)["sha256"] == row["sha256"], "output changed")
-        if not data.get("together"):
+        if not combined:
             row[phase] = usage(root / f"{row['name']}-{phase}.txt", phase == "after")
-    if data.get("together"):
+    if combined:
         data[phase] = usage(root / f"combined-{phase}.txt", phase == "after")
     return data
 
@@ -148,6 +150,9 @@ def measure(root, binary):
     require(digest(binary.read_bytes()).hex() == data["binary_sha256"], "binary changed")
     samples = data["samples"]
     groups = [(data, samples)] if data.get("together") else [(s, [s]) for s in samples]
+    if data.get("rolling"):
+        # A new build followed by the checkouts already packed on earlier runs.
+        groups = [(s, samples[i::-1]) for i, s in enumerate(samples)]
     for row, group in groups:
         trees = [root / s["name"] for s in group]
         for step in ("preview", "apply", "repeat"):
@@ -162,6 +167,8 @@ def measure(root, binary):
                 "unexpected scope or incomplete pass",
             )
             require((report["files"] == 0) == (step == "repeat"), "unexpected file count")
+            if data.get("rolling"):
+                require(report["files"] == checkouts[0]["files"], "remapped a prior build")
             ms, rss, blocks = meter
             require(args or blocks == 0, "preview wrote data")
             row[step] = dict(ms=ms, maxrss_kib=rss, output_blocks=blocks, **report)
@@ -181,15 +188,17 @@ if __name__ == "__main__":
     phase.add_argument("--apply", type=Path, metavar="FIXTURE")
     phase.add_argument("--report", type=Path, metavar="FIXTURE")
     cli.add_argument("--serde", action="store_true", help="use locally cached serde and serde_json")
-    cli.add_argument("--together", action="store_true", help="prepare a single pass across all four outputs")
+    order = cli.add_mutually_exclusive_group()
+    order.add_argument("--together", action="store_true", help="prepare a single pass across all four outputs")
+    order.add_argument("--rolling", action="store_true", help="include all previously packed trees with each new build")
     args = cli.parse_args()
-    if args.together and not args.parent:
-        cli.error("--together is only valid with --parent; later steps read the saved setting")
+    if (args.together or args.rolling) and not args.parent:
+        cli.error("choose the order only with --parent; later steps read the saved setting")
     if args.report:
         print(json.dumps(load(args.report.resolve(strict=True), "after"), indent=2))
     elif args.binary and args.apply:
         measure(args.apply.resolve(strict=True), args.binary.resolve(strict=True))
     elif args.binary and args.parent:
-        prepare(args.parent.resolve(strict=True), args.binary.resolve(strict=True), args.serde, args.together)
+        prepare(args.parent.resolve(strict=True), args.binary.resolve(strict=True), args.serde, args.together, args.rolling)
     else:
         cli.error("provide BINARY with --parent or --apply, or use --report")

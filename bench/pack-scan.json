@@ -1,0 +1,383 @@
+{
+  "host": "Linux-7.2.6-arch2-1-x86_64-with-glibc2.44",
+  "git": "git version 2.55.0",
+  "file_bytes": 131072,
+  "binaries": {
+    "previous": "98b78373069b735059e997dbfa11a71ac2675cfbf4e40ed4dba0e39bc2e55c32",
+    "btree": "e26f4422731ae20701833a1b3e5d624126174d33739692d5581a27672b416f57"
+  },
+  "columns": [
+    "tool",
+    "wall_ms",
+    "peak_process_kib",
+    "output_blocks"
+  ],
+  "cases": {
+    "distinct": {
+      "report": {
+        "version": 1,
+        "complete": true,
+        "apply": false,
+        "candidates": 1024,
+        "files": 1024,
+        "input_bytes": 134217728,
+        "reused_files": 0,
+        "reused_bytes": 0,
+        "estimated_savings_bytes": 125829120,
+        "unavailable": 0
+      },
+      "medians": {
+        "previous": {
+          "ms": 91.795,
+          "peak_kib": 6214.0
+        },
+        "btree": {
+          "ms": 49.404,
+          "peak_kib": 5136.0
+        }
+      },
+      "samples": [
+        [
+          "previous",
+          115.688,
+          6364,
+          0
+        ],
+        [
+          "btree",
+          48.052,
+          5148,
+          0
+        ],
+        [
+          "btree",
+          49.627,
+          5240,
+          0
+        ],
+        [
+          "previous",
+          90.456,
+          5924,
+          0
+        ],
+        [
+          "previous",
+          91.587,
+          6100,
+          0
+        ],
+        [
+          "btree",
+          47.945,
+          5124,
+          0
+        ],
+        [
+          "btree",
+          52.467,
+          5108,
+          0
+        ],
+        [
+          "previous",
+          89.429,
+          5864,
+          0
+        ],
+        [
+          "previous",
+          92.449,
+          6216,
+          0
+        ],
+        [
+          "btree",
+          50.294,
+          5028,
+          0
+        ],
+        [
+          "btree",
+          49.181,
+          5372,
+          0
+        ],
+        [
+          "previous",
+          94.323,
+          6476,
+          0
+        ],
+        [
+          "previous",
+          86.362,
+          6308,
+          0
+        ],
+        [
+          "btree",
+          48.518,
+          5364,
+          0
+        ],
+        [
+          "btree",
+          53.88,
+          4988,
+          0
+        ],
+        [
+          "previous",
+          92.003,
+          6212,
+          0
+        ]
+      ]
+    },
+    "repeated": {
+      "report": {
+        "version": 1,
+        "complete": true,
+        "apply": false,
+        "candidates": 1024,
+        "files": 1024,
+        "input_bytes": 134217728,
+        "reused_files": 992,
+        "reused_bytes": 130023424,
+        "estimated_savings_bytes": 133955584,
+        "unavailable": 0
+      },
+      "medians": {
+        "previous": {
+          "ms": 211.091,
+          "peak_kib": 6088.0
+        },
+        "btree": {
+          "ms": 156.413,
+          "peak_kib": 5262.0
+        }
+      },
+      "samples": [
+        [
+          "previous",
+          447.491,
+          7988,
+          0
+        ],
+        [
+          "btree",
+          196.684,
+          7284,
+          0
+        ],
+        [
+          "btree",
+          154.756,
+          7112,
+          0
+        ],
+        [
+          "previous",
+          207.828,
+          7300,
+          0
+        ],
+        [
+          "previous",
+          202.047,
+          8196,
+          0
+        ],
+        [
+          "btree",
+          149.481,
+          5048,
+          0
+        ],
+        [
+          "btree",
+          165.685,
+          5236,
+          0
+        ],
+        [
+          "previous",
+          212.9,
+          6012,
+          0
+        ],
+        [
+          "previous",
+          216.255,
+          5736,
+          0
+        ],
+        [
+          "btree",
+          157.731,
+          5268,
+          0
+        ],
+        [
+          "btree",
+          159.632,
+          5256,
+          0
+        ],
+        [
+          "previous",
+          202.569,
+          5328,
+          0
+        ],
+        [
+          "previous",
+          215.129,
+          5888,
+          0
+        ],
+        [
+          "btree",
+          154.162,
+          5048,
+          0
+        ],
+        [
+          "btree",
+          155.096,
+          7116,
+          0
+        ],
+        [
+          "previous",
+          209.283,
+          6164,
+          0
+        ]
+      ]
+    },
+    "random": {
+      "report": {
+        "version": 1,
+        "complete": true,
+        "apply": false,
+        "candidates": 256,
+        "files": 0,
+        "input_bytes": 0,
+        "reused_files": 0,
+        "reused_bytes": 0,
+        "estimated_savings_bytes": 0,
+        "unavailable": 0
+      },
+      "medians": {
+        "previous": {
+          "ms": 36.287,
+          "peak_kib": 5970.0
+        },
+        "btree": {
+          "ms": 23.305,
+          "peak_kib": 5454.0
+        }
+      },
+      "samples": [
+        [
+          "previous",
+          36.361,
+          6192,
+          0
+        ],
+        [
+          "btree",
+          23.205,
+          5448,
+          0
+        ],
+        [
+          "btree",
+          23.406,
+          5620,
+          0
+        ],
+        [
+          "previous",
+          41.276,
+          6260,
+          0
+        ],
+        [
+          "previous",
+          34.617,
+          6224,
+          0
+        ],
+        [
+          "btree",
+          20.887,
+          5460,
+          0
+        ],
+        [
+          "btree",
+          24.173,
+          5232,
+          0
+        ],
+        [
+          "previous",
+          46.562,
+          5956,
+          0
+        ],
+        [
+          "previous",
+          42.436,
+          5812,
+          0
+        ],
+        [
+          "btree",
+          28.388,
+          5420,
+          0
+        ],
+        [
+          "btree",
+          28.841,
+          5500,
+          0
+        ],
+        [
+          "previous",
+          36.213,
+          5828,
+          0
+        ],
+        [
+          "previous",
+          35.411,
+          5984,
+          0
+        ],
+        [
+          "btree",
+          21.444,
+          5512,
+          0
+        ],
+        [
+          "btree",
+          21.556,
+          5352,
+          0
+        ],
+        [
+          "previous",
+          32.813,
+          5696,
+          0
+        ]
+      ]
+    }
+  }
+}
