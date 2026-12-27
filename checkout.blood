@@ -643,8 +643,8 @@ priv fn clone_batch(source: str, dest: str, state: str, batch: Vec<Entry>, last:
     }
     // When the entire sparse selection fits in this private stage, Git
     // has already hashed every candidate. Check the index and attributes
-    // before the final stamp checks and no-replace publication. Holes,
-    // transformations and multi-batch checkouts still get a working scan.
+    // before the final stamp checks and no-replace publication. The
+    // published paths are still checked independently for editor writes.
     if last && seed.totals.skipped > 0 && seed.raw && verified.attr_free && !auto && !crlf &&
        batch.len() == seed.totals.selected && verified.files.len() == batch.len() {
         let (_, attrs) = all {
@@ -1044,11 +1044,6 @@ priv fn populate(source: str, dest: str, state: str, volume: i32, plan: Prepared
         if !checking { verify_tree_index(dest)? }
         return totals
     }
-    if seed.sparse_checked && seed.raw && covered == totals.selected {
-        if seed.sparse_index != .Some(std.sys.Fs.stat(index)?) { fail Problem { message: "sparse index changed during creation" } }
-        if !seed.wrote_paths { return totals }
-        if !attributes(dest, batch)?.is_empty() { fail Problem { message: "checkout attributes changed during creation" } }
-    }
     // Only fill holes. A blanket restore could overwrite a concurrent
     // edit to a verified clone or a file that arrived during setup.
     if staged < totals.selected && !(seed.wrote_paths && covered == totals.selected) {
@@ -1059,23 +1054,51 @@ priv fn populate(source: str, dest: str, state: str, volume: i32, plan: Prepared
         }
         let _ = checkout_paths(dest, missing, false, false)?
     }
-    // Unlike diff HEAD, status checks both index and working files in one
-    // refresh, without rereading every new file to compare it to HEAD again.
     if totals.skipped > 0 {
-        let args: Vec<str> = ["--no-optional-locks", "--literal-pathspecs", "-c", "core.fsmonitor=false",
-                              "status", "--porcelain=v1", "-z", "--untracked-files=no",
-                              "--no-renames", "--ignore-submodules=none", "--"]
-        // In the single-batch case only Git's repairs need a working scan.
-        if seed.sparse_checked && seed.raw && covered == totals.selected {
-            for name in seed.git_paths { args.push(name.clone()) }
+        verify_sparse_files(dest, batch, seed)?
+        if seed.sparse_checked {
+            if !attributes(dest, batch)?.is_empty() { fail Problem { message: "checkout attributes changed during creation" } }
+            if seed.sparse_index != .Some(std.sys.Fs.stat(index)?) {
+                fail Problem { message: "sparse index changed during creation" }
+            }
         }
-        if !git(dest, move args)?.is_empty() { fail Problem { message: "sparse checkout differs from HEAD: $dest" } }
     } else {
         let _ = git(dest, ["diff", "--quiet", "--no-ext-diff", "HEAD", "--"])?
     }
     totals.partial_bytes += share_misses(source, dest, seed.mismatches)
     totals.partial_bytes += share_misses(seed.primary.root, dest, seed.primary.mismatches)
     totals
+}
+
+// Recheck every published path, not just repairs. Status compares both
+// the index and working files in one refresh. Split only a complete,
+// bounded batch; otherwise Git must enumerate the whole selection.
+priv fn verify_sparse_files(dest: str, batch: Vec<Entry>, seed: Seed)
+    needs { std.sys.Process, Extents, std.tasks.Tasks } fails { Problem, std.sys.IoError } {
+    let width: u64 = 1
+    if seed.sparse_index is .Some(index) {
+        if seed.sparse_checked && std.os.target() == .Linux && seed.totals.bytes >= 2097152 && index.len < 524288 {
+            width = std.num.min(checkout_width(), std.num.min(batch.len(), seed.totals.bytes / 1048576))
+        }
+    }
+    let jobs: Vec<std.sys.Command> = []
+    for i in 0..width {
+        let cmd = std.sys.command("git")
+        cmd.cwd = dest.clone()
+        cmd.args = ["--no-optional-locks", "--literal-pathspecs", "-c", "core.fsmonitor=false",
+                    "status", "--porcelain=v1", "-z", "--untracked-files=no",
+                    "--no-renames", "--ignore-submodules=none", "--"]
+        if width > 1 {
+            let start = i * batch.len() / width
+            let end = (i + 1) * batch.len() / width
+            for j in start..end { cmd.args.push(batch[j].path.clone()) }
+        }
+        jobs.push(move cmd)
+    }
+    for result in std.sys.run_batch(jobs, width)? {
+        if result.status != .Code(0) { fail Problem { message: "git status: ${result.stderr.trim()}" } }
+        if !result.stdout.is_empty() { fail Problem { message: "sparse checkout differs from HEAD: $dest" } }
+    }
 }
 
 priv fn share_misses(source: str, dest: str, names: Vec<str>) -> u64 needs { Extents } {

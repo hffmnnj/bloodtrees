@@ -41,11 +41,11 @@ def state(tree):
 def races(binary, root):
     root.mkdir()
     ENV.update(GIT_DEFAULT_HASH="sha1", XDG_CONFIG_HOME=str(root / "xdg"), GIT_OPTIONAL_LOCKS="0")
-    primary = seed(root, [("data/api/b", "api", SIZE), ("data/ui/a", "ui", SIZE)])
+    primary = seed(root, [("data/api/b", "api", SIZE), ("data/ui/a", "ui", SIZE),
+                          *[(f"data/api/v{i:02}", i, SIZE) for i in range(64)]])
     caller = root / "ui"
     run(primary, binary, "add", caller, "--linked", "--only", "data/ui", "--compact-index")
     assert not (caller / "data/api").exists()
-    before = [state(t) for t in (caller, primary)]
     shim = root / "git"
     shim.write_text("""#!/bin/sh
 set -eu
@@ -63,16 +63,28 @@ if [ "$PWD" = "$DEST" ]; then
         touch "$MARK"
       fi ;;
     *" status --porcelain"*)
-      if [ "$MODE" = editor ]; then
-        printf 'mine' > data/api/b
-        touch "$MARK"
-      fi ;;
+      case "$MODE" in
+        editor|clone|repair)
+          if [ -f data/api/b ]; then printf 'mine' > data/api/b; touch "$MARK"; fi ;;
+        late-attrs)
+          "$REAL_GIT" "$@"
+          printf 'data/api/b filter=test\\n' > "$ATTR"
+          touch "$MARK"
+          exit 0 ;;
+      esac ;;
   esac
 fi
 exec "$REAL_GIT" "$@"
 """)
     shim.chmod(0o755)
-    for mode in ("index", "editor", "attributes"):
+    for mode in ("index", "editor", "clone", "repair", "late-attrs", "attributes"):
+        if mode == "repair":
+            (primary / "data/api/v14").write_bytes(payload("dirty", SIZE))
+        if mode == "late-attrs":
+            (primary / "data/api/v14").write_bytes(payload(14, SIZE))
+        if mode == "attributes":
+            (primary / ".git/info/attributes").write_text("")
+        before = [state(t) for t in (caller, primary)]
         dest = root / mode
         fired = root / f"{mode}.fired"
         env = dict(ENV, MODE=mode, DEST=str(dest), MARK=str(fired), REAL_GIT=shutil.which("git"),
@@ -84,8 +96,10 @@ exec "$REAL_GIT" "$@"
         require(fired.exists() and result.returncode, result)
         admin = Path(run(dest, "git", "rev-parse", "--absolute-git-dir"))
         require(not (admin / "bloodtrees/created").exists(), "recorded a changed checkout")
-        if mode == "editor":
+        if mode in ("editor", "clone", "repair"):
             require((dest / "data/api/b").read_bytes() == b"mine", "overwrote a concurrent edit")
+        elif mode == "late-attrs":
+            require("attributes changed" in result.stderr and (dest / "data/api/b").exists(), result)
         else:
             require(not (dest / "data/api/b").exists(), f"published after {mode} change")
         require([state(t) for t in (caller, primary)] == before, "race changed existing checkouts")
