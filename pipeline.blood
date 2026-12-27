@@ -4,18 +4,25 @@ namespace bloodtrees
 // Its contents never authorize a clone. Avoid an extra tree walk in
 // large repositories, in sparse operations and on copy-only volumes.
 priv fn can_pipeline(opt: Add) -> bool needs { std.sys.Fs, Extents } {
-    if std.os.target() != .Linux || !opt.linked || opt.copy || opt.rev != "HEAD" ||
+    if std.os.target() != .Linux || !opt.linked || opt.copy ||
        !opt.cones.is_empty() || Extents.descriptor_limit() < 32 { return false }
     let index = std.sys.Fs.stat(".git/index") catch { std.sys.IoError { .. } => return false }
-    index.kind == .File && index.len >= 4096 && index.len <= 81920 && volume_type(".git") == 2 &&
+    index.kind == .File && index.len >= 512 && index.len <= 81920 && volume_type(".git") == 2 &&
         !(std.sys.Fs.exists(".git/info/sparse-checkout") ?? true)
 }
 
 // Run beside rev-parse. HEAD could move between these reads; the
 // independent listing by commit ID below is the authority.
-priv fn hint_tree() -> str needs { std.sys.Process } {
+priv fn hint_tree(explicit: bool) -> str needs { std.sys.Process } {
     let cmd = std.sys.command("git")
-    cmd.args = ["ls-tree", "--full-tree", "-rz", "--end-of-options", "HEAD"]
+    // Never fetch unrelated HEAD data for an explicit revision. Older
+    // Git versions without this flag just skip the optional prediction.
+    if explicit { cmd.args.push("--no-lazy-fetch") }
+    cmd.args.push("ls-tree")
+    cmd.args.push("--full-tree")
+    cmd.args.push("-rz")
+    cmd.args.push("--end-of-options")
+    cmd.args.push("HEAD")
     let result = std.sys.run_bytes(cmd, 131072) catch { std.sys.IoError { .. } => return "" }
     if result.truncated || result.status != .Code(0) { return "" }
     std.text.from_utf8(result.stdout) ?? ""
@@ -87,7 +94,7 @@ priv fn discard_draft(state: str, draft: Draft) needs { std.sys.Fs, Extents } fa
 priv fn stage_draft(info: SourceInfo, dest: str, state: str, hint: str, zstd: bool) -> Option<Draft>
     needs { std.sys.Process, std.sys.Fs, std.sys.Stdio, Extents, std.tasks.Tasks } fails { Problem, std.sys.IoError } {
     let batch = draft_batch(hint, info.oid.len())
-    if batch.len() < 64 { return .None }
+    if batch.len() < 8 { return .None }
     let seed = Seed { auto: false, native_crlf: false, raw: true }
     let jobs = plan_jobs(info.path, state, batch, false, mut seed)
     let bytes: u64 = 0
@@ -96,8 +103,8 @@ priv fn stage_draft(info: SourceInfo, dest: str, state: str, hint: str, zstd: bo
         bytes += job.bytes
         if job.bytes < 2048 { inline_count += 1 }
     }
-    if jobs.len() != batch.len() || bytes < 1048576 || bytes > 134217728 ||
-       (jobs.len() >= 256 && inline_count * 4 > jobs.len()) {
+    if jobs.len() != batch.len() || bytes < 32768 || bytes > 134217728 ||
+       ((jobs.len() >= 256 || bytes < 1048576) && inline_count * 4 > jobs.len()) {
         return .None
     }
     create_stage(state, zstd)?

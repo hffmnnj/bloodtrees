@@ -1451,8 +1451,19 @@ priv fn check_index_version(compact: bool) needs { std.sys.Env } fails { Problem
 
 priv fn add(opt: Add) needs { Shell, Extents, std.tasks.Tasks } fails { Problem, std.sys.IoError } {
     check_index_version(opt.compact_index)?
-    let (info, hint) = if can_pipeline(opt) {
-        all { checked_source(opt)?, hint_tree() }
+    let early = can_pipeline(opt)
+    let (info, hint) = if early && opt.rev == "HEAD" {
+        all { checked_source(opt)?, hint_tree(false) }
+    } else if early {
+        // A commit ID or branch that resolves to the current commit
+        // can use the same prediction. Never replace the pinned target.
+        let (selected, listing, head) = all {
+            checked_source(opt)?,
+            hint_tree(true),
+            git(".", ["--no-lazy-fetch", "rev-parse", "--verify", "HEAD"]) ?? ""
+        }
+        let matching = head.trim() == selected.oid
+        (selected, if matching { listing } else { "" })
     } else { (checked_source(opt)?, "") }
     check_index_options(opt, info.sparse_hint)?
     let source = info.path.clone()

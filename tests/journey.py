@@ -549,15 +549,23 @@ exec "$REAL_GIT" "$@"
             write_file(path, bytes([i]) * 262144)
             os.utime(path, (1600000000, 1600000000))
         self._commit(repo, "settled files")
+        # Early hashing can run in a private directory of the primary,
+        # before Git has even registered the new checkout. Take the lock
+        # at the actual destination index handoff, not relative to a hash worker.
+        source_index = (repo / ".git/index").read_bytes()
         wrapper = self.scratch / "bin/git"
         write_file(wrapper, b"""#!/bin/sh
 set -eu
-if [ "$1" != hash-object ]; then exec "$REAL_GIT" "$@"; fi
+case " $* " in
+    *" read-tree "*) ;;
+    *) exec "$REAL_GIT" "$@" ;;
+esac
 "$REAL_GIT" "$@"
-if mkdir "$TRIGGER" 2>/dev/null; then
-    cp ../index "$TRIGGER/original"
-    if [ "$MODE" = lock ]; then printf keep > ../index.lock; fi
-fi
+test "$PWD" = "$DEST"
+admin=$("$REAL_GIT" rev-parse --absolute-git-dir)
+mkdir "$TRIGGER"
+cp "$admin/index" "$TRIGGER/original"
+if [ "$MODE" = lock ]; then (set -C; printf keep > "$admin/index.lock"); fi
 """)
         wrapper.chmod(0o755)
         for mode in ("lock", "v4"):
@@ -566,12 +574,14 @@ fi
                     self._git(repo, "config", "index.version", "4")
                 trigger = self.scratch / (mode + "-trigger")
                 dest = self.scratch / mode
-                env = dict(self.env, REAL_GIT=self.git_bin, TRIGGER=str(trigger), MODE=mode,
+                env = dict(self.env, REAL_GIT=self.git_bin, TRIGGER=str(trigger), MODE=mode, DEST=str(dest),
                            PATH=f"{wrapper.parent}:{self.env['PATH']}")
                 report = self._bt(repo, "add", dest, "--linked", env=env)
                 if "16/16 paths cloned" not in report:
                     self.skipTest("requires file cloning")
                 admin = Path(self._git(dest, "rev-parse", "--absolute-git-dir").strip())
+                self.assertFalse((repo / ".git/index.lock").exists())
+                self.assertEqual((repo / ".git/index").read_bytes(), source_index)
                 data = (admin / "index").read_bytes()
                 self.assertEqual(data, (trigger / "original").read_bytes())
                 if mode == "lock":
