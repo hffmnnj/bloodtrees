@@ -85,11 +85,13 @@ priv struct InstalledFile {
 
 priv struct Versions {
     by_contents: Map<str, str> = Map.new()
-    // A shared file has no private allocation to reclaim. Keep one
-    // donor per simple mapping until a private file needs its contents.
+    // A shared file has no private allocation to reclaim. Keep one donor
+    // per simple mapping. Primary donors can wait for a size match too.
     shared: Set<str> = Set.new()
     waiting: Map<str, Vec<InstalledFile>> = Map.new()
     probe: bool = true
+    from_primary: bool = false
+    primary_names: Map<str, str> = Map.new()
     by_name: Map<str, str> = Map.new()
     variants: Map<str, str> = Map.new()
     pending: Map<str, InstalledFile> = Map.new()
@@ -105,6 +107,15 @@ priv fn content_hint(file: InstalledFile, probe: bool) -> (i64, u64) needs { Ext
         let hash = Extents.pool_hint(path, file.dev, file.inode, mut id[0..count])
         (hash, id[0])
     }
+}
+
+// Deferred files can become read-only sources, never remap destinations.
+// In particular, don't put a primary file in pending: a second file of
+// that size would then promote both of them to a comparison batch.
+priv fn defer_donor(size: str, file: InstalledFile, mut sources: Versions) {
+    let pending: Vec<InstalledFile> = sources.waiting.remove(size) ?? []
+    pending.push(file.clone())
+    let _ = sources.waiting.insert(size.clone(), move pending)
 }
 
 priv fn load_donors(size: str, mut sources: Versions, mut result: Sharing)
@@ -145,11 +156,7 @@ priv fn version_batch(batch: Vec<InstalledFile>, mut sources: Versions, apply: b
             let known = physical != 0 && !sources.shared.insert("$size:$physical")
             if known || !original.is_empty() { result.candidates += 1 }
             if original.is_empty() { let _ = sources.by_name.insert(name, file.path.clone()) }
-            if !known {
-                let pending: Vec<InstalledFile> = sources.waiting.remove(size) ?? []
-                pending.push(file.clone())
-                let _ = sources.waiting.insert(size.clone(), move pending)
-            }
+            if !known { defer_donor(size, file, mut sources) }
             continue
         }
         let key = "$size:$hint"
@@ -161,17 +168,19 @@ priv fn version_batch(batch: Vec<InstalledFile>, mut sources: Versions, apply: b
             if original.is_empty() { let _ = sources.by_name.insert(name, exact) }
             continue
         }
-        // A new version may still match some blocks by name. Complete
-        // that comparison before exposing it as a donor to the batch.
-        if !original.is_empty() {
-            let n = pool_file(PoolFile { primary: original, peer: "", dest: file.path.clone(),
+        // The primary and a sibling can cover different parts of a new
+        // version. Compare both in one pass, then offer it as a donor.
+        let base = if sources.from_primary { sources.primary_names.get(name) ?? "" } else { "" }
+        if base == original { base = "" }
+        let first = original.is_empty()
+        if !base.is_empty() || !first {
+            let n = pool_file(PoolFile { primary: base, peer: original, dest: file.path.clone(),
                                          dev: file.dev, inode: file.inode }, apply)
             result.candidates += 1
             if n < 0 { result.unavailable += 1; continue }
             result.matched += n.to_u64()
-        } else {
-            let _ = sources.by_name.insert(name, file.path.clone())
         }
+        if first { let _ = sources.by_name.insert(name, file.path.clone()) }
         let _ = sources.by_contents.insert(key, file.path.clone())
     }
     if !matches.is_empty() { pool_batch(matches, apply, mut result) }
@@ -273,6 +282,46 @@ priv fn pool_paths(path: str, scopes: Vec<str>) -> Vec<Vec<InstalledFile>>
     groups
 }
 
+priv fn library_key(st: InstalledFile) -> str {
+    if st.size < 262144 || st.size > 16777216 { return "" }
+    let lib = rust_library(st.path)
+    if lib.is_empty() { return "" }
+    "${st.dev}:lib:${st.size / 256}:$lib"
+}
+
+priv fn cache_key(st: InstalledFile, root: str) -> str {
+    if !st.path.contains("/incremental/") ||
+       (!st.path.ends_with("/query-cache.bin") && !st.path.ends_with("/dep-graph.bin")) { return "" }
+    let crate = std.path.parent(std.path.parent(st.path) ?? "") ?? ""
+    let leaf = std.path.file_name(st.path) ?? ""
+    "${st.dev}:cache:$root/$crate/$leaf"
+}
+
+// Read metadata up front, but only read primary contents when a selected
+// checkout has a candidate. There are no working targets in this pass.
+priv fn ignored_sources(base: str, rows: Vec<InstalledFile>, scope: str, mut sources: Versions) {
+    if rows.is_empty() { return }
+    sources.from_primary = true
+    for st in rows {
+        let file = InstalledFile { path: std.path.join(base, st.path), dev: st.dev, inode: st.inode, size: st.size }
+        if scope == "target" {
+            let cache = cache_key(st, "")
+            if !cache.is_empty() {
+                let _ = sources.variants.insert(cache, file.path.clone())
+                continue
+            }
+            let library = library_key(st)
+            if !library.is_empty() { let _ = sources.variants.insert(library, file.path.clone()) }
+        }
+        let size = "${st.dev}:${st.size}"
+        let leaf = std.path.file_name(st.path) ?? ""
+        let name = "$size:$leaf"
+        if !sources.primary_names.contains(name) { let _ = sources.primary_names.insert(name, file.path.clone()) }
+        if st.size >= 262144 { let _ = sources.repeated.insert(size.clone()) }
+        defer_donor(size, file, mut sources)
+    }
+}
+
 priv fn pool_ignored(path: str, rows: Vec<InstalledFile>, scope: str, mut sources: Versions, apply: bool) -> Sharing
     needs { Extents, std.tasks.Tasks } {
     let files: Vec<InstalledFile> = []
@@ -280,12 +329,15 @@ priv fn pool_ignored(path: str, rows: Vec<InstalledFile>, scope: str, mut source
     for st in rows {
         let name = st.path
         let file = InstalledFile { path: std.path.join(path, name), dev: st.dev, inode: st.inode, size: st.size }
-        if scope == "target" && name.contains("/incremental/") &&
-           (name.ends_with("/query-cache.bin") || name.ends_with("/dep-graph.bin")) {
-            let leaf = std.path.file_name(file.path) ?? ""
-            let crate = std.path.parent(std.path.parent(file.path) ?? "") ?? ""
-            variant(file, "${st.dev}:cache:$crate/$leaf", mut sources, apply, mut result)
-            continue
+        if scope == "target" {
+            // Only connect incremental sessions across trees when the
+            // primary has the corresponding cache for this crate.
+            let key = cache_key(st, "")
+            if !key.is_empty() {
+                if !sources.variants.contains(key) { key = cache_key(st, path) }
+                variant(file, key, mut sources, apply, mut result)
+                continue
+            }
         }
         // Both ordinary matching keys require the same device and size.
         // Defer large reads until a second candidate exists. The first
@@ -296,11 +348,9 @@ priv fn pool_ignored(path: str, rows: Vec<InstalledFile>, scope: str, mut source
                 let .Some(first) = sources.pending.remove(size) else {
                     // Only the first of a size has no equal-length donor.
                     // A narrow bucket avoids reading unrelated large builds.
-                    if scope == "target" && st.size <= 16777216 {
-                        let lib = rust_library(name)
-                        if !lib.is_empty() {
-                            variant(file, "${st.dev}:lib:${st.size / 256}:$lib", mut sources, apply, mut result)
-                        }
+                    if scope == "target" {
+                        let key = library_key(st)
+                        if !key.is_empty() { variant(file, key, mut sources, apply, mut result) }
                     }
                     let _ = sources.pending.insert(size, move file)
                     continue
@@ -401,15 +451,17 @@ priv fn compact_pool(args: Vec<str>) needs { Shell, Extents, std.tasks.Tasks } f
     let common = git_path(base, ["rev-parse", "--path-format=absolute", "--git-common-dir"])?
     let targets: Vec<str> = []
     let apply = false
+    let from_primary = false
     let scope = ""
     for i in 2..args.len() {
         let arg = args[i]
         if arg == "--apply" && !apply { apply = true; continue }
+        if arg == "--from-primary" && !from_primary { from_primary = true; continue }
         if arg == "--dependencies" && scope.is_empty() { scope = "node_modules"; continue }
         if arg == "--artifacts" && scope.is_empty() { scope = "target"; continue }
         if arg == "--artifacts=build" && scope.is_empty() { scope = "build"; continue }
         if arg.starts_with("-") || arg.is_empty() {
-            fail Problem { message: "usage: bloodtrees compact --pool PATH [PATH...] [--dependencies|--artifacts[=build]] [--apply]" }
+            fail Problem { message: "usage: bloodtrees compact --pool PATH [PATH...] [--dependencies|--artifacts[=build]] [--from-primary] [--apply]" }
         }
         let path = std.sys.Fs.resolve(arg)?
         if path == base || !paths.contains(path) || targets.contains(path) {
@@ -419,7 +471,14 @@ priv fn compact_pool(args: Vec<str>) needs { Shell, Extents, std.tasks.Tasks } f
         targets.push(path)
     }
     if targets.is_empty() { fail Problem { message: "--pool needs at least one linked checkout path" } }
+    if from_primary && scope.is_empty() {
+        fail Problem { message: "--from-primary needs --dependencies or --artifacts; tracked files already use the primary" }
+    }
     let pool = start_pool(base, scope)?
+    if from_primary {
+        let rows = pool_paths(base, [scope.clone()])?
+        ignored_sources(base, rows[0], scope, mut pool.versions)
+    }
     let total: u64 = 0
     let unavailable: u64 = 0
     for path in targets {

@@ -40,8 +40,8 @@ bloodtrees (btree)   independent, space-efficient Git checkouts
   bloodtrees worktree <git-worktree arguments>    alias: wt
   bloodtrees git <git arguments>
   bloodtrees compact [--against PATH] [--build] [--apply]
-  bloodtrees compact --pool PATH [PATH...] [--dependencies|--artifacts[=build]] [--apply]
-  bloodtrees space [--repo PATH]... [--under PATH]... [--include-ignored] [--json]
+  bloodtrees compact --pool PATH [PATH...] [--dependencies|--artifacts[=build]] [--from-primary] [--apply]
+  bloodtrees space [--repo PATH]... [--under PATH]... [--include-ignored [--from-primary]] [--json]
   bloodtrees convert --to standalone NEW_PATH [--apply]
   bloodtrees convert --to worktree NEW_PATH --repo PRIMARY [--apply]
       [--branch NAME|--detach] [--include-ignored]
@@ -52,6 +52,7 @@ bloodtrees (btree)   independent, space-efficient Git checkouts
 Use worktree for native Git semantics, or add for clone-first creation.
 add --zstd compresses new writes in this checkout and its build directory (Linux Btrfs).
 space is a read-only estimate for registered worktrees on Linux Btrfs.
+--from-primary also reads ignored files in the primary checkout as donors only.
 run isolates build output. --zstd starts a compressed build directory on Linux Btrfs.
 Compression persists there. --lean-cargo skips incremental builds and dev debug info.
 clean, compact and convert default to previews.

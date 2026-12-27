@@ -69,6 +69,7 @@ On Linux Btrfs, run `btree space` from a primary or linked checkout. It compares
 ```sh
 btree space                              # tracked files
 btree space --include-ignored            # also node_modules, target and build
+btree space --include-ignored --from-primary  # use the primary's ignored files as donors too
 btree space --repo ~/src/api --repo ~/src/web --under /var/tmp --json
 ```
 
@@ -119,6 +120,8 @@ btree compact --pool ../review ../feature --artifacts=build  # build
 The dependency pass finds renamed files across installs. Three test installations took **12 MiB before and 4 MiB + 4 KiB after**. The extra block held a local patch.
 
 The `target` pass compares Rust incremental caches that grew between builds and finds [nearly equal Cargo libraries](bench/README.md#pool-existing-worktrees) with different build fingerprints. Six test graphs went from **13.50 MiB to 7.51 MiB**. The `build` pass finds duplicates in directories such as `app/build/classes`, even after a rename. Neither pass deletes files or treats another checkout's build as valid.
+
+**Only one extra worktree?** Add `--from-primary` to any ignored-file pass. For example, `btree compact --pool ../review --dependencies --from-primary` checks the primary's installed dependencies for read-only matches. Without the flag, ignored files are compared only within the named worktrees. Tracked files already use the primary.
 
 Pause builds and installs before adding `--apply`. Ignored-file modes start at 2 KiB. Nested paths count once: `node_modules` takes priority over `target`, then `build`. All modes skip symlinks, hard links, inline data, compressed destination mappings and blocks already shared. If a file becomes unavailable, earlier matches may already have been shared.
 
