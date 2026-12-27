@@ -3,6 +3,7 @@
 #if defined(__linux__) && !defined(_GNU_SOURCE)
 #define _GNU_SOURCE
 #endif
+#include <string.h>
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -52,11 +53,18 @@ static int duplicate(HANDLE in, HANDLE out, DWORD cluster) {
            WriteFile(out, tail, (DWORD)left, &n, NULL) && n == left;
 }
 
-int bt_clone(const char *from, const char *to, int mode, int verify) {
+static int wide_path(const char *s, size_t len, wchar_t *w) {
+    if (!len || len > 3 * 32767 || memchr(s, 0, len)) return 0;
+    int n = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, s, (int)len, w, 32767);
+    w[n] = 0;
+    return n;
+}
+
+int bt_clone(const char *from, size_t n, const char *to, size_t m, int mode, int verify) {
     (void)mode;
     (void)verify;
     wchar_t src[32768], dst[32768];
-    if (!wide(from, src) || !wide(to, dst)) return 0;
+    if (!wide_path(from, n, src) || !wide_path(to, m, dst)) return 0;
     HANDLE in = CreateFileW(src, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING,
                             FILE_FLAG_OPEN_REPARSE_POINT, NULL);
     if (in == INVALID_HANDLE_VALUE) return 0;
@@ -94,7 +102,6 @@ int bt_clone(const char *from, const char *to, int mode, int verify) {
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
-#include <string.h>
 #include <sys/ioctl.h>
 #include <sys/syscall.h>
 #include <sys/vfs.h>
@@ -108,7 +115,14 @@ static int open_source(int dir, const char *from, unsigned flags) {
 }
 #endif
 
-int bt_clone(const char *from, const char *to, int mode, int verify) {
+// Borrow the two Blood slices, terminating them only for the system
+// calls. Both supported POSIX hosts limit pathnames to at most 4 KiB.
+int bt_clone(const char *src, size_t n, const char *dst, size_t m, int mode, int verify) {
+    char from[4096], to[4096];
+    if (!n || n >= sizeof from || !m || m >= sizeof to || memchr(src, 0, n) || memchr(dst, 0, m)) return 0;
+    memcpy(from, src, n);
+    memcpy(to, dst, m);
+    from[n] = to[m] = 0;
     int flags = O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC;
 #ifdef __linux__
     int in = verify ? open_source(AT_FDCWD, from, flags) : open(from, flags);

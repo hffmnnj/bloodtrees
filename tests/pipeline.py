@@ -41,7 +41,11 @@ case "$1" in
         touch "$ROOT/early" ;;
     esac ;;
   worktree)
-    if [ "$MODE" = overlap ]; then
+    if [ "$2" = add ] && { [ "$MODE" = switched ] || [ "$MODE" = attached ]; }; then
+      "$REAL" "$@"
+      "$REAL" -C "$ROOT/dest" symbolic-ref HEAD refs/heads/substitute
+      exit 0
+    elif [ "$MODE" = overlap ]; then
       test -f "$ROOT/listed"; test -f "$ROOT/pinned"
       test "$(timeout 10 head -n1 "$ROOT/hash")" = hash
     elif [ "$MODE" = refuse ] || [ "$MODE" = refuse-extra ]; then
@@ -70,7 +74,7 @@ def hashes(files):
     return {name: digest(data) for name, data in files.items()}
 
 
-def checkout(binary, source, mode, oid, expected, hint="HEAD"):
+def checkout(binary, source, mode, oid, expected, hint="HEAD", branch=""):
     root = source.parent / mode
     root.mkdir()
     dest = root / "dest"
@@ -79,18 +83,25 @@ def checkout(binary, source, mode, oid, expected, hint="HEAD"):
     script.chmod(0o755)
     env = dict(ENV, REAL=shutil.which("git"), ROOT=str(root), MODE=mode, HINT=hint, PATH=f"{root}:{ENV['PATH']}")
     size = (source / ".git/index").stat().st_size
-    require(4096 <= size <= 24576, f"index size {size} outside 4–24 KiB")
+    require(4096 <= size <= 81920, f"index size {size} outside 4–80 KiB")
     fds = []
     try:
         for name in ("probe", "rev", "hash"):
             os.mkfifo(root / name)
             fds.append(os.open(root / name, os.O_RDWR))
-        result = subprocess.run([binary, "add", dest, "--linked"], cwd=source, env=env,
+        args = ["--branch", branch] if branch else []
+        result = subprocess.run([binary, "add", dest, "--linked", *args], cwd=source, env=env,
                                 capture_output=True, text=True, timeout=60)
     finally:
         for fd in fds:
             os.close(fd)
     stages = list((source / ".git").glob("bloodtrees-stage-*"))
+    if mode in ("switched", "attached"):
+        require(git(dest, "branch", "--show-current") == "substitute", "branch handoff did not run")
+        require(result.returncode != 0 and "branch changed" in result.stderr,
+                f"accepted a different branch at the same commit: {result}")
+        require(not (dest / "data").exists() and not stages, "published or leaked a switched draft")
+        return
     require((root / "listed").exists() and (root / "early").exists(), f"{mode}: no early hash: {result.stderr}")
     if mode.startswith("refuse"):
         require(result.returncode != 0 and "refused registration" in result.stderr, "lost registration failure")
@@ -108,7 +119,7 @@ def checkout(binary, source, mode, oid, expected, hint="HEAD"):
             "missing hint or authoritative tree")
     common = git(dest, "rev-parse", "--path-format=absolute", "--git-common-dir")
     require((dest / ".git").is_file() and (source / ".git").samefile(common), "wrong worktree registration")
-    require(not git(dest, "branch", "--show-current"), "not detached")
+    require(git(dest, "branch", "--show-current") == branch, "wrong branch or detach mode")
     verify(dest, oid, hashes(expected))
     admin = Path(git(dest, "rev-parse", "--absolute-git-dir"))
     require([p.name for p in (admin / "bloodtrees").iterdir()] == ["created"], "stage not emptied")
@@ -128,6 +139,12 @@ def exercise(binary, root):
     require(not git(source, "check-attr", "--all", "--", *old), "unexpected attributes")
     checkout(binary, source, "overlap", previous, old)
     checkout(binary, source, "refuse", previous, old)
+    git(source, "branch", "substitute")
+    checkout(binary, source, "attached", previous, old)
+    checkout(binary, source, "switched", previous, old, branch="intended")
+    checkout(binary, source, "named", previous, old, branch="new/topic")
+    git(source, "branch", "existing")
+    checkout(binary, source, "existing", previous, old, branch="existing")
     verify(source, previous, hashes(old))
 
     attrs = root / "custom-attributes"

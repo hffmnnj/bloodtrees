@@ -89,6 +89,7 @@ priv struct Seed {
     native_crlf: bool
     raw: bool
     revision: bool = false
+    repair: bool = false
     attr_free: bool = false
     indexed: bool = false
     by_oid: Map<str, str> = Map.new()
@@ -355,7 +356,7 @@ priv fn verify_run(state: str, jobs: Vec<CloneJob>, indices: Vec<u64>, oid_len: 
     let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions {
         stdin: .Pipe, stdout: .Capture, stderr: .Capture, own_group: true, reset_sigpipe: true
     })?
-    let files: Vec<Candidate> = []
+    let files: Vec<Candidate> = Vec.with_capacity(indices.len())
     let pending: Vec<Candidate> = []
     let raw = true
     {
@@ -429,11 +430,11 @@ priv fn verify_runs(state: str, jobs: Vec<CloneJob>, bytes: u64, oid_len: u64) -
         }
     })
     let result = Verified { files: [], hashes: [], raw: true }
-    for part in results {
-        let run = part.clone()?
-        for f in run.files { result.files.push(f.clone()) }
-        for hash in run.hashes { result.hashes.push(hash.clone()) }
+    for part in move results {
+        let run = part?
         if !run.raw { result.raw = false }
+        result.files.append_move(move run.files)
+        result.hashes.append_move(move run.hashes)
     }
     result
 }
@@ -441,7 +442,8 @@ priv fn verify_runs(state: str, jobs: Vec<CloneJob>, bytes: u64, oid_len: u64) -
 priv fn stage_verified(dest: str, state: str, batch: Vec<Entry>, jobs: Vec<CloneJob>, auto: bool, crlf: bool, attr_free: bool, writers: bool) -> Verified
     needs { std.sys.Process, std.sys.Fs, Extents, std.tasks.Tasks } fails { Problem, std.sys.IoError } {
     let width: u64 = if jobs.len() < 8 { 1 } else { 4 }
-    if attr_free && !auto && !crlf && jobs.len() >= 64 {
+    let attrs = if attr_free { "" } else { attributes(dest, batch)? }
+    if std.os.target() == .Linux && attrs.is_empty() && !auto && !crlf && jobs.len() >= 64 {
         let bytes: u64 = 0
         let hash_now = false
         for job in jobs {
@@ -453,7 +455,6 @@ priv fn stage_verified(dest: str, state: str, batch: Vec<Entry>, jobs: Vec<Clone
         if !hash_now { width = 8 }
     }
     let seed = Seed { auto, native_crlf: crlf, raw: true }
-    let attrs = if attr_free { "" } else { attributes(dest, batch)? }
     let flags = transform_flags(attrs, batch, mut seed)?
     let results = std.tasks.for_n_bounded(jobs.len(), std.num.min(width, checkout_width()), |j: u64| -> Result<bool, std.sys.IoError> {
         let job = jobs[j]
@@ -512,9 +513,9 @@ priv fn grouped_sizes(source: str, batch: Vec<Entry>, mut sizes: [i64]) -> bool 
 
 priv fn plan_jobs(source: str, state: str, batch: Vec<Entry>, renames: bool, mut seed: Seed) -> Vec<CloneJob>
     needs { std.sys.Process, std.sys.Fs, Extents } {
-    let jobs: Vec<CloneJob> = []
+    let jobs: Vec<CloneJob> = Vec.with_capacity(batch.len())
     // Older kernels and other platforms keep the component-by-component walk.
-    let sizes: [i64; 256] = [0; 256]
+    let sizes: [i64; 768] = [0; 768]
     let grouped = batch.len() <= sizes.len() && grouped_sizes(source, batch, mut sizes[0..batch.len()])
     for i in 0..batch.len() {
         let e = batch[i]
@@ -579,6 +580,7 @@ priv fn publish_batch(state: str, dest: str, batch: Vec<Entry>, jobs: Vec<CloneJ
             fail Problem { message: "candidate changed during verification: ${e.path}" }
         }
         if verified.hashes[j] != e.oid {
+            if seed.repair { seed.git_paths.push(e.path.clone()) }
             if std.os.target() == .Linux && !job.moved && file.info.len > 4096 {
                 seed.mismatches.push(e.path.clone())
             }
@@ -812,7 +814,7 @@ priv fn prepare(dest: str, tip: Tip, opt: Add, volume: i32, move listing: Option
     // It only initializes this new checkout's index. No working files
     // are published until registration, HEAD and settings are confirmed.
     let (admin, _, cfg, independent_tree, attr_free) = all {
-        checked_admin(dest, tip.oid)?,
+        checked_admin(dest, tip)?,
         git(dest, ["read-tree", tip.oid.clone()])?,
         settings(dest)?,
         list_tree(dest, tip.oid, volume, opt.linked || !opt.cones.is_empty())?,
@@ -841,6 +843,9 @@ priv fn populate(source: str, dest: str, state: str, volume: i32, plan: Prepared
     let listing: Vec<str> = ["ls-files", "-stz"]
     if with_eol { listing.push("--eol") }
     let rows = if use_tree { (plan.tree.clone() ?? "").split("\0") } else { git(dest, move listing)?.split("\0") }
+    let wide = std.os.target() == .Linux && use_tree && cfg.raw
+    let max_entries: u64 = if wide { 768 } else { 256 }
+    let max_bytes: u64 = if wide { 49152 } else { 12000 }
     let batch: Vec<Entry> = []
     let length: u64 = 0
     for row in rows {
@@ -856,7 +861,7 @@ priv fn populate(source: str, dest: str, state: str, volume: i32, plan: Prepared
         }
         length += e.path.len() + 3
         batch.push(e)
-        if length >= 12000 || batch.len() == 256 {
+        if length >= max_bytes || batch.len() == max_entries {
             clone_batch(source, dest, state, batch, false, mut seed)?
             batch.clear()
             length = 0
@@ -889,14 +894,20 @@ priv fn populate(source: str, dest: str, state: str, volume: i32, plan: Prepared
         let _ = git(dest, ["restore", "--worktree", "--", ":/"])?
     }
     let _ = git(dest, ["diff", "--quiet", "--no-ext-diff", "HEAD", "--"])?
+    totals.partial_bytes += share_misses(source, dest, seed.mismatches)
+    totals
+}
+
+priv fn share_misses(source: str, dest: str, names: Vec<str>) -> u64 needs { Extents } {
     // Switching revisions or starting from a dirty file need not cost a
     // full private copy. Git produced the right bytes; share only ranges
     // that the kernel independently proves identical.
-    for name in seed.mismatches {
+    let total: u64 = 0
+    for name in names {
         let matched = share_file(std.path.join(source, name), std.path.join(dest, name), LinkGuard {})
-        if matched > 0 { totals.partial_bytes += matched.to_u64() }
+        if matched > 0 { total += matched.to_u64() }
     }
-    totals
+    total
 }
 
 priv fn verify_tree_index(dest: str) needs { std.sys.Process } fails { Problem, std.sys.IoError } {
@@ -906,21 +917,26 @@ priv fn verify_tree_index(dest: str) needs { std.sys.Process } fails { Problem, 
 // A detached, non-sparse checkout has no branch ref or cone updates.
 // Git can compare its index with HEAD while we prepare working files.
 // If either input changes, re-run the comparison after the workers join.
-priv fn populate_checked(source: str, dest: str, state: str, volume: i32, plan: Prepared, opt: Add, oid: str) -> Counts
+priv fn populate_checked(source: str, dest: str, state: str, volume: i32, plan: Prepared, opt: Add, tip: Tip) -> Counts
     needs { std.sys.Process, std.sys.Fs, Extents, std.tasks.Tasks } fails { Problem, std.sys.IoError } {
     let head = std.path.join(plan.admin, "HEAD")
     let index = std.path.join(plan.admin, "index")
-    if std.os.target() != .Linux || !opt.branch.is_empty() || !opt.cones.is_empty() || plan.cfg.sparse || !plan.cfg.raw ||
-       (std.sys.Fs.read_text(head) ?? "").trim() != oid {
-        return populate(source, dest, state, volume, plan, opt, oid.len(), false)?
-    }
     let before_head = std.sys.Fs.stat(head)?
+    if std.os.target() != .Linux || !opt.branch.is_empty() || !opt.cones.is_empty() || plan.cfg.sparse || !plan.cfg.raw ||
+       (std.sys.Fs.read_text(head) ?? "").trim() != tip.oid {
+        let totals = populate(source, dest, state, volume, plan, opt, tip.oid.len(), false)?
+        if checked_admin(dest, tip)? != plan.admin {
+            fail Problem { message: "checkout changed during creation" }
+        }
+        return totals
+    }
     let before_index = std.sys.Fs.stat(index)?
     let (totals, _) = all {
-        populate(source, dest, state, volume, plan, opt, oid.len(), true)?,
+        populate(source, dest, state, volume, plan, opt, tip.oid.len(), true)?,
         verify_tree_index(dest)?
     }
     if std.sys.Fs.stat(head)? != before_head || std.sys.Fs.stat(index)? != before_index {
+        if checked_admin(dest, tip)? != plan.admin { fail Problem { message: "checkout changed during creation" } }
         verify_tree_index(dest)?
     }
     totals
@@ -1084,8 +1100,8 @@ priv fn add(opt: Add) needs { Shell, Extents, std.tasks.Tasks } fails { Problem,
     if std.sys.Fs.stat(state)?.dev != dev ||
        (std.os.target() == .Linux && volume != 0 && volume_type(state) == 0) { volume = 0 }
     let totals = if staged is .Some(draft) {
-        finish_draft(source, dest, state, volume, plan, opt, oid, draft)?
-    } else { populate_checked(source, dest, state, volume, plan, opt, oid)? }
+        finish_draft(source, dest, state, volume, plan, opt, tip, move draft)?
+    } else { populate_checked(source, dest, state, volume, plan, opt, tip)? }
     std.sys.Stdio.write_out("$dest\n")?
     record_creation(state, oid, totals)?
 }
@@ -1103,13 +1119,23 @@ priv fn register_empty(primary: str, dest: str, tip: Tip, fresh: bool)
     let _ = git(primary, move args)?
 }
 
-priv fn checked_admin(dest: str, oid: str) -> str needs { std.sys.Process } fails { Problem, std.sys.IoError } {
-    let admin = git_path(dest, ["rev-parse", "--absolute-git-dir", "--verify", "HEAD"])?
-    let suffix = "\n$oid"
-    if !admin.ends_with(suffix) || admin.len() <= suffix.len() {
+priv fn checked_admin(dest: str, tip: Tip) -> str needs { std.sys.Process, std.sys.Fs } fails { Problem, std.sys.IoError } {
+    let record = git_path(dest, ["rev-parse", "--absolute-git-dir", "--verify", "HEAD"])?
+    let suffix = "\n${tip.oid}"
+    if !record.ends_with(suffix) || record.len() <= suffix.len() {
         fail Problem { message: "branch changed during registration" }
     }
-    admin[0..admin.len() - suffix.len()].clone()
+    let admin = record[0..record.len() - suffix.len()].clone()
+    // The commit alone cannot distinguish two branches or a detached HEAD.
+    // Ask Git about other ref backends (e.g. reftable) on a loose-file miss.
+    let expected = if tip.branch.is_empty() { tip.oid.clone() } else { "ref: refs/heads/${tip.branch}" }
+    if (std.sys.Fs.read_text(std.path.join(admin, "HEAD")) ?? "").trim() != expected {
+        let matches = if tip.branch.is_empty() {
+            git(dest, ["branch", "--show-current"])?.is_empty()
+        } else { git_path(dest, ["symbolic-ref", "--no-recurse", "HEAD"])? == "refs/heads/${tip.branch}" }
+        if !matches { fail Problem { message: "branch changed during registration" } }
+    }
+    admin
 }
 
 priv fn independent(source: str, dest: str, tip: Tip)

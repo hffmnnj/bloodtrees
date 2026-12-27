@@ -242,7 +242,7 @@ priv fn convert(plan: Conversion) needs { Shell, Extents, std.tasks.Tasks } fail
         let _ = git(primary, ["fetch", "--quiet", "--no-write-fetch-head", "--no-tags", "--no-auto-maintenance",
                               "--no-recurse-submodules", "--", source.clone(), oid.clone(), tree.clone()])?
         register_empty(primary, dest, tip_ref, fresh)?
-        let _ = checked_admin(dest, tip_ref.oid)?
+        let _ = checked_admin(dest, tip_ref)?
     } else {
         std.sys.Fs.create_dir_mode(dest, 0o700)?
         created = true

@@ -24,7 +24,7 @@ priv shareable extern service Extents {
     fn volume(dir: std.ffi.CStr) -> i32 = "bt_volume"
     fn exact_count(dir: std.ffi.CStr, expected: i32) -> i32 = "bt_exact_count"
     fn publish(src: std.ffi.CStr, root: std.ffi.CStr, name: std.ffi.CStr, count: i32) -> i32 = "bt_publish"
-    fn duplicate(src: std.ffi.CStr, dest: std.ffi.CStr, mode: i32, verify: i32) -> i32 = "bt_clone"
+    fn duplicate(src: [u8], dest: [u8], mode: i32, verify: i32) -> i32 = "bt_clone"
     fn delta_open(dir: std.ffi.CStr, name: std.ffi.CStr, dev: u64, inode: u64, mode: i32, size: u64, mut fds: [i32]) -> i32 = "bt_delta_open"
     fn delta_write(input: i32, fd: i32, offset: u64, blob: [u8], mut pending: [i64]) -> i64 = "bt_delta_write"
     fn delta_finish(input: i32, fd: i32, parent: i32, name: std.ffi.CStr, size: u64) -> i32 = "bt_delta_finish"
@@ -39,13 +39,9 @@ priv shareable extern service Extents {
 }
 
 priv fn duplicate(src: str, dest: str, mode: u16, verify: bool) -> bool needs { Extents } fails { std.sys.IoError } {
-    provide { std.mem.Arena } {
-        let a = std.ffi.CStr.from_str(src) catch { std.Malformed { .. } => return false }
-        let b = std.ffi.CStr.from_str(dest) catch { std.Malformed { .. } => return false }
-        let result = Extents.duplicate(a, b, mode.to_i32(), if verify { 1 } else { 0 })
-        if result < 0 { fail std.sys.io(.Denied, dest) }
-        result == 1
-    }
+    let result = Extents.duplicate(src, dest, mode.to_i32(), if verify { 1 } else { 0 })
+    if result < 0 { fail std.sys.io(.Denied, dest) }
+    result == 1
 }
 
 priv bundle Shell = { std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Stdio, std.sys.Clock }

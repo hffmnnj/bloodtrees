@@ -5,9 +5,9 @@ namespace bloodtrees
 // large repositories, in sparse operations and on copy-only volumes.
 priv fn can_pipeline(opt: Add) -> bool needs { std.sys.Fs, Extents } {
     if std.os.target() != .Linux || !opt.linked || opt.copy || opt.rev != "HEAD" ||
-       !opt.branch.is_empty() || !opt.cones.is_empty() || Extents.descriptor_limit() < 32 { return false }
+       !opt.cones.is_empty() || Extents.descriptor_limit() < 32 { return false }
     let index = std.sys.Fs.stat(".git/index") catch { std.sys.IoError { .. } => return false }
-    index.kind == .File && index.len >= 4096 && index.len <= 24576 && volume_type(".git") == 2
+    index.kind == .File && index.len >= 4096 && index.len <= 81920 && volume_type(".git") == 2
 }
 
 // Run beside rev-parse. HEAD could move between these reads; the
@@ -15,12 +15,13 @@ priv fn can_pipeline(opt: Add) -> bool needs { std.sys.Fs, Extents } {
 priv fn hint_tree() -> str needs { std.sys.Process } {
     let cmd = std.sys.command("git")
     cmd.args = ["ls-tree", "--full-tree", "-rz", "--end-of-options", "HEAD"]
-    let result = std.sys.run_bytes(cmd, 65536) catch { std.sys.IoError { .. } => return "" }
+    let result = std.sys.run_bytes(cmd, 131072) catch { std.sys.IoError { .. } => return "" }
     if result.truncated || result.status != .Code(0) { return "" }
     std.text.from_utf8(result.stdout) ?? ""
 }
 
 priv struct Draft {
+    id: std.sys.FileId
     batch: Vec<Entry>
     jobs: Vec<CloneJob>
     folders: Vec<Folder>
@@ -34,7 +35,7 @@ priv fn draft_batch(hint: str, oid_len: u64) -> Vec<Entry> {
         if row.is_empty() { continue }
         let .Some(e) = tree_entry(row, oid_len) else { return [] }
         length += e.path.len() + 3
-        if length >= 12000 || e.path.len() > 4096 || batch.len() >= 255 ||
+        if length > 65536 || e.path.len() > 4096 || batch.len() >= 768 ||
            (std.path.file_name(e.path) ?? "") == ".gitattributes" { return [] }
         batch.push(e)
     }
@@ -43,7 +44,7 @@ priv fn draft_batch(hint: str, oid_len: u64) -> Vec<Entry> {
 
 // The normal, pinned listing includes blob sizes. Check every other
 // field, in order, before accepting work from the earlier listing.
-priv fn same_batch(tree: Option<str>, oid_len: u64, batch: Vec<Entry>) -> bool {
+priv fn same_batch(tree: Option<str>, oid_len: u64, mut batch: Vec<Entry>) -> bool {
     let .Some(listing) = tree else { return false }
     let i: u64 = 0
     for row in listing.split("\0") {
@@ -51,6 +52,7 @@ priv fn same_batch(tree: Option<str>, oid_len: u64, batch: Vec<Entry>) -> bool {
         let .Some(e) = tree_entry(row, oid_len) else { return false }
         if i >= batch.len() || batch[i].path != e.path || batch[i].oid != e.oid ||
            batch[i].executable != e.executable { return false }
+        batch[i].blob_size = e.blob_size
         i += 1
     }
     i == batch.len()
@@ -79,42 +81,53 @@ priv fn discard_draft(state: str, draft: Draft) needs { std.sys.Fs, Extents } fa
     let _ = publish_linux(state, state, "", 0)?
 }
 
-priv fn stage_draft(dest: str, state: str, batch: Vec<Entry>, move jobs: Vec<CloneJob>) -> Draft
-    needs { std.sys.Process, std.sys.Fs, Extents, std.tasks.Tasks } fails { Problem, std.sys.IoError } {
+// Source metadata is a hint, not a prerequisite for registration.
+// Run the entire prediction alongside Git, including the size checks.
+priv fn stage_draft(info: SourceInfo, dest: str, state: str, hint: str, zstd: bool) -> Option<Draft>
+    needs { std.sys.Process, std.sys.Fs, std.sys.Stdio, Extents, std.tasks.Tasks } fails { Problem, std.sys.IoError } {
+    let batch = draft_batch(hint, info.oid.len())
+    if batch.len() < 64 { return .None }
+    let seed = Seed { auto: false, native_crlf: false, raw: true }
+    let jobs = plan_jobs(info.path, state, batch, false, mut seed)
+    let bytes: u64 = 0
+    let inline_count: u64 = 0
+    for job in jobs {
+        bytes += job.bytes
+        if job.bytes < 2048 { inline_count += 1 }
+    }
+    if jobs.len() != batch.len() || bytes < 1048576 || bytes > 134217728 ||
+       (jobs.len() >= 256 && inline_count * 4 > jobs.len()) {
+        return .None
+    }
+    create_stage(state, zstd)?
+    errdefer {
+        if std.sys.Fs.exists(state) ?? true { std.sys.Stdio.eprintln("bloodtrees: inspect private stage: $state") }
+    }
+    let .Some(id) = std.sys.Fs.stat(state)?.file_id() else { fail Problem { message: "unknown stage identity: $state" } }
     let folders = group_jobs(state, dest, batch, mut jobs)?
     let verified = stage_verified(dest, state, batch, jobs, false, false, true, false)?
-    Draft { batch: batch.clone(), jobs, folders, verified }
+    .Some(Draft { id, batch, jobs, folders, verified })
 }
 
 priv fn linked_setup(info: SourceInfo, dest: str, tip: Tip, fresh: bool, opt: Add, volume: i32, hint: str, lock: std.os.Fd) -> (Prepared, Option<Draft>)
     needs { Shell, Extents, std.tasks.Tasks } fails { Problem, std.sys.IoError } {
-    let batch = draft_batch(hint, tip.oid.len())
-    if volume != 2 || batch.len() < 64 || volume_type(info.common) != 2 ||
+    if volume != 2 || hint.is_empty() || volume_type(info.common) != 2 ||
        std.sys.Fs.exists(std.path.join(info.common, "info/attributes"))? {
         return (register_plan(info.path, dest, tip, fresh, opt, volume, lock)?, .None)
     }
     let (pid, seq) = std.sys.Fs.temp_seed(dest)
     let state = std.path.join(info.common, "bloodtrees-stage-$pid-$seq")
-    let seed = Seed { auto: false, native_crlf: false, raw: true }
-    // Defer rename searches and their extra Git process until the
-    // registration lock has been released.
-    let jobs = plan_jobs(info.path, state, batch, false, mut seed)
-    let bytes: u64 = 0
-    for job in jobs { bytes += job.bytes }
-    if jobs.len() != batch.len() || bytes < 1048576 || bytes > 16777216 {
-        return (register_plan(info.path, dest, tip, fresh, opt, volume, lock)?, .None)
+    let (setup, prediction) = all {
+        registration_result(info.path, dest, tip, fresh, opt, volume, lock),
+        stage_draft(info, dest, state, hint, opt.zstd)?
     }
-    create_stage(state, opt.zstd)?
+    let .Some(draft) = prediction else { return (setup?, .None) }
     errdefer {
         if std.sys.Fs.exists(state) ?? true { std.sys.Stdio.eprintln("bloodtrees: inspect private stage: $state") }
     }
-    let id = std.sys.Fs.stat(state)?.file_id()
-    let (setup, draft) = all {
-        registration_result(info.path, dest, tip, fresh, opt, volume, lock),
-        stage_draft(dest, state, batch, jobs.clone())?
-    }
+    let id: Option<std.sys.FileId> = .Some(draft.id)
     let current: Option<std.sys.Stat> = try std.sys.Fs.stat(state)
-    let owned = if current is .Some(dir) { id.is_some() && dir.file_id() == id } else { false }
+    let owned = if current is .Some(dir) { dir.file_id() == id } else { false }
     if setup is .Err(problem) {
         if !owned {
             std.sys.Stdio.eprintln("bloodtrees: cleanup refused; private stage changed: $state")
@@ -166,29 +179,34 @@ priv fn registration_result(source: str, dest: str, tip: Tip, fresh: bool, opt: 
     }
 }
 
-priv fn finish_draft(source: str, dest: str, state: str, volume: i32, plan: Prepared, opt: Add, oid: str, draft: Draft) -> Counts
+priv fn finish_draft(source: str, dest: str, state: str, volume: i32, plan: Prepared, opt: Add, tip: Tip, move draft: Draft) -> Counts
     needs { std.sys.Process, std.sys.Fs, std.sys.Stdio, Extents, std.tasks.Tasks } fails { Problem, std.sys.IoError } {
     let usable = volume == 2 && plan.attr_free && plan.cfg.raw && !plan.cfg.sparse &&
         !plan.cfg.native_crlf && draft.verified.raw && draft.verified.files.len() == draft.batch.len() &&
-        same_batch(plan.tree, oid.len(), draft.batch)
-    for i in 0..draft.verified.files.len() {
-        let index = draft.jobs[draft.verified.files[i].job].index
-        if draft.verified.hashes[i] != draft.batch[index].oid { usable = false }
-    }
+        same_batch(plan.tree, tip.oid.len(), mut draft.batch)
     if !usable {
         discard_draft(state, draft)?
         create_stage(state, opt.zstd)?
-        return populate_checked(source, dest, state, volume, plan, opt, oid)?
+        return populate_checked(source, dest, state, volume, plan, opt, tip)?
     }
-    let seed = Seed { auto: false, native_crlf: false, raw: true }
+    // The pinned tree matched every path, mode and object ID. Keep the
+    // good private clones even if a few source files had local edits.
+    let seed = Seed { auto: false, native_crlf: false, raw: true, repair: true }
     seed.totals.selected = draft.batch.len()
-    let folders = draft.folders.clone()
-    publish_batch(state, dest, draft.batch, draft.jobs, mut folders, draft.verified, mut seed)?
+    seed.totals.partial_bytes = patch_misses(state, draft.batch, draft.jobs, mut draft.verified)?
+    publish_batch(state, dest, draft.batch, draft.jobs, mut draft.folders, draft.verified, mut seed)?
+    if !seed.git_paths.is_empty() {
+        // Hash workers finish in lane order. Parallel Git writers need
+        // siblings grouped in path order to create common parents once.
+        if seed.git_paths.len() >= 256 { seed.git_paths.sort() }
+        let _ = checkout_paths(dest, seed.git_paths, false, true)?
+    }
     let (attrs_ok, _, admin) = all {
         no_attributes(dest, "", plan.tree),
         verify_tree_index(dest)?,
-        checked_admin(dest, oid)?
+        checked_admin(dest, tip)?
     }
     if !attrs_ok || admin != plan.admin { fail Problem { message: "checkout changed during creation" } }
+    seed.totals.partial_bytes += share_misses(source, dest, seed.mismatches)
     seed.totals
 }
