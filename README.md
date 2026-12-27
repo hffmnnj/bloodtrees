@@ -218,6 +218,8 @@ btree add ../portable --copy
 
 **Large repository?** `--compact-index` asks Git to compress repeated path prefixes with index v4. With `--only`, Git also represents excluded directories with one entry each. On a [65,569-path fixture](bench/README.md#compact-indexes), the same 257 files needed **44 KiB instead of 8,752 KiB** of private index data. Expand later with `git -C ../api sparse-checkout add docs`. Omit the flag if your tools require a full index or use `core.splitIndex` with sparse cones.
 
+If you set `GIT_INDEX_VERSION`, unset it or choose `4` before using `--compact-index`. The flag doesn't change your default Git index version.
+
 `add --zstd` sets a persistent Btrfs property on the **new checkout and its private Bloodtrees directory**. Cloned blocks stay shared. New files, including managed builds, inherit the policy. Btrfs decides what to compress. Files moved or linked in from elsewhere keep their original policy. No root access is needed. Use Linux Btrfs with anonymous file support and no inherited group or default ACL rules. Linked checkouts need private Git administration too. If `core.sharedRepository` enables group access, omit `--zstd`.
 
 ## Convert a checkout
@@ -370,6 +372,8 @@ btree compact --segments ../review ../feature --link-pairs --apply
 ```
 
 Omit `--link-pairs` to skip hard links. The preview reports **logical matches**, not space freed. In a [separate run](bench/README.md#share-compressed-segments), 55.38 MiB of matching content saved 15.94 MiB on disk because the data was already compressed.
+
+**Did the data move?** Try `btree compact --segments --shifted ../review ../feature`. It also finds sections that moved by a multiple of 128 KiB. Four [test archives](bench/README.md#shifted-archive-sections) with an extra entry in each version went from **10.52 to 3.02 MiB** after compression and same-offset sharing. Smaller shifts don't qualify.
 
 **Many small outputs?** Add `--small-files` to `--zstd` to include files over 4 KiB instead of starting at 128 KiB. You can do this on the first pass or later. On the four builds above, 332 more files saved **4.93 MiB**. The extra scan and per-file writes can cost more time than they're worth. Preview first and keep writers stopped while applying.
 

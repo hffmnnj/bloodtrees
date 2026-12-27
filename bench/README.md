@@ -124,7 +124,7 @@ The 2,081-file fixture is a **full** checkout with long common prefixes. Git ind
 
 Each fixture runs all six tool orders on Linux Btrfs with Git 2.55.0. Git compact uses `index.version=4`, four checkout workers and a threshold of 16. For cones its timed sequence is `worktree add --no-checkout --detach`, `sparse-checkout set --cone --sparse-index` and `read-tree -mu HEAD`. Both btree variants use `add --linked`. Every run checks HEAD, registration, names, hashes, link counts, staged and unstaged state, index format and entry counts before normal Git removal. The source index must stay byte-identical.
 
-Times are medians. Ready includes creation and the first `git status`; cycle adds removal, excluding verification and storage measurements. Medians don't add. Git can expand the sparse index during removal; that cost stays in the results. Storage is exclusive non-inline extent data after status, not logical size, total filesystem metadata or peak allocation. The [meter](meter.c) records maximum single-process RSS during creation, not the sum of workers. Output blocks measure write activity, not retained space.
+Times are medians. Ready includes creation and the first `git status`; cycle adds removal, excluding verification and storage measurements. Medians don't add. Each timed command includes its [meter](meter.c) launch, three for Git's cone sequence and one for the other cases. Git can enable `extensions.worktreeConfig` on the first sparse checkout and expand the sparse index during removal. Those costs stay in the results. Storage is exclusive non-inline extent data after status, not logical size, total filesystem metadata or peak allocation. The meter records maximum single-process RSS during creation, not the sum of workers. Output blocks measure write activity, not retained space.
 
 ## Scattered edits
 
@@ -580,7 +580,7 @@ With hard links excluded, the preview found 396 segments in 25 destination files
 
 **What the counters mean.** `segments` counts aligned 128 KiB units. `matched_bytes` is their logical length. Here that was 58,064,896 bytes, not the 16,715,776 bytes saved on disk. `files` counts destinations with at least one match. The CLI never adds this figure to a `space` estimate. Compression, snapshots, existing sharing and other references can all affect actual savings.
 
-**What qualifies.** Each comparison stays on one device, in one repository and within one scope. Only whole compressed units at equal offsets in distinct files qualify. Already shared units have priority as sources, even in a later argument. The scanner fingerprints the contents, compares candidate ranges in full and asks the kernel to compare again under lock. It checks file identity, names, mount IDs, Git classification and index changes. Stop all writers before applying: these checks aren't locks. Completed requests can remain shared after interruption. A repeated pass skips shared units.
+**What qualifies.** Each comparison stays on one device, in one repository and within one scope. By default, only whole compressed units at equal offsets in distinct files qualify. Already shared units have priority as sources, even in a later argument. The scanner fingerprints the contents, compares candidate ranges in full and asks the kernel to compare again under lock. It checks file identity, names, mount IDs, Git classification and index changes. Stop all writers before applying: these checks aren't locks. Completed requests can remain shared after interruption. A repeated pass skips shared units.
 
 To reproduce, run the [pair benchmark](#cargo-hard-link-pairs) through the `combined-links.txt` measurement. Keep `root`, `targets` and the measurements. The reference run used [c89e355](https://github.com/hffmnnj/bloodtrees/tree/c89e35522306781a739f2785ed79d96a4e6ec788) for the two earlier passes. A current build can run all three.
 
@@ -588,6 +588,36 @@ To reproduce, run the [pair benchmark](#cargo-hard-link-pairs) through the `comb
 python3 -B bench/pack_links.py ./bloodtrees --segments --apply "$root" || exit 1
 sudo compsize -xb "${targets[@]}" > "$root/combined-segments.txt"
 python3 -B bench/pack_links.py --segments --report "$root" > local-segments.json
+```
+
+### Shifted archive sections
+
+[Raw measurements](shifted.json) · [Archive generator and checks](shifted.py) · [Shifted range tests](../tests/segment_shift.py)
+
+Adding an entry near the beginning of an archive can move every subsequent file. `compact --segments --shifted` looks for identical 128 KiB units at different aligned positions in **distinct files**. It checks both offsets and asks Btrfs to compare the bytes again. The flag includes ordinary same-offset matches, so you can run it directly after compression.
+
+| Four tar archives, one per checkout | Stored bytes | MiB |
+| --- | ---: | ---: |
+| Original | 76,836,864 | 73.28 |
+| `--zstd` | 12,017,664 | 11.46 |
+| `--segments` | 11,034,624 | 10.52 |
+| `--segments --shifted` | **3,170,304** | **3.02** |
+
+The last pass shared **48 MiB of logical content** and saved **7.50 MiB of stored file data** (71.3% of what remained). It took 94 ms to apply in this run. Each preview matched the applied counts, wrote zero output blocks and found nothing more on repeat. The harness checked the Git index, status, archive hashes, file identities, link counts, modes and timestamps.
+
+This is a deliberately favorable test of alignment, not a typical build forecast. Each uncompressed tar has a 2 MiB common prefix, one to four unique 128 KiB members and the same 16 MiB body. Each member includes its 512-byte header. The final pass matched 384 moved units after the aligned pass matched 48. A one-byte insertion would break that alignment. The filesystem compresses the archives, not the tar writer.
+
+Run as a normal user on Linux Btrfs. Only the read-only `compsize` measurements need elevated access. Each invocation covers all four files together so that shared extents count once.
+
+```bash
+root=$(python3 -B bench/shifted.py ./bloodtrees --parent /path/on/btrfs) || exit 1
+files=("$root"/{one,two,three,four}/build/package.tar)
+sudo compsize -xb "${files[@]}" > "$root/original.txt" || exit 1
+for stage in compressed aligned shifted; do
+  python3 -B bench/shifted.py ./bloodtrees --apply "$root" --stage "$stage" || exit 1
+  sudo compsize -xb "${files[@]}" > "$root/$stage.txt" || exit 1
+done
+python3 -B bench/shifted.py --report "$root" > local-shifted.json
 ```
 
 ### Smaller build outputs
