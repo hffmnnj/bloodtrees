@@ -258,6 +258,29 @@ python3 -B bench/stream.py ./bloodtrees --parent /path/on/btrfs \
   --baseline "$prior/bloodtrees" --rotations --retire > local-rotations.json
 ```
 
+### Native Git and rotated assets
+
+[72 checkouts](native.json) · [Harness](stream.py) · [Hook and identity tests](../tests/native_rotation.py)
+
+`btree wt add` runs your Git. After a successful checkout it can look for another name for the same blob in the source index. For the full rotation, Git wrote 32 MiB in all three cases. The difference is how much file data stayed private.
+
+| Detached checkout | Git ready | Previous `wt` ready | New `wt` ready | Private data, Git / previous / new |
+| --- | ---: | ---: | ---: | ---: |
+| 32 × 1 MiB, full rotation | 240.47 ms | 487.15 ms | 454.50 ms | 32 MiB / 32 MiB / **0 B** |
+| 32 × 1 MiB, one missing | 237.90 ms | 265.20 ms | 270.78 ms | 32 MiB / 32 MiB / **1 MiB** |
+| 128 × 64 KiB, full rotation | 75.69 ms | 90.90 ms | 94.11 ms | 8 MiB / 8 MiB / **0 B** |
+| 128 × 64 KiB, unchanged | 75.51 ms | 92.60 ms | 92.22 ms | 8 MiB / 0 B / **0 B** |
+
+Stock Git 2.55.0 won all four timings. The two wrappers split the timing wins against each other. Ready includes creation and first status, with a fresh process per command and all six orders per layout. The [previous build](https://github.com/hffmnnj/bloodtrees/tree/30da03abaf3f550370bbe6400b8836a7b09d4c42) only compared identical paths. We measured exclusive non-inline working data in every checkout, verified source and destination bytes, registrations, distinct inodes and detached revisions, then removed only the verified disposable worktrees. The output-block medians were identical across tools in each row. **This saves retained space, not the initial write or peak allocation.**
+
+In a separate test a Git hook edited one 4 KiB block and the donor had a different 4 KiB edit. The wrapper preserved the hook's output and left just those 8 KiB private in a 2 MiB checkout. A failing hook left all 2 MiB private. The wrapper also skips storage work for ambiguous registrations or inherited Git context such as `GIT_INDEX_FILE`. Every remap requires the original destination inode and a kernel byte comparison.
+
+```sh
+# Build 30da03a separately as in "Switching sparse cones".
+python3 -B bench/stream.py ./bloodtrees --parent /path/on/btrfs \
+  --baseline "$prior/bloodtrees" --native --retire > local-native.json
+```
+
 ### More than one changed file
 
 | Files changed | btree create / ready | Previous | Stock Git | Private data, btree / Git |
@@ -330,6 +353,25 @@ btree space --under /var/tmp --include-ignored --json > estimate.json
 ```
 
 The version 1 JSON object reports `complete`, `matched_bytes`, `worktrees` (the selected count), `scopes` and `repositories`. Each repository includes its primary and an array of worktrees. Each worktree includes a path, matched bytes and scope results. Each scope reports `name`, `matched_bytes`, `candidates` and `unavailable`. `error` on a repository or worktree explains a skipped scan. Check **both** the exit code and `complete` before using the totals. Bad arguments can fail before producing JSON.
+
+### Previewing one linked checkout
+
+[36 previews](preview.json) · [Harness](linked.py)
+
+Plain `btree compact` lists how many tracked files it could compare with the primary. It now checks paths in groups of 512 and reuses parent directory handles. To estimate **bytes** that are still private, use `btree space` instead.
+
+| Tracked paths | Candidates | Previous preview | New preview | Peak KiB, previous → new |
+| --- | ---: | ---: | ---: | ---: |
+| 3,105, clustered | 3,072 | 81.03 ms | **16.45 ms** | 5,210 → 5,246 |
+| 2,081, scattered | 2,048 | 57.19 ms | **19.06 ms** | 5,234 → 5,204 |
+| 4,129, mixed sizes | 512 | 62.30 ms | **19.69 ms** | 5,318 → 5,502 |
+
+Medians of six fresh processes per binary on the same [packed layouts](#packed-repositories), alternating the order against [30da03a](https://github.com/hffmnnj/bloodtrees/tree/30da03abaf3f550370bbe6400b8836a7b09d4c42). The primary and linked checkout were at the same revision. All previews reported the expected candidate count and zero output blocks. The harness checked file bytes, identity, modes, modification and change times, both indexes, status and worktree registration. Peak is the largest single-process RSS, not a sum.
+
+```sh
+python3 -B bench/linked.py ./bloodtrees --parent /path/on/btrfs \
+  --baseline "$prior/bloodtrees" --preview > local-preview.json
+```
 
 ### Sparse inventories
 

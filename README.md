@@ -201,6 +201,8 @@ This won't overwrite a local skill or replace Git. To make it the default, add â
 
 `btree worktree` and `btree wt` are a 1:1 wrapper over native Git worktrees: they forward the original arguments, streams and exit code to your installed Git. `btree git` accepts the full Git command line, including `-C` and `-c`. Set `BLOODTREES_MODE=worktree` to use `btree` itself in place of `git worktree`.
 
+On Linux, `wt add` lets Git finish the checkout and hooks before sharing matching blocks. It needs room for the full checkout first. In [72 tests with numbered assets](bench/README.md#native-git-and-rotated-assets), rotating 32 MiB of files left **0 B of private file data**. Stock Git was faster. Choose `add --linked` to share from the start.
+
 **Running several agents?** `btree add --linked` and linked conversions coordinate registration across sibling checkouts. The file checkout work still runs in parallel. Native Git and `btree wt` don't participate in this lock. Avoid mixing the two registration paths at the same time.
 
 <details>
@@ -265,7 +267,7 @@ Sparse or conflicted source indexes, active Git operations, submodules, intent-t
 
 </details>
 
-**Only one worktree?** On supported Linux filesystems, run `btree compact` in the linked checkout to preview, then `btree compact --apply`. Use `--against PATH` to choose another source. Unlike [pool mode](#pool-existing-worktrees), this command reports candidate pairs and can count bytes already shared.
+**Only one worktree?** On supported Linux filesystems, run `btree compact` in the linked checkout to [preview candidate pairs](bench/README.md#previewing-one-linked-checkout), then `btree compact --apply`. With different revisions it also looks for moved files in the primary checkout. `--against PATH` chooses a different directory and only compares matching names. Unlike [pool mode](#pool-existing-worktrees), this command can count bytes already shared.
 
 ## Estimate savings
 

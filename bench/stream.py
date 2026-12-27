@@ -176,7 +176,7 @@ def repositories(root, cases, readers):
         yield f"{tag}-packed", packed, dict(info, delta_blobs=deltas), expected, current
 
 
-def benchmark(binary, parent, baseline, layout=False, readers=False, retire=False, rotate=False):
+def benchmark(binary, parent, baseline, layout=False, readers=False, retire=False, rotate=False, native=False):
     require(run(parent, "stat", "-f", "-c", "%T", ".") == "btrfs", "choose a Btrfs --parent")
     root = Path(tempfile.mkdtemp(prefix="bloodtrees-stream-", dir=parent))
     print(f"Retained fixture: {root}", file=sys.stderr)
@@ -188,7 +188,12 @@ def benchmark(binary, parent, baseline, layout=False, readers=False, retire=Fals
     if baseline:
         commands["previous"] = [baseline, "add", "--linked"]
     samples, fixtures, medians = [], {}, {}
-    if rotate:
+    if native:
+        commands["btree"] = [binary, "wt", "add", "--detach"]
+        if baseline:
+            commands["previous"] = [baseline, "wt", "add", "--detach"]
+        cases = dict(rotations())
+    elif rotate:
         commands.pop("git")
         commands["git-4"] = ["git", "-c", "checkout.workers=4", "-c", "checkout.thresholdForParallelism=16",
                              "worktree", "add", "--detach"]
@@ -210,8 +215,8 @@ def benchmark(binary, parent, baseline, layout=False, readers=False, retire=Fals
             for tool in order:
                 dest = root / f"{tag}-{i}-{tool}"
                 values = measure(meter, commands[tool], src, dest, info, expected, current, seen)
-                if rotate and tool != "previous":
-                    private = info["target_bytes"] if tool == "git-4" else (1 << 20 if tag == "advance" else 0)
+                if (rotate or native) and tool != "previous":
+                    private = info["target_bytes"] if tool in ("git", "git-4") else (1 << 20 if tag == "advance" else 0)
                     require(values[-1] == private, f"{tag} {tool}: expected {private} private bytes, got {values[-1]}")
                 for path, st in stamps.items():
                     after = path.stat()
@@ -232,6 +237,7 @@ def benchmark(binary, parent, baseline, layout=False, readers=False, retire=Fals
             medians[tag][tool] = {COLUMNS[k]: round(statistics.median(r[k] for r in rows), 4)
                                   for k in range(3, len(COLUMNS))}
     return dict(host=platform.platform(), filesystem="btrfs", git=run(root, "git", "--version"),
+                arguments={key: [*cmd[1:], "PATH", "REV"] for key, cmd in commands.items()},
                 binary_sha256=digest(binary.read_bytes()).hex(),
                 baseline_sha256=digest(baseline.read_bytes()).hex() if baseline else None,
                 fixtures=fixtures, columns=COLUMNS, medians=medians, samples=samples)
@@ -246,11 +252,12 @@ if __name__ == "__main__":
     cases.add_argument("--layout", action="store_true", help="shifted, zeroed and unrelated data")
     cases.add_argument("--readers", action="store_true", help="many changed files, loose and packed")
     cases.add_argument("--rotations", action="store_true", help="occupied asset names and unchanged control vs four-worker Git")
+    cases.add_argument("--native", action="store_true", help="same assets via wt add and stock git worktree add")
     cli.add_argument("--retire", action="store_true", help="retire verified disposable worktrees after measuring")
     args = cli.parse_args()
     baseline = args.baseline.resolve(strict=True) if args.baseline else None
     result = benchmark(args.binary.resolve(strict=True), args.parent.resolve(strict=True), baseline,
-                       args.layout, args.readers, args.retire, args.rotations)
+                       args.layout, args.readers, args.retire, args.rotations, args.native)
     samples = result.pop("samples")
     print(json.dumps(result, indent=2).removesuffix("\n}") + ',\n  "samples": [')
     print(",\n".join("    " + json.dumps(row) for row in samples))

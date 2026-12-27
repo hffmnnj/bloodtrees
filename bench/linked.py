@@ -118,7 +118,42 @@ def run_case(root, kind, binaries):
     return dict(revision=rev, paths=len(wanted), exclusive_bytes=storage, medians=medians, samples=samples)
 
 
-def benchmark(parent, binaries, packed=False):
+def preview_case(root, kind, binaries):
+    src, rev, expected, _ = fixture(root / kind, kind)
+    dest = root / f"{kind}-linked"
+    run(src, "git", "worktree", "add", "--detach", "-q", dest, rev)
+    candidates = sum((dest / p).stat().st_size >= 4096 for p in expected)
+
+    def snapshot():
+        state = [run(src, "git", "worktree", "list", "--porcelain", "-z")]
+        for tree in (src, dest):
+            verify(tree, rev, expected)
+            admin = Path(run(tree, "git", "rev-parse", "--absolute-git-dir"))
+            state.append(digest((admin / "index").read_bytes()))
+            for name in expected:
+                s = (tree / name).stat()
+                state.append((s.st_dev, s.st_ino, s.st_mode, s.st_mtime_ns, s.st_ctime_ns))
+        return state
+
+    before = snapshot()
+    samples = []
+    for i, order in enumerate(itertools.islice(itertools.cycle(itertools.permutations(binaries)), 6), 1):
+        for name in order:
+            text, timing = run(dest, root / "meter", binaries[name], "compact").rsplit("\n", 1)
+            require(text.startswith(f"{candidates} candidate files against {src}\nPreview only."), text)
+            ms, rss, blocks = json.loads(timing)
+            require(blocks == 0, "unexpected output blocks during preview")
+            samples.append([i, name, ms, rss, blocks])
+    require(snapshot() == before, "preview changed files or Git state")
+    medians = {t: {k: round(statistics.median(r[j] for r in samples if r[1] == t), 3)
+                   for j, k in enumerate(PREVIEW, 2)} for t in binaries}
+    return dict(revision=rev, paths=len(expected), candidates=candidates, medians=medians, samples=samples)
+
+
+PREVIEW = ["preview_ms", "maxrss_kib", "oublock"]
+
+
+def benchmark(parent, binaries, packed=False, preview=False):
     require(os.geteuid() and run(parent, "stat", "-f", "-c", "%T", ".") == "btrfs", "use non-root Btrfs")
     root = Path(tempfile.mkdtemp(prefix="bloodtrees-linked-", dir=parent))
     print("Retained sources:", root, file=sys.stderr)
@@ -126,14 +161,17 @@ def benchmark(parent, binaries, packed=False):
     run(root, *shlex.split(os.environ.get("CC", "cc")), "-O2", "-Wall", "-Wextra", "-Werror",
         Path(__file__).resolve().with_name("meter.c"), "-o", root / "meter")
     cases = {}
-    kinds = PACKED if packed else ("clean", "dirty", "patch", "deep", "branch", "inline", "many", "large")
+    kinds = PACKED if packed or preview else ("clean", "dirty", "patch", "deep", "branch", "inline", "many", "large")
+    if preview:
+        ENV.update(GIT_OPTIONAL_LOCKS="0")
+    time_field = "preview_ms" if preview else "ready_ms"
     for kind in kinds:
-        cases[kind] = run_case(root, kind, binaries)
-        print(kind, {t: (v["ready_ms"], v["maxrss_kib"]) for t, v in cases[kind]["medians"].items()},
+        cases[kind] = (preview_case if preview else run_case)(root, kind, binaries)
+        print(kind, {t: (v[time_field], v["maxrss_kib"]) for t, v in cases[kind]["medians"].items()},
               file=sys.stderr, flush=True)
     return dict(host=platform.platform(), git=run(root, "git", "--version"),
                 binaries={k: digest(v.read_bytes()).hex() for k, v in binaries.items()},
-                columns=["round", "tool", *FIELDS], cases=cases)
+                columns=["round", "tool", *(PREVIEW if preview else FIELDS)], cases=cases)
 
 
 if __name__ == "__main__":
@@ -141,8 +179,10 @@ if __name__ == "__main__":
     parser.add_argument("binary", type=Path)
     parser.add_argument("--baseline", type=Path, required=True)
     parser.add_argument("--parent", type=Path, required=True)
-    parser.add_argument("--packed", action="store_true", help="test packed repositories with three asset layouts")
+    cases = parser.add_mutually_exclusive_group()
+    cases.add_argument("--packed", action="store_true", help="test packed repositories with three asset layouts")
+    cases.add_argument("--preview", action="store_true", help="compare compact previews in linked packed checkouts")
     args = parser.parse_args()
     binaries = {"previous": args.baseline.resolve(strict=True), "btree": args.binary.resolve(strict=True)}
     require(not binaries["previous"].samefile(binaries["btree"]), "supply a different baseline")
-    print(json.dumps(benchmark(args.parent.resolve(strict=True), binaries, args.packed), indent=2))
+    print(json.dumps(benchmark(args.parent.resolve(strict=True), binaries, args.packed, args.preview), indent=2))
