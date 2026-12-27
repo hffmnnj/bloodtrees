@@ -19,8 +19,8 @@ from pack_peers import require_shared, shared_bytes  # noqa: E402
 from space_zstd import assembled, compact_preview, must_json  # noqa: E402
 
 
-def apply(binary, cwd, trees):
-    doc = must_json(binary, cwd, "compact", "--zstd", *trees, "--json", "--apply")
+def apply(binary, cwd, trees, *options):
+    doc = must_json(binary, cwd, "compact", "--zstd", *trees, *options, "--json", "--apply")
     require(doc["version"] == 1 and doc["complete"] and doc["apply"] and not doc["unavailable"], doc)
     return doc
 
@@ -73,26 +73,28 @@ def rolling_batch(binary, root, primary):
     require(counts(apply(binary, primary, trees)) == (17, 0, 0, 0, 0), "second pass was not empty")
 
 
-def late_add(binary, root, primary, recipient, donor, last):
+def late_add(binary, root, primary, recipient, donor, last, *, dependencies=False):
+    scope = "node_modules" if dependencies else "target"
+    flags = ["--dependencies"] if dependencies else []
     # Stage a file after its tree was scanned, as Git starts listing the last tree.
     wrapper = put(root, "bin/git", b"""#!/bin/sh
 set -eu
 case " $* " in
   *" ls-files "*) if test "$PWD" = "$LAST"; then
     if test -z "${SECOND:-}"; then
-      "$REAL" -C "$CHANGED" add -f -- target/late.ignored
+      "$REAL" -C "$CHANGED" add -f -- "$SCOPE/late.ignored"
     elif ! mkdir "$SECOND" 2>/dev/null; then
-      "$REAL" -C "$CHANGED" add -f -- target/older.ignored
+      "$REAL" -C "$CHANGED" add -f -- "$SCOPE/older.ignored"
     fi
   fi ;;
 esac
 exec "$REAL" "$@"
 """, 0o755)
-    rel = "target/late.ignored"
+    rel = f"{scope}/late.ignored"
     data = packed("late", 2 * MIN)
     src = put(donor, rel, data)
     extent_check(src, len(data))
-    require(apply(binary, primary, [donor])["files"] == 1, "donor setup")
+    require(apply(binary, primary, [donor], *flags)["files"] == 1, "donor setup")
     dst = put(recipient, rel, data)
     extent_check(dst, len(data))
     later = root / "later"
@@ -103,10 +105,10 @@ exec "$REAL" "$@"
     # Staging a later, unrelated destination must stop the earlier remap
     # as well. Once staged, omit it in the donor and recipient cases.
     for tree in (later, donor, recipient):
-        env = dict(ENV, REAL=shutil.which("git"), LAST=str(last), CHANGED=str(tree),
+        env = dict(ENV, REAL=shutil.which("git"), LAST=str(last), CHANGED=str(tree), SCOPE=scope,
                    PATH=f"{wrapper.parent}:{ENV['PATH']}")
         paths = [recipient, donor, later, last] if tree == later else [recipient, donor, last]
-        result = subprocess.run([binary, "compact", "--zstd", *paths, "--apply", "--json"],
+        result = subprocess.run([binary, "compact", "--zstd", *flags, *paths, "--apply", "--json"],
                                 cwd=primary, env=env, text=True, capture_output=True, timeout=60)
         require(run(tree, "git", "ls-files", "--", rel) == rel, "handoff not reached")
         doc = json.loads(result.stdout)
@@ -116,17 +118,17 @@ exec "$REAL" "$@"
 
     # The donor already passed its own second listing when another tree
     # stages it. Catch that change before even the unrelated first write.
-    rel = "target/older.ignored"
+    rel = f"{scope}/older.ignored"
     src = put(donor, rel, data)
     extent_check(src, len(data))
-    require(apply(binary, primary, [donor])["files"] == 1, "old donor setup")
+    require(apply(binary, primary, [donor], *flags)["files"] == 1, "old donor setup")
     paths = [src, put(later, rel, packed("other", MIN)), put(recipient, rel, data)]
     before = [fiemap(p) for p in paths]
-    plan = compact_preview(binary, primary, [donor, later, recipient])
+    plan = compact_preview(binary, primary, [donor, later, recipient], *flags)
     require(plan["files"] == 2 and plan["reused_files"] == 1, plan)
     env = dict(ENV, REAL=shutil.which("git"), LAST=str(recipient), SECOND=str(root / "first-listing"),
-               CHANGED=str(donor), PATH=f"{wrapper.parent}:{ENV['PATH']}")
-    result = subprocess.run([binary, "compact", "--zstd", donor, later, recipient, "--apply", "--json"],
+               CHANGED=str(donor), SCOPE=scope, PATH=f"{wrapper.parent}:{ENV['PATH']}")
+    result = subprocess.run([binary, "compact", "--zstd", *flags, donor, later, recipient, "--apply", "--json"],
                             cwd=primary, env=env, text=True, capture_output=True, timeout=60)
     require(run(donor, "git", "ls-files", "--", rel) == rel, "second-listing handoff not reached")
     doc = json.loads(result.stdout)

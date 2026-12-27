@@ -64,8 +64,8 @@ def must_json(binary, cwd, *args):
     return json.loads(result.stdout)
 
 
-def compact_preview(binary, primary, trees):
-    doc = json.loads(run(primary, binary, "compact", "--zstd", *map(str, trees), "--json"))
+def compact_preview(binary, primary, trees, *options):
+    doc = json.loads(run(primary, binary, "compact", "--zstd", *map(str, trees), *options, "--json"))
     require(doc["apply"] is False and doc["complete"] is True and doc["unavailable"] == 0, f"preview: {doc!r}")
     require([r["path"] for r in doc["worktrees"]] == [str(t) for t in trees], "preview rows")
     return doc
@@ -135,12 +135,23 @@ def checks(binary, scratch):
         must_json(binary, scratch, "space", "--from-primary", "--zstd", *repo_args, "--include-ignored", "--json"),
         pool_fp, assembled(previews))
     require(fp_scopes["node_modules"] > scopes["node_modules"], "primary donor did not feed the pool")
+    deps = assembled([compact_preview(binary, p, ts, "--dependencies") for p, ts in repos])
+    require(deps["files"] == 8 and deps["reused_files"] == 4, deps)
+    for flags, expected_pool in (([], pool), (["--from-primary"], pool_fp)):
+        full = must_json(binary, scratch, "space", "--dependencies", "--include-ignored", "--zstd",
+                         *repo_args, *flags, "--json")
+        require(full["version"] == 2 and full["complete"] and full["pool"] == expected_pool, full)
+        require(full["compression"] == assembled(previews) and full["dependency_compression"] == deps, full)
+        expected = scopes["tracked"] + deps["estimated_savings_bytes"] + doc["compression"]["estimated_savings_bytes"]
+        require(full["estimated_savings_bytes"] == expected, "counted pooled dependencies twice")
     # --under selects one tree: its unselected duplicate cannot be reused.
     under_pool = must_json(binary, scratch, "space", "--include-ignored", *repo_args, "--under", str(a2), "--json")
     verify_outer(
         must_json(binary, scratch, "space", "--include-ignored", "--under", str(a2), "--zstd", *repo_args, "--json"),
         under_pool, assembled([compact_preview(binary, p2, (a2,))]))
     refused = [
+        ("space", "--include-ignored", "--dependencies", "--json"),
+        ("space", "--include-ignored", "--zstd", "--dependencies", "--dependencies"),
         ("space", "--zstd", "--json"),
         ("space", "--zstd"),
         ("space", "--include-ignored", "--zstd", "--apply", "--json"),
@@ -159,6 +170,8 @@ def checks(binary, scratch):
     amount = previews[1]["estimated_savings_bytes"] + pool_bytes
     require("Sharing only" in text and "Combined estimate:" in text and f"({amount} bytes)" in text, text)
     require(all(f"from 3 build files  {tree}" in text for tree in (a1, b1)), text)
+    expanded = run(p1, binary, *args, "--dependencies")
+    require("Dependencies:" in expanded and "Build outputs:" in expanded, expanded)
     # Keep a stale registration alongside a readable tree. A missing directory
     # must not look like a successful zero or hide the other tree's result.
     parked = scratch / "parked"
@@ -172,6 +185,11 @@ def checks(binary, scratch):
         require(good == previews[1]["worktrees"][0], good)
         require(missing["path"] == str(b1) and missing["unavailable"] == 1 and missing["error"], missing)
         require(partial["estimated_savings_bytes"] == good["estimated_savings_bytes"] + 4 * MIN, partial)
+        result = proc(binary, p1, *args, "--json", "--dependencies")
+        require(result.returncode == 1, result)
+        partial = json.loads(result.stdout)
+        require(not partial["complete"] and not partial["dependency_compression"]["complete"], partial)
+        require(partial["dependency_compression"]["worktrees"][1] == missing, partial)
     finally:
         parked.rename(b1)
     require(snapshot(scratch, trees, (p1, p2)) == before, "partial report changed files")

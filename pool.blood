@@ -93,19 +93,28 @@ priv struct InstalledFile {
     size: u64
 }
 
+@derive(Copy, Eq, Hash)
+priv struct FileSize { dev: u64, size: u64 }
+
+@derive(Copy, Eq, Hash)
+priv struct Region { group: FileSize, key: u64 }
+
+@derive(Eq, Hash)
+priv struct Leaf { group: FileSize, name: str }
+
 priv struct Versions {
-    by_contents: Map<str, str> = Map.new()
+    by_contents: Map<Region, str> = Map.new()
     // A shared file has no private allocation to reclaim. Keep one donor
     // per simple mapping. Primary donors can wait for a size match too.
-    shared: Set<str> = Set.new()
-    waiting: Map<str, Vec<InstalledFile>> = Map.new()
+    shared: Set<Region> = Set.new()
+    waiting: Map<FileSize, Vec<InstalledFile>> = Map.new()
     probe: bool = true
     from_primary: bool = false
-    primary_names: Map<str, str> = Map.new()
-    by_name: Map<str, str> = Map.new()
+    primary_names: Map<Leaf, str> = Map.new()
+    by_name: Map<Leaf, str> = Map.new()
     variants: Map<str, str> = Map.new()
-    pending: Map<str, InstalledFile> = Map.new()
-    repeated: Set<str> = Set.new()
+    pending: Map<FileSize, InstalledFile> = Map.new()
+    repeated: Set<FileSize> = Set.new()
 }
 
 // Negative hints: -1 failed, -2 fully shared (zero address if fragmented).
@@ -122,20 +131,20 @@ priv fn content_hint(file: InstalledFile, probe: bool) -> (i64, u64) needs { Ext
 // Deferred files can become read-only sources, never remap destinations.
 // In particular, don't put a primary file in pending: a second file of
 // that size would then promote both of them to a comparison batch.
-priv fn defer_donor(size: str, file: InstalledFile, mut sources: Versions) {
+priv fn defer_donor(size: FileSize, file: InstalledFile, mut sources: Versions) {
     let pending: Vec<InstalledFile> = sources.waiting.remove(size) ?? []
     pending.push(file.clone())
-    let _ = sources.waiting.insert(size.clone(), move pending)
+    let _ = sources.waiting.insert(size, move pending)
 }
 
-priv fn load_donors(size: str, mut sources: Versions, mut result: Sharing)
+priv fn load_donors(size: FileSize, mut sources: Versions, mut result: Sharing)
     needs { Extents, std.tasks.Tasks } {
     let .Some(files) = sources.waiting.remove(size) else { return }
     let hints = std.tasks.for_n_bounded(files.len(), 4, |i: u64| -> i64 { content_hint(files[i], false).0 })
     for i in 0..files.len() {
         let hint = hints[i]
         if hint < 0 { result.candidates += 1; result.unavailable += 1; continue }
-        let key = "$size:$hint"
+        let key = Region { group: size, key: hint.to_u64() }
         if !sources.by_contents.contains(key) {
             let _ = sources.by_contents.insert(key, files[i].path.clone())
         }
@@ -157,29 +166,29 @@ priv fn version_batch(batch: Vec<InstalledFile>, mut sources: Versions, apply: b
         let file = batch[i]
         let (hint, physical) = hints[i]
         if hint == -1 { result.candidates += 1; result.unavailable += 1; continue }
-        let leaf = std.path.file_name(file.path) ?? ""
-        let size = "${file.dev}:${file.size}"
-        let name = "$size:$leaf"
-        let original = sources.by_name.get(name) ?? ""
+        let size = FileSize { dev: file.dev, size: file.size }
+        let name = Leaf { group: size, name: std.path.file_name(file.path) ?? "" }
         if hint == -2 {
             sources.probe = true
-            let known = physical != 0 && !sources.shared.insert("$size:$physical")
-            if known || !original.is_empty() { result.candidates += 1 }
-            if original.is_empty() { let _ = sources.by_name.insert(name, file.path.clone()) }
+            let known = physical != 0 && !sources.shared.insert(Region { group: size, key: physical })
+            let seen = sources.by_name.contains(name)
+            if known || seen { result.candidates += 1 }
+            if !seen { let _ = sources.by_name.insert(name, file.path.clone()) }
             if !known { defer_donor(size, file, mut sources) }
             continue
         }
-        let key = "$size:$hint"
+        let key = Region { group: size, key: hint.to_u64() }
         if !sources.by_contents.contains(key) { load_donors(size, mut sources, mut result) }
         let exact = sources.by_contents.get(key) ?? ""
         if !exact.is_empty() {
             matches.push(PoolFile { primary: exact.clone(), peer: "", dest: file.path.clone(),
                                     dev: file.dev, inode: file.inode })
-            if original.is_empty() { let _ = sources.by_name.insert(name, exact) }
+            if !sources.by_name.contains(name) { let _ = sources.by_name.insert(name, exact) }
             continue
         }
         // The primary and a sibling can cover different parts of a new
         // version. Compare both in one pass, then offer it as a donor.
+        let original = sources.by_name.get(name) ?? ""
         let base = if sources.from_primary { sources.primary_names.get(name) ?? "" } else { "" }
         if base == original { base = "" }
         let first = original.is_empty()
@@ -242,51 +251,83 @@ priv fn in_scope(name: str, scope: str) -> bool {
 // Git can print millions of paths. Drop ineligible files as the listing
 // arrives, but don't use any donor or modify a file until Git succeeds.
 priv fn pool_paths(path: str, scopes: Vec<str>) -> Vec<Vec<InstalledFile>>
-    needs { std.sys.Process, std.sys.Fs } fails { Problem, std.sys.IoError } {
+    needs { std.sys.Process, Extents } fails { Problem, std.sys.IoError } {
     let pairs = PackPairs {}
     pool_entries(path, scopes, 2048, mut pairs)?
 }
 
+priv struct Listing {
+    groups: Vec<Vec<InstalledFile>> = []
+    retained: u64 = 0
+}
+
+// Borrow a packet of complete records. Validate all paths, even when
+// most are too small to retain. Only selected files need owned strings.
+priv fn collect_listing(path: str, names: str, scopes: Vec<str>, minimum: u64, mut pairs: PackPairs, mut listing: Listing)
+    needs { Extents } fails { Problem } {
+    let offsets: [u64; 513] = [0; 513]
+    let stats: [u64; 2048] = [0; 2048]
+    let at: u64 = 0
+    while at < names.len() {
+        let count: u64 = 0
+        offsets[0] = at
+        while count < 512 && at < names.len() {
+            let end = std.bytes.find_byte(names, at, names.len(), 0)
+            if end == at || end - at > 65536 || end == names.len() {
+                fail Problem { message: "invalid git ls-files record" }
+            }
+            let valid = path.len() + end - at + 1 < 4096 && relative_name(names[at..end])
+            stats[4 * count] = if valid { 1 } else { 0 }
+            count += 1
+            at = end + 1
+            offsets[count] = at
+        }
+        provide { std.mem.Arena } {
+            let root = std.ffi.CStr.from_str(path) catch { std.Malformed { .. } => fail Problem { message: "invalid worktree path" } }
+            if Extents.ignored_stats(root, names[offsets[0]..at], mut stats[0..4 * count]) != 1 {
+                fail Problem { message: "cannot inspect ignored entries in $path" }
+            }
+        }
+        for i in 0..count {
+            let size = stats[4 * i]
+            let inode = stats[4 * i + 2]
+            let links = stats[4 * i + 3]
+            if size < minimum || inode == 0 { continue }
+            let pair = pairs.enabled && links == 2 && pack_size(size, pairs.minimum)
+            if !pair && links != 1 { continue }
+            let name = names[offsets[i]..offsets[i + 1] - 1]
+            for scope in 0..scopes.len() {
+                if !in_scope(name, scopes[scope]) { continue }
+                if pair && scopes[scope] == "node_modules" { break }
+                listing.retained += name.len() + 1
+                if listing.retained > 134217728 { fail Problem { message: "eligible ignored paths exceeded 128 MiB" } }
+                let file = InstalledFile { path: name.clone(), dev: stats[4 * i + 1], inode, size }
+                if pair { collect_pair(path, scope, file, mut pairs)? }
+                else { listing.groups[scope].push(move file) }
+                break
+            }
+        }
+    }
+}
+
 priv fn pool_entries(path: str, scopes: Vec<str>, minimum: u64, mut pairs: PackPairs) -> Vec<Vec<InstalledFile>>
-    needs { std.sys.Process, std.sys.Fs } fails { Problem, std.sys.IoError } {
+    needs { std.sys.Process, Extents } fails { Problem, std.sys.IoError } {
     let args: Vec<str> = ["--no-optional-locks", "-c", "core.fsmonitor=false", "ls-files",
                           "-z", "--others", "--ignored", "--exclude-standard", "--"]
-    let groups: Vec<Vec<InstalledFile>> = []
-    for scope in scopes { args.push(":(glob)**/$scope/**"); groups.push([]) }
+    let listing = Listing {}
+    for scope in scopes { args.push(":(glob)**/$scope/**"); listing.groups.push([]) }
     let child = git_reader(path, args)?
     {
         errdefer child.abort()
         let buf = std.bytes.Bytes.with_capacity(65536)
-        let retained: u64 = 0
         while child.read_some(mut buf)? > 0 {
-            let start: u64 = 0
-            while start < buf.len() {
-                let end = std.bytes.find_byte(buf.view_of(), start, buf.len(), 0)
-                if end == buf.len() { break }
-                if end == start || end - start > 65536 { fail Problem { message: "invalid git ls-files record" } }
-                let name = std.text.from_utf8_slice(buf.view_range(start, end)) catch {
+            if std.bytes.rfind_byte(buf.view_of(), 0) is .Some(last) {
+                let packet = std.text.from_utf8_slice(buf.view_range(0, last + 1)) catch {
                     std.Malformed { .. } => fail Problem { message: "expected UTF-8 paths from git ls-files" }
                 }
-                start = end + 1
-                if !relative_name(name) { continue }
-                for i in 0..scopes.len() {
-                    if !in_scope(name, scopes[i]) { continue }
-                    let dest = std.path.join(path, name)
-                    let st = std.sys.Fs.stat(dest) catch { std.sys.IoError { .. } => break }
-                    let pair = pairs.enabled && st.nlink == 2 && scopes[i] != "node_modules" && pack_size(st.len, pairs.minimum)
-                    if st.kind == .File && st.len >= minimum && (st.nlink == 1 || pair) && st.inode != 0 {
-                        // Keep the capture limit for retained records, not
-                        // for names already discarded from the stream.
-                        retained += name.len() + 1
-                        if retained > 134217728 { fail Problem { message: "eligible ignored paths exceeded 128 MiB" } }
-                        let file = InstalledFile { path: name.clone(), dev: st.dev, inode: st.inode, size: st.len }
-                        if pair { collect_pair(path, i, file, mut pairs)? }
-                        else { groups[i].push(move file) }
-                    }
-                    break
-                }
+                collect_listing(path, packet, scopes, minimum, mut pairs, mut listing)?
+                buf.consume(last + 1)
             }
-            buf.consume(start)
             if buf.len() > 65536 { fail Problem { message: "oversized git ls-files record" } }
         }
         if !buf.is_empty() { fail Problem { message: "incomplete git ls-files record" } }
@@ -298,7 +339,7 @@ priv fn pool_entries(path: str, scopes: Vec<str>, minimum: u64, mut pairs: PackP
         .Signal(number) => fail Problem { message: "git ls-files stopped by signal $number" },
         .Unknown => fail Problem { message: "unknown git ls-files exit status" },
     }
-    groups
+    listing.groups
 }
 
 priv fn library_key(st: InstalledFile) -> str {
@@ -332,11 +373,10 @@ priv fn ignored_sources(base: str, rows: Vec<InstalledFile>, scope: str, mut sou
             let library = library_key(st)
             if !library.is_empty() { let _ = sources.variants.insert(library, file.path.clone()) }
         }
-        let size = "${st.dev}:${st.size}"
-        let leaf = std.path.file_name(st.path) ?? ""
-        let name = "$size:$leaf"
+        let size = FileSize { dev: st.dev, size: st.size }
+        let name = Leaf { group: size, name: std.path.file_name(st.path) ?? "" }
         if !sources.primary_names.contains(name) { let _ = sources.primary_names.insert(name, file.path.clone()) }
-        if st.size >= 262144 { let _ = sources.repeated.insert(size.clone()) }
+        if st.size >= 262144 { let _ = sources.repeated.insert(size) }
         defer_donor(size, file, mut sources)
     }
 }
@@ -362,7 +402,7 @@ priv fn pool_ignored(path: str, rows: Vec<InstalledFile>, scope: str, mut source
         // Defer large reads until a second candidate exists. The first
         // file is still the donor, even if it came from an earlier tree.
         if st.size >= 262144 {
-            let size = "${st.dev}:${st.size}"
+            let size = FileSize { dev: st.dev, size: st.size }
             if !sources.repeated.contains(size) {
                 let .Some(first) = sources.pending.remove(size) else {
                     // Only the first of a size has no equal-length donor.

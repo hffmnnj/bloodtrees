@@ -21,6 +21,7 @@ priv shareable extern service Extents {
     fn retire_output(state: std.ffi.CStr, name: std.ffi.CStr, guard: [u64], modified: i64, changed: i64, watch: i32) -> i64 = "bt_retire_output"
     fn descriptor_limit() -> i32 = "bt_descriptor_limit"
     fn source_lengths(dir: std.ffi.CStr, paths: [u8], mut sizes: [i64]) -> i32 = "bt_source_lengths"
+    fn ignored_stats(dir: std.ffi.CStr, paths: [u8], mut entries: [u64]) -> i32 = "bt_ignored_stats"
     fn volume(dir: std.ffi.CStr) -> i32 = "bt_volume"
     fn exact_count(dir: std.ffi.CStr, expected: i32) -> i32 = "bt_exact_count"
     fn publish(src: std.ffi.CStr, root: std.ffi.CStr, name: std.ffi.CStr, count: i32) -> i32 = "bt_publish"
@@ -57,9 +58,9 @@ bloodtrees (btree)   independent, space-efficient Git checkouts
   bloodtrees git <git arguments>
   bloodtrees compact [--against PATH] [--build] [--apply]
   bloodtrees compact --pool PATH [PATH...] [--dependencies|--artifacts[=build]] [--from-primary] [--apply]
-  bloodtrees compact --zstd PATH [PATH...] [--link-pairs] [--small-files] [--json] [--apply]
+  bloodtrees compact --zstd PATH [PATH...] [--link-pairs|--dependencies] [--small-files] [--json] [--apply]
   bloodtrees compact --segments PATH [PATH...] [--shifted] [--link-pairs] [--json] [--apply]
-  bloodtrees space [--repo PATH]... [--under PATH]... [--include-ignored [--from-primary] [--zstd [--link-pairs] [--small-files]]] [--json]
+  bloodtrees space [--repo PATH]... [--under PATH]... [--include-ignored [--from-primary] [--zstd [--link-pairs] [--small-files] [--dependencies]]] [--json]
   bloodtrees convert --to standalone NEW_PATH [--branch NAME|--detach] [--include-ignored] [--compact-index] [--apply]
   bloodtrees convert --to worktree NEW_PATH --repo PRIMARY
       [--branch NAME|--detach] [--include-ignored] [--compact-index] [--apply]
@@ -72,6 +73,7 @@ add --zstd compresses new writes in this checkout and its build directory (Linux
 add and convert accept --compact-index for Git index v4. With add --only it also requests a sparse index.
 space is a read-only estimate for registered worktrees on Linux Btrfs.
 compact --zstd compresses private ignored target/ and build/ files in named linked checkouts.
+Add --dependencies to compress ignored node_modules files instead. Hard links are excluded.
 compact --segments shares matching compressed 128 KiB regions in those outputs (Linux Btrfs).
 --shifted also checks compressed regions at different 128 KiB offsets in distinct files.
 --link-pairs also considers two hard links to one ignored file in the same checkout and build scope.

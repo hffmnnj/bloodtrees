@@ -367,12 +367,11 @@ int bt_zstd(const char *path, uint64_t dev, uint64_t inode, int enable) {
 #endif
 }
 
-// Read one batch of checked, NUL-terminated relative paths. Reuse only
-// the immediately preceding parent descriptor. The lengths are hints for
-// scheduling, not authority to publish a clone or trust a path later.
-int bt_source_lengths(const char *dir, const unsigned char *paths, size_t length,
-                      int64_t *sizes, size_t count) {
 #ifdef __linux__
+// Reuse only the immediately preceding parent descriptor. Every file
+// used for sharing must still be reopened and checked at the operation.
+static int path_stats(const char *dir, const unsigned char *paths, size_t length,
+                      int64_t *sizes, uint64_t *entries, size_t count) {
     int root = open_source(AT_FDCWD, dir, O_PATH | O_DIRECTORY | O_CLOEXEC);
     if (root < 0) return 0;
     int parent = -1;
@@ -382,7 +381,16 @@ int bt_source_lengths(const char *dir, const unsigned char *paths, size_t length
     while (length && i < count) {
         const char *name = (const char *)paths;
         size_t n = strnlen(name, length);
-        if (!n || n == length || n > 4096 || name[0] == '/') break;
+        if (!n || n == length) break;
+        // Blood marks eligible relative paths in the size slot. Keep
+        // record positions even for a name it deliberately skipped.
+        if (entries && !entries[4*i]) {
+            i++;
+            paths += n + 1;
+            length -= n + 1;
+            continue;
+        }
+        if (n > 4096 || name[0] == '/') break;
         const char *slash = strrchr(name, '/');
         if (slash) {
             size_t k = slash - name;
@@ -392,21 +400,48 @@ int bt_source_lengths(const char *dir, const unsigned char *paths, size_t length
                 last[k] = 0;
                 prefix = k;
                 parent = open_source(root, last, O_PATH | O_DIRECTORY | O_CLOEXEC);
+                if (entries && parent < 0 && errno != ENOENT && errno != ENOTDIR) break;
             }
         }
         struct stat st;
         int p = slash ? parent : root;
         const char *leaf = slash ? slash + 1 : name;
-        int regular = p >= 0 && !fstatat(p, leaf, &st, AT_SYMLINK_NOFOLLOW) && S_ISREG(st.st_mode);
-        sizes[i++] = regular ? st.st_size : -1;
+        int found = p >= 0 && !fstatat(p, leaf, &st, AT_SYMLINK_NOFOLLOW);
+        if (entries && p >= 0 && !found && errno != ENOENT && errno != ENOTDIR) break;
+        int regular = found && S_ISREG(st.st_mode);
+        if (sizes) sizes[i] = regular ? st.st_size : -1;
+        else {
+            entries[4*i] = regular ? st.st_size : 0;
+            entries[4*i+1] = regular ? st.st_dev : 0;
+            entries[4*i+2] = regular ? st.st_ino : 0;
+            entries[4*i+3] = regular ? st.st_nlink : 0;
+        }
+        i++;
         paths += n + 1;
         length -= n + 1;
     }
     if (parent >= 0) close(parent);
     close(root);
     return i == count && !length;
+}
+#endif
+
+int bt_source_lengths(const char *dir, const unsigned char *paths, size_t length,
+                      int64_t *sizes, size_t count) {
+#ifdef __linux__
+    return path_stats(dir, paths, length, sizes, NULL, count);
 #else
     (void)dir; (void)paths; (void)length; (void)sizes; (void)count;
+    return 0;
+#endif
+}
+
+int bt_ignored_stats(const char *dir, const unsigned char *paths, size_t length,
+                     uint64_t *entries, size_t count) {
+#ifdef __linux__
+    return !(count % 4) && path_stats(dir, paths, length, NULL, entries, count / 4);
+#else
+    (void)dir; (void)paths; (void)length; (void)entries; (void)count;
     return 0;
 #endif
 }

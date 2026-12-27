@@ -21,34 +21,51 @@ string count(long n) {
     return n < 1000 ? format("%d", n) : format("%s,%03d", count(n / 1000), n % 1000);
 }
 
-// The two plans share their first two scopes. Never add both treatments
-// of the same build data, even when the sum would look more impressive.
+// Only the scopes without a compression estimate are common to both plans.
 void compare(JSONValue doc, JSONValue report, long total, long n) {
     auto pack = doc["compression"];
-    enforce(doc["version"].integer == 1 && pack["version"].integer == 1 && !pack["apply"].boolean);
+    bool dependencies = ("dependency_compression" in doc) !is null;
+    enforce(doc["version"].integer == (dependencies ? 2 : 1));
+    enforce(pack["version"].integer == 1 && !pack["apply"].boolean);
     auto scopes = report["scopes"].array;
     enforce(scopes.length == 4);
-    auto commonBytes = scopes[0]["matched_bytes"].integer + scopes[1]["matched_bytes"].integer;
+    auto commonBytes = scopes[0]["matched_bytes"].integer;
     auto packed = pack["estimated_savings_bytes"].integer;
+    long files = pack["files"].integer, copies = pack["reused_files"].integer;
+    enforce(packed >= 0 && files >= copies && copies >= 0);
+    bool valid = report["complete"].boolean && pack["complete"].boolean;
+    if (dependencies) {
+        auto other = doc["dependency_compression"];
+        enforce(other["version"].integer == 1 && !other["apply"].boolean);
+        auto size = other["estimated_savings_bytes"].integer;
+        auto more = other["files"].integer;
+        auto reused = other["reused_files"].integer;
+        enforce(size >= 0 && size <= long.max - packed);
+        enforce(more >= reused && reused >= 0 && more <= long.max - files);
+        packed += size;
+        files += more;
+        copies += reused;
+        valid = valid && other["complete"].boolean;
+    } else commonBytes += scopes[1]["matched_bytes"].integer;
     auto combined = doc["estimated_savings_bytes"].integer;
     enforce(packed >= 0 && combined >= commonBytes && combined - commonBytes == packed);
     auto complete = doc["complete"].boolean;
-    enforce(complete == (report["complete"].boolean && pack["complete"].boolean));
-    long files = pack["files"].integer, copies = pack["reused_files"].integer;
+    enforce(complete == valid);
     enforce(n >= 0 && files >= copies && copies >= 0);
     auto high = total > combined ? total : combined;
     auto title = complete ? "STORAGE ESTIMATES" : "PARTIAL ESTIMATES";
     writef(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1184 486" role="img" aria-labelledby="title d">
 <title id="title">Bloodtrees: %s</title>
-<desc id="d">Matching tracked files and dependencies are common to both estimates. Build outputs can be pooled or compressed with duplicate sharing. The estimates overlap.</desc>
+<desc id="d">%s are common to both estimates. The second plan uses compression with duplicate sharing. The estimates overlap.</desc>
 <rect width="1184" height="486" rx="24" fill="#171210"/>
 <g font-family="DejaVu Sans, Arial, sans-serif" fill="#f6ecdc">
 <text x="48" y="56" fill="#ff6648" font-weight="700" font-size="20" letter-spacing="2">BLOODTREES   /   %s</text>
 <text x="1136" y="56" text-anchor="end" fill="#cfab93" font-size="21">%s %s   /   Linux Btrfs</text>
-`, title, title, count(n), n == 1 ? "worktree" : "worktrees");
+`, title, dependencies ? "Matching tracked files" : "Matching tracked files and dependencies",
+        title, count(n), n == 1 ? "worktree" : "worktrees");
     auto amounts = [total, combined];
     auto colors = ["#f6bf75", "#ff6849"];
-    auto labels = ["Share matching blocks", "Share blocks and compress builds"];
+    auto labels = ["Share matching blocks", dependencies ? "Compress builds and dependencies" : "Share blocks and compress builds"];
     foreach (i, bytes; amounts) {
         int y = 127 + 112 * cast(int)i;
         double w = high > 0 ? 1088.0 * bytes / high : 0;
@@ -61,12 +78,13 @@ void compare(JSONValue doc, JSONValue report, long total, long n) {
 `, y, labels[i], y, quantity(bytes), y+18, y+18, w, colors[i], y+18, common);
     }
     writef(`<rect x="48" y="346" width="19" height="19" fill="#f3dfbc"/>
-<text x="80" y="363" font-size="22">Tracked + dependencies: %s</text>
-<text x="1136" y="363" font-size="22" text-anchor="end">%s build %s   /   %s %s</text>
+<text x="80" y="363" font-size="22">%s: %s</text>
+<text x="1136" y="363" font-size="22" text-anchor="end">%s %s   /   %s %s</text>
 <path d="M48 400H1136" stroke="#58392c" stroke-width="2"/>
 <text x="48" y="449" font-size="21" fill="#cfab93">%s</text>
 </g></svg>
-`, quantity(commonBytes), count(files), files == 1 ? "file" : "files", count(copies), copies == 1 ? "duplicate" : "duplicates",
+`, dependencies ? "Tracked files" : "Tracked + dependencies", quantity(commonBytes), count(files),
+        files == 1 ? "file" : "files", count(copies), copies == 1 ? "duplicate" : "duplicates",
         complete ? "Read-only preview. Compare the two estimates; do not add them."
                  : "Partial preview. Check unavailable files and worktrees before comparing totals.");
 }

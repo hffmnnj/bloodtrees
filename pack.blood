@@ -175,6 +175,7 @@ priv struct PackItem {
 
 priv struct PackTree {
     usage: PackUsage
+    dependencies: bool = false
     pairs: bool = false
     minimum: u64 = PACK_MIN
     owner: u64 = 0
@@ -184,6 +185,7 @@ priv struct PackTree {
 
 priv struct PackRun {
     trees: Vec<PackTree> = []
+    dependencies: bool = false
     pairs: bool = false
     minimum: u64 = PACK_MIN
     // One possible destination per size; inode zero marks multiple
@@ -192,25 +194,32 @@ priv struct PackRun {
     failed: bool = false
 }
 
+priv fn pack_groups(dependencies: bool) -> Vec<str> {
+    if dependencies { ["node_modules"] } else { ["target", "build"] }
+}
+
 priv fn pack_tree(path: str, common: str, mut run: PackRun) -> PackTree
     needs { Shell, Extents, std.tasks.Tasks } fails { Problem, std.sys.IoError } {
     let pairs = PackPairs { enabled: run.pairs, minimum: run.minimum }
-    let rows = pool_entries(path, ["target", "build"], run.minimum, mut pairs)?
+    let rows = pool_entries(path, pack_groups(run.dependencies), run.minimum, mut pairs)?
     pool_member(path, common)?
     include_pairs(path, mut rows, mut pairs)?
     pack_rows(path, rows, 0, pairs.twins, mut run)
 }
 
-// A combined survey already collected the build paths, after node_modules.
+// A combined survey already collected all three groups. Dependency
+// runs use only the first, without mixing donors with build outputs.
 priv fn pack_rows(path: str, rows: Vec<Vec<InstalledFile>>, start: u64, twins: Map<str, PackTwin>,
                   mut run: PackRun) -> PackTree needs { Extents, std.tasks.Tasks } {
     let tree = PackTree { usage: PackUsage { path: path.clone() }, pairs: !twins.is_empty(),
-                          minimum: run.minimum, owner: run.trees.len() }
-    for scope in start..rows.len() {
+                          minimum: run.minimum, dependencies: run.dependencies, owner: run.trees.len() }
+    let end = if run.dependencies { 1u64 } else { rows.len() }
+    for scope in start..end {
         let group = rows[scope]
         let batch: Vec<u64> = []
         for i in 0..group.len() {
             if !pack_size(group[i].size, run.minimum) { continue }
+            if run.dependencies && (group[i].path.ends_with(".lock") || group[i].path.ends_with(".part.bin")) { continue }
             batch.push(i)
             if batch.len() == 256 {
                 pack_batch(path, group, scope - start, batch, twins, mut run, mut tree)
@@ -340,7 +349,7 @@ priv fn check_products(rows: Vec<Vec<InstalledFile>>, items: Vec<PackItem>, twin
 priv fn pack_recheck(tree: PackTree, common: str) needs { Shell, Extents } fails { Problem, std.sys.IoError } {
     let path = tree.usage.path
     let pairs = PackPairs { enabled: tree.pairs, minimum: tree.minimum }
-    let rows = pool_entries(path, ["target", "build"], tree.minimum, mut pairs)?
+    let rows = pool_entries(path, pack_groups(tree.dependencies), tree.minimum, mut pairs)?
     pool_member(path, common)?
     include_pairs(path, mut rows, mut pairs)?
     check_products(rows, tree.previous, pairs.twins)?
@@ -562,11 +571,13 @@ priv fn pack_artifacts(args: Vec<str>) needs { Shell, Extents, std.tasks.Tasks }
     let json = false
     let pairs = false
     let shifted = false
+    let dependencies = false
     let minimum = PACK_MIN
     for i in 2..args.len() {
         let arg = args[i]
         if arg == "--apply" && !apply { apply = true; continue }
         if arg == "--json" && !json { json = true; continue }
+        if arg == "--dependencies" && action == "--zstd" && !dependencies { dependencies = true; continue }
         if arg == "--link-pairs" && !pairs { pairs = true; continue }
         if arg == "--shifted" && action == "--segments" && !shifted { shifted = true; continue }
         if arg == "--small-files" && action == "--zstd" && minimum == PACK_MIN {
@@ -574,7 +585,7 @@ priv fn pack_artifacts(args: Vec<str>) needs { Shell, Extents, std.tasks.Tasks }
             continue
         }
         if arg.starts_with("-") || arg.is_empty() {
-            let extra = if action == "--zstd" { " [--small-files]" } else { " [--shifted]" }
+            let extra = if action == "--zstd" { " [--small-files] [--dependencies]" } else { " [--shifted]" }
             fail Problem { message: "usage: btree compact $action PATH [PATH...] [--link-pairs]$extra [--json] [--apply]" }
         }
         let path = std.sys.Fs.resolve(arg)?
@@ -586,9 +597,10 @@ priv fn pack_artifacts(args: Vec<str>) needs { Shell, Extents, std.tasks.Tasks }
         targets.push(path)
     }
     if targets.is_empty() { fail Problem { message: "compact $action needs at least one linked checkout" } }
+    if dependencies && pairs { fail Problem { message: "--dependencies excludes all hard links; omit --link-pairs" } }
     if action == "--segments" { return segment_artifacts(entry.common, targets, pairs, shifted, apply, json)? }
     let report = PackReport { apply }
-    let run = PackRun { pairs, minimum }
+    let run = PackRun { pairs, minimum, dependencies }
     for path in targets {
         let tree = pack_tree(path, entry.common, mut run) catch {
             Problem { message } => PackTree { usage: PackUsage { path: path.clone(), unavailable: 1, error: message } },

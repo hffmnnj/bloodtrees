@@ -381,6 +381,10 @@ def main(argv):
     keys = {str(path.relative_to(root)) for path in eligible}
     before = snapshot(root, trees, registries)
     report(binary, primary, ["compact", "--zstd", a, "--json", b], False, targets, eligible)
+    # node_modules wins even inside build/ and target/, in either nesting order.
+    nested = json.loads(run(primary, binary, "compact", "--zstd", a, "--dependencies", b, "--json"))
+    require(nested["complete"] and not nested["apply"] and nested["input_bytes"] == 3 * MIN
+            and [r["files"] for r in nested["worktrees"]] == [2, 1], nested)
     require(snapshot(root, trees, registries) == before, "preview mutated fixture")
     bad = [
         ["compact", "--zstd"],
@@ -400,7 +404,7 @@ def main(argv):
     for flag in (
         "--pool",
         "--build",
-        "--dependencies",
+        "--dependencies=build",
         "--artifacts",
         "--artifacts=build",
         "--from-primary",
