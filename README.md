@@ -82,6 +82,8 @@ btree space --repo ~/src/api --repo ~/src/web --under /var/tmp --json
 
 `--zstd` shows **two alternatives**. Both share tracked files and dependencies. One shares matching build blocks; the other compresses build files and shares exact duplicates. Compare the totals, don't add them.
 
+![Estimated savings on four Cargo worktrees: 201.59 MiB from sharing alone, or 241.27 MiB from sharing and compressing builds.](art/plans.svg)
+
 These are estimates, not guaranteed free space. If a registration is stale or a comparison fails, the report flags the partial result and exits nonzero. [How the report works](bench/README.md#estimate-savings)
 
 **Already shared?** On a [repeat scan of 6,144 build outputs](bench/README.md#repeat-scans), `btree space --include-ignored` took **116 ms instead of 233 ms**. When 192 files in the last checkout got a private block again, Bloodtrees read those 192 files there instead of all 1,536.
@@ -97,6 +99,7 @@ From the Bloodtrees source directory, use [LDC](https://github.com/ldc-developer
 
 ```sh
 btree space --repo ~/src/api --include-ignored --json | ldc2 -run art/space.d > space.svg
+btree space --repo ~/src/api --include-ignored --zstd --json | ldc2 -run art/space.d > plans.svg
 ```
 
 </details>

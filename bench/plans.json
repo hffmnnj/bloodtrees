@@ -1,0 +1,49 @@
+{
+  "version": 1,
+  "complete": true,
+  "estimated_savings_bytes": 252989440,
+  "pool": {
+    "version": 1,
+    "complete": true,
+    "matched_bytes": 211382272,
+    "worktrees": 4,
+    "scopes": [
+      {
+        "name": "tracked",
+        "matched_bytes": 16384,
+        "candidates": 148,
+        "unavailable": 0
+      },
+      {
+        "name": "node_modules",
+        "matched_bytes": 0,
+        "candidates": 0,
+        "unavailable": 0
+      },
+      {
+        "name": "target",
+        "matched_bytes": 211365888,
+        "candidates": 314,
+        "unavailable": 0
+      },
+      {
+        "name": "build",
+        "matched_bytes": 0,
+        "candidates": 0,
+        "unavailable": 0
+      }
+    ]
+  },
+  "compression": {
+    "version": 1,
+    "complete": true,
+    "apply": false,
+    "candidates": 116,
+    "files": 116,
+    "input_bytes": 295874070,
+    "reused_files": 54,
+    "reused_bytes": 160456374,
+    "estimated_savings_bytes": 252973056,
+    "unavailable": 0
+  }
+}

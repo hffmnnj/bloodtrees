@@ -3,7 +3,7 @@ module space;
 
 import std.exception : enforce;
 import std.format : format;
-import std.json : parseJSON;
+import std.json : JSONValue, parseJSON;
 import std.stdio : stdin, write, writef;
 import std.string : join;
 
@@ -21,8 +21,59 @@ string count(long n) {
     return n < 1000 ? format("%d", n) : format("%s,%03d", count(n / 1000), n % 1000);
 }
 
+// The two plans share their first two scopes. Never add both treatments
+// of the same build data, even when the sum would look more impressive.
+void compare(JSONValue doc, JSONValue report, long total, long n) {
+    auto pack = doc["compression"];
+    enforce(doc["version"].integer == 1 && pack["version"].integer == 1 && !pack["apply"].boolean);
+    auto scopes = report["scopes"].array;
+    enforce(scopes.length == 4);
+    auto commonBytes = scopes[0]["matched_bytes"].integer + scopes[1]["matched_bytes"].integer;
+    auto packed = pack["estimated_savings_bytes"].integer;
+    auto combined = doc["estimated_savings_bytes"].integer;
+    enforce(packed >= 0 && combined >= commonBytes && combined - commonBytes == packed);
+    auto complete = doc["complete"].boolean;
+    enforce(complete == (report["complete"].boolean && pack["complete"].boolean));
+    long files = pack["files"].integer, copies = pack["reused_files"].integer;
+    enforce(n >= 0 && files >= copies && copies >= 0);
+    auto high = total > combined ? total : combined;
+    auto title = complete ? "STORAGE ESTIMATES" : "PARTIAL ESTIMATES";
+    writef(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1184 486" role="img" aria-labelledby="title d">
+<title id="title">Bloodtrees: %s</title>
+<desc id="d">Matching tracked files and dependencies are common to both estimates. Build outputs can be pooled or compressed with duplicate sharing. The estimates overlap.</desc>
+<rect width="1184" height="486" rx="24" fill="#171210"/>
+<g font-family="DejaVu Sans, Arial, sans-serif" fill="#f6ecdc">
+<text x="48" y="56" fill="#ff6648" font-weight="700" font-size="20" letter-spacing="2">BLOODTREES   /   %s</text>
+<text x="1136" y="56" text-anchor="end" fill="#cfab93" font-size="21">%s %s   /   Linux Btrfs</text>
+`, title, title, count(n), n == 1 ? "worktree" : "worktrees");
+    auto amounts = [total, combined];
+    auto colors = ["#f6bf75", "#ff6849"];
+    auto labels = ["Share matching blocks", "Share blocks and compress builds"];
+    foreach (i, bytes; amounts) {
+        int y = 127 + 112 * cast(int)i;
+        double w = high > 0 ? 1088.0 * bytes / high : 0;
+        double common = high > 0 ? 1088.0 * commonBytes / high : 0;
+        writef(`<text x="48" y="%d" font-size="27" font-weight="600">%s</text>
+<text x="1136" y="%d" text-anchor="end" font-size="34" font-weight="700">%s</text>
+<rect x="48" y="%d" width="1088" height="48" fill="#36241e"/>
+<rect x="48" y="%d" width="%.3f" height="48" fill="%s"/>
+<rect x="48" y="%d" width="%.3f" height="48" fill="#f3dfbc"/>
+`, y, labels[i], y, quantity(bytes), y+18, y+18, w, colors[i], y+18, common);
+    }
+    writef(`<rect x="48" y="346" width="19" height="19" fill="#f3dfbc"/>
+<text x="80" y="363" font-size="22">Tracked + dependencies: %s</text>
+<text x="1136" y="363" font-size="22" text-anchor="end">%s build %s   /   %s %s</text>
+<path d="M48 400H1136" stroke="#58392c" stroke-width="2"/>
+<text x="48" y="449" font-size="21" fill="#cfab93">%s</text>
+</g></svg>
+`, quantity(commonBytes), count(files), files == 1 ? "file" : "files", count(copies), copies == 1 ? "duplicate" : "duplicates",
+        complete ? "Read-only preview. Compare the two estimates; do not add them."
+                 : "Partial preview. Check unavailable files and worktrees before comparing totals.");
+}
+
 void main() {
-    auto report = parseJSON(stdin.byLineCopy.join);
+    auto doc = parseJSON(stdin.byLineCopy.join);
+    auto report = "pool" in doc ? doc["pool"] : doc;
     enforce(report["version"].integer == 1, "Expected btree space --json version 1");
     auto scopes = report["scopes"].array;
     auto total = report["matched_bytes"].integer;
@@ -37,12 +88,15 @@ void main() {
         auto matched = row["matched_bytes"].integer;
         auto comparisons = row["candidates"].integer;
         enforce(matched >= 0 && comparisons >= 0);
+        enforce(comparisons <= long.max - candidates && matched <= long.max - sum, "Report out of range");
         candidates += comparisons;
         sum += matched;
     }
     enforce(sum == total && total >= 0, "Inconsistent total");
     auto title = complete ? "STORAGE ESTIMATE" : "PARTIAL ESTIMATE";
     auto n = report["worktrees"].integer;
+    enforce(n >= 0);
+    if ("pool" in doc) return compare(doc, report, total, n);
     auto noun = complete ? "linked worktree" : "registration";
     if (n != 1) noun ~= "s";
     auto checks = candidates == 1 ? "comparison" : "comparisons";

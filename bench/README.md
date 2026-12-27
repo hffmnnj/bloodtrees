@@ -232,7 +232,9 @@ jq 'select(.complete) | {share: .pool.matched_bytes, combined: .estimated_saving
 
 With `--zstd`, the version 1 response wraps the ordinary report in `pool` and includes a `compression` preview. The outer `estimated_savings_bytes` adds only the `tracked` and `node_modules` matches to the compression estimate. It **replaces** the `target` and `build` matches. Either plan can win. `--from-primary` affects pooling, never compression.
 
-The [combined survey test](../tests/space_zstd.py) compares both parts against separate previews in two repositories. It checks the worktree filter, duplicate scope, missing directories and the no-write contract. For the ordinary [chart renderer](../art/space.d), pass `jq .pool plans.json` as input.
+The [combined survey test](../tests/space_zstd.py) compares both parts against separate previews in two repositories. It checks the worktree filter, duplicate scope, missing directories and the no-write contract.
+
+The [chart renderer](../art/space.d) accepts both report formats. On four fresh [Cargo worktrees](#share-compressed-builds), the [read-only preview](plans.json) estimated **201.59 MiB** from sharing alone and **241.27 MiB** when compressing builds instead. Both totals include the same 16 KiB of matching tracked blocks. These are estimates, not the measured results below. Reproduce the [comparison](../art/plans.svg) with `ldc2 -run art/space.d < bench/plans.json > art/plans.svg`. To draw just the matching blocks by scope, use `jq .pool bench/plans.json | ldc2 -run art/space.d > pool.svg`.
 
 This is a live scan, not a snapshot. It does not flush pending writes, prune stale entries or run a build. A file can change or disappear between enumeration and comparison. Inline data, hard links, shared or compressed destination mappings and metadata are outside this estimate. Snapshots can keep even a matched extent allocated.
 

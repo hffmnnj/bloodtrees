@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1184 486" role="img" aria-labelledby="title d">
+<title id="title">Bloodtrees: STORAGE ESTIMATES</title>
+<desc id="d">Matching tracked files and dependencies are common to both estimates. Build outputs can be pooled or compressed with duplicate sharing. The estimates overlap.</desc>
+<rect width="1184" height="486" rx="24" fill="#171210"/>
+<g font-family="DejaVu Sans, Arial, sans-serif" fill="#f6ecdc">
+<text x="48" y="56" fill="#ff6648" font-weight="700" font-size="20" letter-spacing="2">BLOODTREES   /   STORAGE ESTIMATES</text>
+<text x="1136" y="56" text-anchor="end" fill="#cfab93" font-size="21">4 worktrees   /   Linux Btrfs</text>
+<text x="48" y="127" font-size="27" font-weight="600">Share matching blocks</text>
+<text x="1136" y="127" text-anchor="end" font-size="34" font-weight="700">201.59 MiB</text>
+<rect x="48" y="145" width="1088" height="48" fill="#36241e"/>
+<rect x="48" y="145" width="909.065" height="48" fill="#f6bf75"/>
+<rect x="48" y="145" width="0.070" height="48" fill="#f3dfbc"/>
+<text x="48" y="239" font-size="27" font-weight="600">Share blocks and compress builds</text>
+<text x="1136" y="239" text-anchor="end" font-size="34" font-weight="700">241.27 MiB</text>
+<rect x="48" y="257" width="1088" height="48" fill="#36241e"/>
+<rect x="48" y="257" width="1088.000" height="48" fill="#ff6849"/>
+<rect x="48" y="257" width="0.070" height="48" fill="#f3dfbc"/>
+<rect x="48" y="346" width="19" height="19" fill="#f3dfbc"/>
+<text x="80" y="363" font-size="22">Tracked + dependencies: 16.00 KiB</text>
+<text x="1136" y="363" font-size="22" text-anchor="end">116 build files   /   54 duplicates</text>
+<path d="M48 400H1136" stroke="#58392c" stroke-width="2"/>
+<text x="48" y="449" font-size="21" fill="#cfab93">Read-only preview. Compare the two estimates; do not add them.</text>
+</g></svg>
