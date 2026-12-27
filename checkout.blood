@@ -1092,6 +1092,22 @@ priv fn can_compress(path: str) -> bool needs { Extents } {
     }
 }
 
+// Git can create setgid admin directories even when .git itself is
+// private. Check both the existing registry and Git's creation policy
+// before requesting a branch or registering the worktree.
+priv fn check_admin_compression(info: SourceInfo)
+    needs { std.sys.Fs, std.sys.Process, Extents } fails { Problem, std.sys.IoError } {
+    let registry = std.path.join(info.common, "worktrees")
+    if !can_compress(info.common) || (std.sys.Fs.exists(registry)? && !can_compress(registry)) {
+        fail Problem { message: "--zstd needs private Btrfs storage for Git worktree administration" }
+    }
+    let setting = git(info.path, ["config", "--default", "umask", "--get", "core.sharedRepository"])?
+    let mode = std.text.ascii_lower_str(setting.trim())
+    if mode != "umask" && mode != "false" && mode != "off" && mode != "no" && mode != "0" {
+        fail Problem { message: "--zstd requires private Git administration; core.sharedRepository is enabled" }
+    }
+}
+
 // Linux publishes private clones by rename. Give those inodes the same
 // policy as files Git creates directly in the working directory.
 priv fn create_stage(path: str, zstd: bool) needs { std.sys.Fs, Extents, std.sys.Stdio }
@@ -1145,13 +1161,13 @@ priv fn add(opt: Add) needs { Shell, Extents, std.tasks.Tasks } fails { Problem,
     let oid = info.oid.clone()
     if std.sys.Fs.exists(info.alternates)? { fail Problem { message: "source borrows its Git objects; use a self-contained clone" } }
     let tip = Tip { oid: oid.clone(), branch: opt.branch.clone() }
-    if opt.zstd && (std.os.target() != .Linux || !can_compress(std.path.parent(dest) ?? "") ||
-                    (opt.linked && !can_compress(info.common))) {
+    if opt.zstd && (std.os.target() != .Linux || !can_compress(std.path.parent(dest) ?? "")) {
         fail Problem { message: "--zstd needs writable Linux Btrfs storage without inherited group or ACL rules" }
     }
     let (claimed, initial, plan, staged) = if opt.linked {
         let lock = registration_lock(info.common)?
         defer std.sys.Fs.close_quiet(move lock)
+        if opt.zstd { check_admin_compression(info)? }
         let fresh = new_branch(source, opt.branch, oid)?
         let setup = claim_destination(source, dest, opt.copy)?
         errdefer std.sys.Stdio.eprintln(SETUP_FAILED)

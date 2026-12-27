@@ -59,10 +59,33 @@ def refusals(binary, root, src, plain):
     require(run(src, "git", "show-ref", "--heads") == branches, "branch leaked")
 
 
+def shared_admin(binary, root):
+    # The registry may have different inheritance than .git itself.
+    for kind in ("inherited", "configured"):
+        folder = root / kind
+        folder.mkdir()
+        src = seed(folder, [])
+        registry = src / ".git/worktrees"
+        if kind == "configured":
+            run(src, "git", "config", "core.sharedRepository", "group")
+        else:
+            registry.mkdir()
+            registry.chmod(0o2770)
+        before = run(src, "git", "worktree", "list", "--porcelain")
+        refs = run(src, "git", "show-ref")
+        dest = folder / "new"
+        p = subprocess.run([binary, "add", dest, "--linked", "--branch", "new", "--zstd"],
+                           cwd=src, env=ENV, capture_output=True, text=True, timeout=30)
+        require(p.returncode == 1 and "--zstd" in p.stderr and not dest.exists(), f"{kind}: {p}")
+        require(run(src, "git", "worktree", "list", "--porcelain") == before
+                and run(src, "git", "show-ref") == refs, f"{kind}: registered before refusal")
+
+
 def test(binary, root):
     require(run(root, "stat", "-f", "-c", "%T", ".") == "btrfs" and prop(root) is None,
             "set TMPDIR to uncompressed Btrfs")
     ENV["XDG_CONFIG_HOME"] = str(root / "isolated-config")
+    shared_admin(binary, root)
     src = seed(root, [(f"data/{i:03}.bin", i, 16384) for i in range(128)])
     require(4096 <= (src / ".git/index").stat().st_size <= 24576, "seed is not pipeline-eligible")
     plain = root / "plain sibling"

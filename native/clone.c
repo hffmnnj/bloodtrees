@@ -262,14 +262,19 @@ static int zstd_property(int fd, int enable) {
 // worktree registration. Neither the parent nor a named file is changed.
 int bt_can_zstd(const char *parent) {
 #if defined(__linux__)
-    if (bt_volume(parent) != 2) return 0;
-    int dir = open_source(AT_FDCWD, parent, O_PATH | O_DIRECTORY | O_CLOEXEC);
+    int dir = open_source(AT_FDCWD, parent, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
     if (dir < 0) return 0;
-    int probe = openat(dir, ".", O_TMPFILE | O_EXCL | O_RDWR | O_CLOEXEC, 0600);
+    struct stat st;
+    struct statfs fs;
     int result = 0;
-    if (probe >= 0) {
-        result = zstd_property(probe, 1) == 1;
-        if (close(probe)) result = 0;
+    if (!fstatfs(dir, &fs) && fs.f_type == BTRFS_SUPER_MAGIC &&
+        !fstat(dir, &st) && !(st.st_mode & S_ISGID) &&
+        fgetxattr(dir, "system.posix_acl_default", NULL, 0) < 0 && errno == ENODATA) {
+        int probe = openat(dir, ".", O_TMPFILE | O_EXCL | O_RDWR | O_CLOEXEC, 0700);
+        if (probe >= 0) {
+            result = !fstat(probe, &st) && (st.st_mode & 07777) == 0700 && zstd_property(probe, 1) == 1;
+            if (close(probe)) result = 0;
+        }
     }
     return close(dir) ? 0 : result;
 #else
