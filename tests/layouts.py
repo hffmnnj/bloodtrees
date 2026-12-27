@@ -22,6 +22,11 @@ def changed():
                    + payload("edit", BLOCK) + body[81 * BLOCK:]), body
     yield "empty", bytes(257 * BLOCK + 1), body
     yield "aligned-eof", body[BLOCK:], body
+    # A partial block can move only if it ends both files.
+    chunk = body + b"x"
+    yield "short-tail", chunk[BLOCK:], chunk
+    yield "new-tail", chunk[BLOCK:-1] + b"y", chunk
+    yield "long-tail", body[:-1], body[BLOCK:-1]
 
 
 def test(binary, root):
@@ -30,8 +35,9 @@ def test(binary, root):
     src, info, expected, current = fixture(root, "layouts", changed())
     before = [(inode(src / p), (src / p).stat().st_mtime_ns) for p in current]
     index = (src / ".git/index").read_bytes()
-    want = {"insert": 17, "delete": 1, "clear": 0, "extend": 1,
-            "one-byte": 1025 - 127, "replace": 1025, "edge": 2, "empty": 0, "aligned-eof": 0}
+    want = {"insert": 16, "delete": 0, "clear": 0, "extend": 1,
+            "one-byte": 1025 - 127, "replace": 1025, "edge": 2, "empty": 0, "aligned-eof": 0,
+            "short-tail": 0, "new-tail": 1, "long-tail": 1}
     for mode in ("linked", "standalone"):
         tree = root / mode
         run(src, binary, "add", tree, info["target_revision"], *(["--linked"] if mode == "linked" else []))

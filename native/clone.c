@@ -579,7 +579,7 @@ int64_t bt_delta_write(int in, int fd, uint64_t offset, const unsigned char *blo
     off_t delta = source.st_size - st.st_size;
     ssize_t n = pread(in, buf, len, offset);
     if (n < 0) return -1;
-    // Only a common EOF permits sharing the last partial block.
+    // A partial block must end both files: use the shifted check if the lengths differ.
     if (len % pool_block && delta) n -= n % pool_block;
     enum { direct, write_data, hole, shifted } op[delta_blocks];
     size_t matched = 0, first = len;
@@ -598,11 +598,11 @@ int64_t bt_delta_write(int in, int fd, uint64_t offset, const unsigned char *blo
     if (delta && !(delta % pool_block)) {
         off_t pos = (off_t)offset + delta;
         if (pos < 0 && (size_t)-pos > first) first = (size_t)-pos;
-        size_t stop = len - len % pool_block;
-        if (first < stop) {
-            if (pread(in, buf + first, stop - first, pos + (off_t)first) != (ssize_t)(stop - first)) return -1;
-            for (size_t i = first; i < stop; i += pool_block) {
-                if (op[i / pool_block] == write_data && !memcmp(buf + i, blob + i, pool_block))
+        if (first < len) {
+            if (pread(in, buf + first, len - first, pos + (off_t)first) != (ssize_t)(len - first)) return -1;
+            for (size_t i = first; i < len; i += pool_block) {
+                size_t size = len - i < pool_block ? len - i : pool_block;
+                if (op[i / pool_block] == write_data && !memcmp(buf + i, blob + i, size))
                     op[i / pool_block] = shifted;
             }
         }
