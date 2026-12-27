@@ -137,7 +137,7 @@ def inherited(parent: Path, binary: str) -> None:
         git(caller, "worktree", "add", "-q", "--detach", str(reference), "HEAD")
         selected = disk_files(reference)
         assert selected == original and selected < set(FILES)
-        for j, flags in enumerate(([], ["--compact-index"], ["--copy"])):
+        for j, flags in enumerate(([], ["--compact-index"], ["--copy"], ["--copy", "--compact-index"])):
             tree = parent / f"inherited-{i}-{j}"
             ok([binary, "add", str(tree), "--linked", *flags], caller)
             assert disk_files(tree) == selected, (tree, disk_files(tree), selected)
@@ -148,6 +148,11 @@ def inherited(parent: Path, binary: str) -> None:
     ok([binary, "add", str(override), "--linked", "--only", "alpha/deep", "--compact-index"], peer)
     assert_sparse_index(override, head)
     assert disk_files(peer) == {"root.txt", "lib/top.txt", "lib/deep/more.txt"}
+    # Expand beyond a sparse-index caller's selection without requesting v4.
+    ordinary = parent / "override-ordinary"
+    ok([binary, "add", str(ordinary), "--linked", "--only", "lib"], source)
+    assert disk_files(ordinary) == disk_files(peer) and disk_files(source) == SELECTED
+    assert_clean(ordinary, head)
 
 
 def concurrent_writes(parent: Path, binary: str) -> None:
@@ -212,10 +217,11 @@ def main(argv: list[str]) -> int:
     put(source, "untracked.txt", b"untracked source")
     before = source_snapshot(source)
 
-    # No flag: unchanged default index version 2, linked and independent.
+    # No flag: honor the default of the installed Git, linked and independent.
+    default = index_version(source)
     for label, version, flags in (
-        ("default-linked", 2, ["--linked"]),
-        ("default-independent", 2, []),
+        ("default-linked", default, ["--linked"]),
+        ("default-independent", default, []),
         ("compact-linked", 4, ["--linked", "--compact-index"]),
         ("compact-independent", 4, ["--compact-index"]),
         ("compact-copy", 4, ["--copy", "--compact-index"]),
@@ -293,14 +299,32 @@ def main(argv: list[str]) -> int:
 
     assert source_snapshot(source) == before, "source worktree, staged edits or index changed"
     inherited(scratch, binary)
-    split, _ = make_source(scratch, "split")
+    split, split_head = make_source(scratch, "split")
     git(split, "config", "core.splitIndex", "true")
     dest = scratch / "incompatible"
     proc = run([binary, "add", str(dest), "--linked", "--only", "alpha", "--compact-index"], split)
     assert proc.returncode != 0 and not dest.exists() and b"splitIndex" in proc.stderr, show(proc)
+    # An independent clone ignores the source's local setting, unlike a global setting.
+    standalone = scratch / "split-not-inherited"
+    bt(split, "add", str(standalone), "--only", "alpha/deep", "--compact-index")
+    assert_sparse_index(standalone, split_head)
+    config = scratch / "split-global"
+    config.write_text("[core]\n  splitIndex = true\n")
+    old = ENV["GIT_CONFIG_GLOBAL"]
+    ENV["GIT_CONFIG_GLOBAL"] = str(config)
+    try:
+        for i, (where, flags) in enumerate(((source, ["--only", "alpha"]), (sparse_linked, ["--linked"]))):
+            dest = scratch / f"global-split-{i}"
+            proc = run([binary, "add", str(dest), "--compact-index", *flags], where)
+            assert proc.returncode != 0 and not dest.exists() and b"splitIndex" in proc.stderr, show(proc)
+        full = scratch / "global-full"
+        bt(source, "add", str(full), "--compact-index")
+        assert_full(full, head, 4)
+    finally:
+        ENV["GIT_CONFIG_GLOBAL"] = old
     if os.name == "posix":
         concurrent_writes(scratch, binary)
-    print("ok: no flag stays v2; --compact-index gives v4 (incl. SHA-256) and sparse-index with --only")
+    print("ok: Git defaults, v4, sparse expansion and inheritance, split-index guards and SHA-256")
     return 0
 
 
