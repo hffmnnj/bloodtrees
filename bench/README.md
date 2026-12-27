@@ -28,7 +28,8 @@ python3 bench/pages.py ./bloodtrees --parent /path/on/btrfs --baseline /path/to/
 
 # Changing lengths, output blocks and peak RSS. Requires a C compiler.
 python3 bench/stream.py ./bloodtrees --parent /path/on/btrfs --baseline /path/to/old/bloodtrees > stream.json
-python3 bench/stream.py ./bloodtrees --layout --parent /path/on/btrfs --baseline /path/to/old/bloodtrees > layout.json
+python3 bench/stream.py ./bloodtrees --layout --retire --parent /path/on/btrfs --baseline /path/to/old/bloodtrees > layout.json
+python3 bench/stream.py ./bloodtrees --readers --retire --parent /path/on/btrfs --baseline /path/to/old/bloodtrees > readers.json
 
 # Full lifecycle: also requires git-twig 0.4.0
 python3 bench/race.py ./bloodtrees --parent /path/on/btrfs > race.json
@@ -159,28 +160,49 @@ The first two workloads use files of 1 MiB + 73 bytes. The other two use 256 KiB
 
 [Ready time vs. exclusive data](../art/stream.svg) · [Chart source](../art/stream.d)
 
-Bloodtrees reads Git blobs in windows of at most 32 KiB. Up to eight readers can patch separate files. Large blobs get fewer readers, down to one for targets over 8 MiB. Each reader compares against a private snapshot, never the mutable source, and only writes to an unnamed clone. A different EOF always gets a private partial block. Eligible files have a same-path source of at least 128 KiB, a target of 256 KiB to 128 MiB, and a tree-wide check that found no attributes. Git hashes the result before publication. For raw verification above 1 MiB, the Git child uses `core.bigFileThreshold=1m` without changing repository configuration. If the filesystem can't stage an anonymous clone, Git checks out the file instead.
+Bloodtrees reads Git blobs in windows of at most 32 KiB. Up to eight readers can patch separate files. Large blobs get fewer readers, down to one for targets over 8 MiB. Each reader compares against a private snapshot, never the mutable source, and only writes to an unnamed file. Eligible files have a same-path source of at least 128 KiB, a target of 256 KiB to 128 MiB, and a tree-wide check that found no attributes. Git hashes the result before publication. For raw verification above 1 MiB, the Git child uses `core.bigFileThreshold=1m` without changing repository configuration. If the filesystem can't stage an anonymous file, Git checks out the file instead.
+
+### Reusing Git readers
+
+[108 checkouts](readers.json) · [Harness](stream.py) · [Before](https://github.com/hffmnnj/bloodtrees/tree/f852c9d93f7f14c6016e218b0b53561c9655dabe) · [After](https://github.com/hffmnnj/bloodtrees/tree/99d8369ceec268d263f4d6b8618347be5a116492)
+
+Every file changed. Reusing Git processes cut median creation time by **5–37%** compared with starting a reader for each file. The new build was ready sooner than the previous build on all six workloads. Stock Git was ready first on five. Both btree versions used the same amount of private file data in every run.
+
+| Changed files | Previous create / ready | btree create / ready | Git create / ready | Peak MiB, btree / Git | Private KiB, btree / Git |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 80, loose | 101 / 170 ms | 64 / 133 ms | 23 / 92 ms | 14.8 / 25.8 | 2,880 / 20,800 |
+| 80, packed | 74 / 147 ms | 55 / 124 ms | 34 / 104 ms | 11.6 / 41.6 | 2,880 / 20,800 |
+| 64 uneven, loose | 100 / 201 ms | 95 / 197 ms | 127 / 228 ms | 6.8 / 7.2 | 1,024 / 30,976 |
+| 64 uneven, packed | 80 / 183 ms | 61 / 162 ms | 52 / 152 ms | 10.4 / 66.7 | 1,024 / 30,976 |
+| 128, loose | 105 / 213 ms | 92 / 202 ms | 48 / 155 ms | 23.5 / 63.4 | 4,608 / 33,280 |
+| 128, packed | 148 / 268 ms | 111 / 225 ms | 52 / 165 ms | 15.5 / 63.3 | 4,608 / 33,280 |
+
+The 80- and 128-file cases use the 256 KiB pattern above. The uneven tree puts eight files of 2 MiB + 59 bytes first, then 56 of 256 KiB + 27 bytes, each with four changed blocks. For each source, `git clone --no-local` produces a second copy with identical revisions. We checked the packs with `git verify-pack`: 80, 64 and 128 delta-compressed blobs respectively. Each table entry is a median over six orders. Peak means the largest single process during creation, not the sum of concurrent processes.
+
+[Each reader](../delta.blood) handles at most 32 requests and holds one input/output pair at a time. For groups, `git cat-file --batch` runs with a 512 KiB delta-base cache limit, 1 MiB pack windows and a 2 MiB pack mapping limit. These are per-command Git settings, not a limit on total memory. Grouping by bytes helps keep the largest files on different workers. [Fault tests](../tests/scattered.py) split the stream into uneven packets, corrupt a later header or the data, drop a delimiter, truncate or extend the output and simulate a late Git error.
+
+Use `--retire` to save space during the benchmark. After each measurement the harness checks the worktree, removes only its own clean registration with Git and verifies the original registry. This step isn't timed. The sources remain for inspection.
 
 ### Shifted blocks and holes
 
-![A 64 KiB insertion moves the suffix. The worktree shares the prefix and suffix and allocates 68 KiB.](../art/layout.svg)
+![A 64 KiB insertion moves the suffix. The worktree shares the prefix and suffix and allocates 64 KiB.](../art/layout.svg)
 
-[108 samples](layout.json) · [Harness](stream.py) · [Previous build](https://github.com/hffmnnj/bloodtrees/tree/43d1a30978e999d0ff8625e39f8026c693f0cefd)
+[108 samples](layout.json) · [Harness](stream.py) · [Before shifted clones](https://github.com/hffmnnj/bloodtrees/tree/43d1a30978e999d0ff8625e39f8026c693f0cefd) · [Measured build](https://github.com/hffmnnj/bloodtrees/tree/99d8369ceec268d263f4d6b8618347be5a116492)
 
 Each case checks out an older version of one binary. Start with 4 MiB plus 73 bytes of deterministic data. Insert or remove 64 KiB after the first 127 blocks, replace 3 MiB with zeroes, append 3 MiB of zeroes, insert a single byte, or replace all the data. Each tool runs six times per case, once in each possible order. Every run agreed on the storage result for its tool and input.
 
 | Target change | Git KiB | Previous btree KiB | New btree KiB | Ready, Git / new btree |
 | --- | ---: | ---: | ---: | ---: |
-| Insert 64 KiB | 4,164 | 3,656 | **68** | 40 / 63 ms |
-| Remove 64 KiB | 4,100 | 3,592 | **4** | 40 / 62 ms |
-| Clear 3 MiB | 1,044 | 3,072 | **0** | 30 / 51 ms |
-| Append 3 MiB of zeroes | 4,116 | 3,076 | **4** | 51 / 80 ms |
-| Insert one byte | 4,100 | 3,592 | **3,592** | 39 / 61 ms |
-| Replace all data | 4,100 | 4,100 | 4,100 | 39 / 62 ms |
+| Insert 64 KiB | 4,164 | 3,656 | **64** | 39 / 65 ms |
+| Remove 64 KiB | 4,100 | 3,592 | **0** | 41 / 78 ms |
+| Clear 3 MiB | 1,044 | 3,072 | **0** | 30 / 80 ms |
+| Append 3 MiB of zeroes | 4,116 | 3,076 | **4** | 50 / 93 ms |
+| Insert one byte | 4,100 | 3,592 | **3,592** | 38 / 68 ms |
+| Replace all data | 4,100 | 4,100 | 4,100 | 39 / 65 ms |
 
-KiB are exclusive working-file extents, not logical sizes or Git metadata. Ready includes the first status. **Git won all six speed comparisons.** The aligned insertion took 2 ms longer to get ready than with the previous btree, but used 98.1% less private data. Neither a one-byte shift nor unrelated input benefited from the new search.
+KiB are exclusive working-file extents, not logical sizes or Git metadata. Ready includes the first status. **Git won all six speed comparisons.** The aligned insertion used 98.5% less private data than Git. The [first shifted-clone build](https://github.com/hffmnnj/bloodtrees/blob/f852c9d93f7f14c6016e218b0b53561c9655dabe/bench/layout.json) needed an extra 4 KiB for the final 73 bytes on both insertion and deletion. Neither a one-byte shift nor unrelated input benefited from the new search.
 
-The new file starts sparse. For each nonzero block we compare Git's bytes with the private snapshot at the same offset first, then at the offset predicted by the length difference if that difference is a whole number of blocks. A match can span many pipe reads but costs one range clone. If the filesystem refuses it, the same verified bytes are copied. A partial last block is only eligible for sharing at a common EOF. This is a checkout optimization, not an in-place rewrite or a general diff engine.
+The new file starts sparse. For each nonzero block we compare Git's bytes with the private snapshot at the same offset first, then at the offset predicted by the length difference if that difference is a whole number of blocks. A match can span many pipe reads but costs one range clone. If the filesystem refuses it, the same verified bytes are copied. A partial block can be shared when the range ends at both files' ends, even at different offsets. This is a checkout optimization, not an in-place rewrite or a general diff engine.
 
 Run `TMPDIR=/path/on/btrfs python3 -B tests/layouts.py ./bloodtrees` for linked and independent checkouts. It checks the extent union including the source, sparse output, a shifted run split at a pipe boundary, post-checkout edits, Git status, and the original files and index.
 

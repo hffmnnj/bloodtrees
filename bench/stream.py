@@ -64,6 +64,18 @@ def batch(count, size, changed):
         yield f"data/{i:03}.bin", target, donor
 
 
+def uneven():
+    # Put the large files together to expose schedulers that split by path count.
+    for i in range(64):
+        size = (2 << 20) + 59 if i < 8 else (256 << 10) + 27
+        target = payload(("skew", i), size)
+        donor = bytearray(target)
+        for j in range(4):
+            offset = j * 65536 + BLOCK
+            donor[offset:offset + BLOCK] = payload(("edit", j, i), BLOCK)
+        yield f"data/{i:03}.bin", target, donor
+
+
 def layouts():
     # A shifted suffix can only be cloned at filesystem block boundaries.
     # Leave an incomplete last block and cross pipe windows mid-run.
@@ -133,7 +145,26 @@ def measure(meter, cmd, src, dest, info, expected, current, seen):
     return [add, status, round(add + status, 3), rss, writes, exclusive(paths)]
 
 
-def benchmark(binary, parent, baseline, layout=False):
+def repositories(root, cases, readers):
+    for tag, files in cases.items():
+        src, info, expected, current = fixture(root, tag, files)
+        yield tag, src, info, expected, current
+        if not readers:
+            continue
+        # An ordinary local clone would reuse the original loose objects.
+        packed = root / f"{tag}-packed"
+        run(root, "git", "clone", "-q", "--no-local", "--", src, packed)
+        indexes = list((packed / ".git/objects/pack").glob("*.idx"))
+        require(indexes, "transport clone produced no packs")
+        report = run(packed, "git", "verify-pack", "-v", *indexes)
+        deltas = sum(len(row.split()) == 7 and row.split()[1] == "blob" for row in report.splitlines())
+        require(deltas, "no delta-compressed blobs found")
+        verify(packed, info["donor_revision"], current)
+        exclusive([packed / name for name in expected])
+        yield f"{tag}-packed", packed, dict(info, delta_blobs=deltas), expected, current
+
+
+def benchmark(binary, parent, baseline, layout=False, readers=False, retire=False):
     require(run(parent, "stat", "-f", "-c", "%T", ".") == "btrfs", "choose a Btrfs --parent")
     root = Path(tempfile.mkdtemp(prefix="bloodtrees-stream-", dir=parent))
     print(f"Retained fixture: {root}", file=sys.stderr)
@@ -145,15 +176,17 @@ def benchmark(binary, parent, baseline, layout=False):
     if baseline:
         commands["previous"] = [baseline, "add", "--linked"]
     samples, fixtures, medians = [], {}, {}
-    if layout:
+    if readers:
+        cases = dict(many=batch(80, 256 << 10, 80), uneven=uneven(), large=batch(128, 256 << 10, 128))
+    elif layout:
         cases = dict(layouts())
     else:
         cases = {tag: single(tag) for tag in ("longer", "shorter", "text", "clean")}
         cases.update(mixed=batch(32, 1 << 20, 12), all=batch(16, 1 << 20, 16),
                      many=batch(80, 256 << 10, 80), few=batch(80, 256 << 10, 2))
-    for tag, files in cases.items():
-        src, info, expected, current = fixture(root, tag, files)
+    for tag, src, info, expected, current in repositories(root, cases, readers):
         fixtures[tag] = info
+        registry = run(src, "git", "worktree", "list", "--porcelain", "-z")
         stamps = {src / name: (src / name).stat() for name in expected}
         seen = {inode(path) for path in stamps}
         for i, order in enumerate(itertools.permutations(commands), 1):
@@ -164,6 +197,15 @@ def benchmark(binary, parent, baseline, layout=False):
                     after = path.stat()
                     require(os.path.samestat(after, st) and after.st_mtime_ns == st.st_mtime_ns, "source changed")
                 samples.append([tag, i, tool, *values])
+                if retire:
+                    # Only our exact disposable registration, after measure() checked
+                    # its identity, contents, HEAD, detached state and cleanliness.
+                    now = run(src, "git", "worktree", "list", "--porcelain", "-z")
+                    require(dest.parent == root and dest.resolve() == dest and
+                            f"worktree {dest}" in now.split("\0"), "unexpected worktree path")
+                    run(src, "git", "worktree", "remove", "--", dest)
+                    require(not dest.exists() and run(src, "git", "worktree", "list", "--porcelain", "-z")
+                            == registry, "registration not retired")
         medians[tag] = {}
         for tool in commands:
             rows = [r for r in samples if r[0] == tag and r[2] == tool]
@@ -180,10 +222,14 @@ if __name__ == "__main__":
     cli.add_argument("binary", type=Path)
     cli.add_argument("--parent", type=Path, required=True)
     cli.add_argument("--baseline", type=Path)
-    cli.add_argument("--layout", action="store_true", help="shifted, zeroed and unrelated data")
+    cases = cli.add_mutually_exclusive_group()
+    cases.add_argument("--layout", action="store_true", help="shifted, zeroed and unrelated data")
+    cases.add_argument("--readers", action="store_true", help="many changed files, loose and packed")
+    cli.add_argument("--retire", action="store_true", help="retire verified disposable worktrees after measuring")
     args = cli.parse_args()
     baseline = args.baseline.resolve(strict=True) if args.baseline else None
-    result = benchmark(args.binary.resolve(strict=True), args.parent.resolve(strict=True), baseline, args.layout)
+    result = benchmark(args.binary.resolve(strict=True), args.parent.resolve(strict=True), baseline,
+                       args.layout, args.readers, args.retire)
     samples = result.pop("samples")
     print(json.dumps(result, indent=2).removesuffix("\n}") + ',\n  "samples": [')
     print(",\n".join("    " + json.dumps(row) for row in samples))

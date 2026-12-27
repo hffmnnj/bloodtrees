@@ -40,12 +40,12 @@ On a [64 MiB checkout](bench/space.json), we edited 16 files in place, 4 KiB eac
 
 ![Exclusive working-file data after edits. Each square represents 64 KiB. Git used 1,024 squares and btree used one.](art/scale.svg)
 
-**What if the edit moves everything after it?** When switching revisions, Bloodtrees can reuse blocks at different offsets. A 64 KiB insertion in a 4 MiB binary needed **68 KiB of private data**, including the final partial block. A one-byte insertion broke alignment and still needed 3,592 KiB. Git was faster on both. [All 108 checkouts](bench/README.md#shifted-blocks-and-holes)
+**What if the edit moves everything after it?** When switching revisions, Bloodtrees can share the rest of the file at a new offset. In a 4 MiB binary, **inserting 64 KiB cost 64 KiB of private file data. Removing 64 KiB cost zero.** A one-byte insertion broke alignment and needed 3,592 KiB. Git was faster on all three. [All 108 checkouts](bench/README.md#shifted-blocks-and-holes)
 
 <details>
 <summary>Exact measurements, renamed files and different revisions</summary>
 
-![A 64 KiB aligned insertion used 4,164 KiB with Git, 3,656 KiB with the previous btree and 68 KiB now.](art/layout.svg)
+![A 64 KiB aligned insertion used 4,164 KiB with Git, 3,656 KiB before shifted clones and 64 KiB now.](art/layout.svg)
 
 | Command | At creation | After edits | Median creation |
 | --- | ---: | ---: | ---: |
@@ -194,9 +194,11 @@ Ready includes creation **and the first `git status`**. Stage columns are median
 [Raw timings](bench/race.json) · [All ten races and outliers](bench/README.md#two-complete-runs) · [Where the time went](bench/README.md#finding-the-bottleneck) · [Reproduce](bench/README.md)
 
 <details>
-<summary>Switching revisions: eight more comparisons with stock Git</summary>
+<summary>Switching revisions: speed, memory and disk use</summary>
 
-With 12 of 32 files changed, `btree` was ready in **166 ms with 432 KiB of private file data**. Git took 240 ms and used 32,896 KiB. Git won five of the eight ready-time comparisons, including all three single-file revision changes.
+**80 changed files, one packed repository.** Reusing Git readers cut creation time from 74 to 55 ms. Through first status, Git was faster: 104 vs 124 ms. Bloodtrees used **2,880 vs 20,800 KiB** of private file data, and its largest process peaked at **11.6 vs 41.6 MiB** during creation. [Loose and packed repositories](bench/README.md#reusing-git-readers)
+
+In an earlier run with 12 of 32 files changed, `btree` was ready in **166 ms with 432 KiB of private file data**. Git took 240 ms and used 32,896 KiB. Git won five of the eight ready-time comparisons, including all three single-file revision changes.
 
 ![Time through first Git status and reduction in exclusive file extents across eight workloads](art/stream.svg)
 
@@ -340,4 +342,4 @@ Live compaction never patches your files. It compares up to eight tracked files 
 
 </details>
 
-[Blood source](checkout.blood) · [Early cloning](pipeline.blood) · [Native adapter](native/clone.c) · [Self-hosting test](tests/dogfood.py) · [Illustrations](art/draw.d) · [Field test](art/field.d) · [Replay](art/race.d)
+[Blood source](checkout.blood) · [Changed files](delta.blood) · [Early cloning](pipeline.blood) · [Native adapter](native/clone.c) · [Self-hosting test](tests/dogfood.py) · [Illustrations](art/draw.d) · [Field test](art/field.d) · [Replay](art/race.d)
