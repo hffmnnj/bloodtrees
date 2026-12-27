@@ -116,6 +116,7 @@ priv struct Seed {
     revision: bool = false
     repair: bool = false
     prechecked: bool = false
+    plain: bool = false
     unsized: bool = false
     sparse_tip: str = ""
     locations: Locations = Locations {}
@@ -755,6 +756,7 @@ priv fn write_fresh(dest: str, state: str, batch: Vec<Entry>, jobs: Vec<CloneJob
     needs { std.sys.Process, Extents, std.tasks.Tasks } fails { Problem, std.sys.IoError } {
     let clones: Vec<CloneJob> = []
     let names: Vec<str> = []
+    let large = false
     let j: u64 = 0
     for i in 0..batch.len() {
         if j < jobs.len() && jobs[j].index == i { j += 1; continue }
@@ -766,6 +768,7 @@ priv fn write_fresh(dest: str, state: str, batch: Vec<Entry>, jobs: Vec<CloneJob
         let .Some(path) = known else {
             let _ = seed.fresh.insert(e.oid.clone(), e.path.clone())
             seed.fresh_bytes += e.blob_size
+            if e.blob_size > 1048576 { large = true }
             names.push(e.path.clone())
             continue
         }
@@ -775,8 +778,17 @@ priv fn write_fresh(dest: str, state: str, batch: Vec<Entry>, jobs: Vec<CloneJob
                                temp: std.path.join(state, name), name, bytes: e.blob_size, mode, moved: true })
     }
     if !names.is_empty() {
-        let _ = checkout_paths(dest, names, false, true)?
         seed.totals.written += names.len()
+        // The whole-tree preflight bounds both the list and its bytes.
+        // Keep ordinary checkout and sharding for other batches.
+        if large && seed.plain && names.len() < 256 {
+            let args = checkout_args(true)
+            args.push("--")
+            args.append_move(move names)
+            let _ = git(dest, move args)?
+        } else {
+            let _ = checkout_paths(dest, names, false, true)?
+        }
     }
     clones
 }
@@ -959,6 +971,13 @@ priv fn checkout_runs(dest: str, paths: Vec<str>, first: u64, end: u64)
     }
 }
 
+priv fn checkout_args(stream: bool) -> Vec<str> {
+    let args: Vec<str> = if stream { tree_windows() } else { [] }
+    if stream { args.push("-c"); args.push("core.bigFileThreshold=1m") }
+    args.append_move(["-c", "checkout.workers=4", "-c", "checkout.thresholdForParallelism=16", "checkout-index"])
+    args
+}
+
 // Let Git handle inline-sized files and copy-only volumes in parallel.
 // Don't populate the stat cache here: a non-invertible filter must still
 // fail the final comparison, even across a filesystem timestamp boundary.
@@ -975,7 +994,7 @@ priv fn checkout_paths(dest: str, names: Vec<str>, entire: bool, prechecked: boo
         return true
     }
     while i < names.len() {
-        let args: Vec<str> = ["-c", "checkout.workers=4", "-c", "checkout.thresholdForParallelism=16", "checkout-index"]
+        let args = checkout_args(false)
         args.push(if entire && !parallel { "-a" } else { "--" })
         let attrs: Vec<str> = ["check-attr", "--cached", "--all", "-z", "--"]
         let length: u64 = 0
@@ -1093,8 +1112,8 @@ priv fn tree_rules(dest: str, oid: str, tree: Option<str>) -> Option<str> needs 
     if answer is .Some(data) && lf_rules(data) { answer } else { .None }
 }
 
-// Tree walks can map a whole pack for one small header per object.
-// Bound just the two Git readers, not the user's repository settings.
+// A header lookup or a large delta can map an entire pack. Limit the
+// windows for just this reader, not the user's repository settings.
 priv fn tree_windows() -> Vec<str> {
     ["-c", "core.packedGitWindowSize=1m", "-c", "core.packedGitLimit=2m"]
 }
@@ -1234,7 +1253,8 @@ priv fn populate(source: str, dest: str, state: str, volume: i32, plan: Prepared
     seed.unsized = !use_tree && !cfg.sparse && opt.cones.is_empty()
     if volume == 2 && (cfg.sparse || !opt.cones.is_empty()) { seed.sparse_tip = oid.clone() }
     seed.prechecked = use_tree && plan.rules.is_some()
-    if seed.revision && seed.prechecked && seed.raw && !cfg.auto && !cfg.native_crlf && plan.rules == .Some("") {
+    seed.plain = seed.prechecked && seed.raw && !cfg.auto && !cfg.native_crlf && plan.rules == .Some("")
+    if seed.revision && seed.plain {
         seed.locations.requested = plan.tree.clone() ?? ""
     }
     let listing: Vec<str> = ["ls-files", "-stz"]
@@ -1336,13 +1356,16 @@ priv fn verify_working_files(dest: str, batch: Vec<Entry>, seed: Seed)
     if (complete || sparse) && std.os.target() == .Linux && bytes >= 2097152 {
         width = std.num.min(checkout_width(), std.num.min(batch.len(), bytes / 1048576))
     }
+    // Each parallel status worker could otherwise map a full copy.
+    let stream = seed.plain && seed.raw && !seed.fresh.is_empty() && bytes > 1048576
     let jobs: Vec<std.sys.Command> = []
     for i in 0..width {
         let cmd = std.sys.command("git")
         cmd.cwd = dest.clone()
-        cmd.args = ["--no-optional-locks", "--literal-pathspecs", "-c", "core.fsmonitor=false",
+        cmd.args = if stream { ["-c", "core.bigFileThreshold=1m"] } else { [] }
+        cmd.args.append_move(["--no-optional-locks", "--literal-pathspecs", "-c", "core.fsmonitor=false",
                     "status", "--porcelain=v1", "-z", "--untracked-files=no",
-                    "--no-renames", "--ignore-submodules=none", "--"]
+                    "--no-renames", "--ignore-submodules=none", "--"])
         if width > 1 {
             let start = i * batch.len() / width
             let end = (i + 1) * batch.len() / width

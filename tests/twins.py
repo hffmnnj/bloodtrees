@@ -82,6 +82,10 @@ def across_batches(root, binary):
 SHIM = """#!/bin/sh
 set -eu
 case " $* " in
+  *" core.bigFileThreshold=1m "*" checkout-index "*)
+    touch "$CASE/streaming" ;;
+esac
+case " $* " in
   *" ls-files --deleted "*)
     if test "$MODE" = denied && test -d "$CASE/fired"; then
         chmod 600 one
@@ -104,14 +108,15 @@ exec "$REAL" "$@"
 """
 
 
-def failure_cases(root, binary):
+def failure_cases(root, binary, large=False):
     src = root / "races"
     run(root, "git", "init", "-q", "-b", "main", src)
     base = commit(src, {"keep": b"untouched\n"}, "base", set())
-    data = b"hello\n" * 4096
+    data = b"hello\n" * (200000 if large else 4096)
     rev = commit(src, {"one": data, "two": data}, "add twins", set())
     run(src, "git", "switch", "-q", "--detach", base)
     attr = src / ".git/info/attributes"
+    config = (src / ".git/config").read_bytes()
     wrapper = root / "git"
     wrapper.write_text(SHIM)
     wrapper.chmod(0o700)
@@ -129,6 +134,8 @@ def failure_cases(root, binary):
         p = subprocess.run([binary, "add", dest, rev, "--linked"], cwd=src, env=env,
                            text=True, capture_output=True, timeout=60)
         admin = Path(run(dest, "git", "rev-parse", "--absolute-git-dir"))
+        require((case / "streaming").exists() == large, "wrong checkout reader")
+        require((src / ".git/config").read_bytes() == config, "local Git options persisted")
         if mode == "denied":
             require(not p.returncode and (case / "fallback").exists(), p)
             require(all((dest / n).read_bytes() == data for n in ("one", "two")), "wrong fallback bytes")
@@ -149,6 +156,7 @@ def failure_cases(root, binary):
     require((dest / "one").read_bytes() == data and
             (dest / "two").read_bytes() == data.replace(b"\n", b"\r\n"), "bypassed conversion")
     require(not run(dest, "git", "status", "--porcelain"), "dirty conversion")
+    require((src / ".git/config").read_bytes() == config, "changed Git configuration")
 
 
 if __name__ == "__main__":
@@ -161,4 +169,6 @@ if __name__ == "__main__":
         check(root, binary, fmt)
     across_batches(root, binary)
     failure_cases(root, binary)
+    (root / "large").mkdir()
+    failure_cases(root / "large", binary, large=True)
     print("ok: repeated absent blobs across batches, modes, unions, copy, SHA-256, collisions, edits and conversion")

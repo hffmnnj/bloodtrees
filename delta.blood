@@ -105,12 +105,11 @@ priv fn patch_group(state: str, entries: Vec<Entry>, jobs: Vec<CloneJob>, todo: 
 
         let cmd = std.sys.command("git")
         cmd.cwd = state.clone()
-        // A long-lived reader can otherwise retain many earlier pack
-        // windows and delta bases. These limits apply only to this child.
-        cmd.args = if batch {
-            ["-c", "core.deltaBaseCacheLimit=512k", "-c", "core.packedGitWindowSize=1m",
-             "-c", "core.packedGitLimit=2m", "cat-file", "--batch"]
-        } else { ["cat-file", "blob", entry.oid.clone()] }
+        // Even one large delta can map a full pack alongside its base.
+        // Limit the mapping for this reader, not the user's repository.
+        cmd.args = if batch || entry.blob_size > 1048576 { tree_windows() } else { [] }
+        if batch { cmd.args.append_move(["-c", "core.deltaBaseCacheLimit=512k", "cat-file", "--batch"]) }
+        else { cmd.args.append_move(["cat-file", "blob", entry.oid.clone()]) }
         let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions {
             stdin: if batch { .Pipe } else { .Null }, stdout: .Capture, stderr: .Inherit,
             own_group: true, reset_sigpipe: true
