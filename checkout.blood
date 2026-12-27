@@ -483,6 +483,7 @@ priv fn stream_blob(state: str, e: Entry, input: i32, fd: i32) -> u64
     let child = git_reader(state, ["cat-file", "blob", e.oid.clone()])?
     let offset: u64 = 0
     let shared: u64 = 0
+    let pending: [i64; 1] = [0]
     {
         errdefer child.abort()
         let buf = std.bytes.Bytes.with_capacity(65536)
@@ -492,7 +493,7 @@ priv fn stream_blob(state: str, e: Entry, input: i32, fd: i32) -> u64
             }
             while buf.len() >= 32768 || (!buf.is_empty() && buf.len() == e.blob_size - offset) {
                 let n = std.num.min(buf.len(), 32768u64)
-                let matching = Extents.delta_write(input, fd, offset, buf.view_range(0, n))
+                let matching = Extents.delta_write(input, fd, offset, buf.view_range(0, n), mut pending[0..1])
                 if matching < 0 { fail Problem { message: "could not patch ${e.path}" } }
                 shared += matching.to_u64()
                 offset += n
@@ -500,14 +501,15 @@ priv fn stream_blob(state: str, e: Entry, input: i32, fd: i32) -> u64
             }
         }
     }
-    if child.close()? != .Code(0) || offset != e.blob_size {
+    if child.close()? != .Code(0) || offset != e.blob_size || pending[0] != 0 {
         fail Problem { message: "unexpected Git blob for ${e.path}" }
     }
     shared
 }
 
 // A Git checkout followed by deduplication first allocates the whole
-// blob. Instead patch just the differing blocks of an unnamed clone.
+// blob. Instead assemble it from verified ranges, private bytes and holes
+// in an unnamed file. The entire result still has to pass Git's hash.
 priv fn delta_candidate(state: str, e: Entry, job: CloneJob, info: std.sys.Stat) -> (bool, Option<u64>)
     needs { Extents, std.sys.Process } fails { Problem, std.sys.IoError } {
     provide { std.mem.Arena } {

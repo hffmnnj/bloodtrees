@@ -520,11 +520,8 @@ int bt_delta_open(const char *dir, const char *name, uint64_t dev, uint64_t inod
         int error = close(in);
         return close(parent) || error ? -1 : 0;
     }
-    // Trim to a whole block when shrinking. The last partial block
-    // must be private if the old and new EOFs differ.
-    if (ioctl(out, FICLONE, in) || fstat(out, &st) ||
-        ((uint64_t)st.st_size > size && ftruncate(out, size - size % pool_block)))
-        return bt_delta_close(in, out, parent);
+    // Establish EOF up front: a new suffix may consist entirely of holes.
+    if (ftruncate(out, size)) return bt_delta_close(in, out, parent);
     if (fstatat(parent, name, &st, AT_SYMLINK_NOFOLLOW) || st.st_dev != dev ||
         st.st_ino != inode || st.st_nlink != 1 || unlinkat(parent, name, 0)) {
         bt_delta_close(in, out, parent);
@@ -540,32 +537,106 @@ int bt_delta_open(const char *dir, const char *name, uint64_t dev, uint64_t inod
 #endif
 }
 
+#if defined(__linux__)
+// The length difference predicts an aligned suffix after an insertion or
+// deletion. Only clone runs already compared with Git's blob. A failed
+// range clone can still use those same bytes from the held private file.
+enum { delta_blocks = 8, delta_window = delta_blocks * pool_block };
+
+static int64_t clone_run(int in, int out, off_t dest, off_t delta, size_t len,
+                         unsigned char scratch[delta_window]) {
+    off_t src = dest + delta;
+    if (src < 0 || delta % pool_block) return -1;
+    struct file_clone_range q = { .src_fd = in, .src_offset = src,
+        .src_length = len, .dest_offset = dest };
+    if (!ioctl(out, FICLONERANGE, &q)) return (int64_t)len;
+    while (len) {
+        size_t n = len < delta_window ? len : delta_window;
+        if (pread(in, scratch, n, src) != (ssize_t)n || pwrite(out, scratch, n, dest) != (ssize_t)n) return -1;
+        src += n;
+        dest += n;
+        len -= n;
+    }
+    return 0;
+}
+#endif
+
 // Read the private candidate, not the anonymous output.
 // Sequential readahead on the output can turn tiny writes into large
 // dirty folios. Every window starts at a whole block.
-int64_t bt_delta_write(int in, int fd, uint64_t offset, const unsigned char *blob, size_t len) {
+int64_t bt_delta_write(int in, int fd, uint64_t offset, const unsigned char *blob, size_t len,
+                       int64_t *pending, size_t count) {
 #if defined(__linux__)
-    unsigned char buf[8 * pool_block];
-    struct stat st;
+    unsigned char buf[delta_window];
+    static const unsigned char zero[pool_block];
+    struct stat st, source;
     if (offset % pool_block || len > sizeof buf || !len || offset > INT64_MAX - sizeof buf ||
-        fstat(fd, &st) || st.st_nlink || !S_ISREG(st.st_mode)) return -1;
+        count != 1 || !pending || *pending > (int64_t)offset || *pending < -(int64_t)offset || *pending % pool_block ||
+        fstat(fd, &st) || st.st_nlink || !S_ISREG(st.st_mode) ||
+        fstat(in, &source) || source.st_nlink || !S_ISREG(source.st_mode) ||
+        source.st_dev != st.st_dev || source.st_ino == st.st_ino ||
+        offset + len > (uint64_t)st.st_size || (len % pool_block && offset + len != (uint64_t)st.st_size)) return -1;
+    off_t delta = source.st_size - st.st_size;
     ssize_t n = pread(in, buf, len, offset);
     if (n < 0) return -1;
-    if (len % pool_block && (uint64_t)st.st_size != offset + len) n -= n % pool_block;
-    size_t start = 0, matched = 0;
+    // Only a common EOF permits sharing the last partial block.
+    if (len % pool_block && delta) n -= n % pool_block;
+    enum { direct, write_data, hole, shifted } op[delta_blocks];
+    size_t matched = 0, first = len;
     for (size_t i = 0; i < len; i += pool_block) {
         size_t size = len - i < pool_block ? len - i : pool_block;
-        if (i + size > (size_t)n || memcmp(buf + i, blob + i, size)) continue;
-        if (start < i && pwrite(fd, blob + start, i - start, offset + start) != (ssize_t)(i - start))
-            return -1;
-        matched += size;
-        start = i + size;
+        if (!memcmp(blob + i, zero, size)) {
+            op[i / pool_block] = hole;
+        } else if (i + size <= (size_t)n && !memcmp(buf + i, blob + i, size)) {
+            op[i / pool_block] = direct;
+        } else {
+            op[i / pool_block] = write_data;
+            if (i < first) first = i;
+        }
     }
-    if (start < len && pwrite(fd, blob + start, len - start, offset + start) != (ssize_t)(len - start))
-        return -1;
+    // Only retry differing, nonzero blocks at the alternate offset.
+    if (delta && !(delta % pool_block)) {
+        off_t pos = (off_t)offset + delta;
+        if (pos < 0 && (size_t)-pos > first) first = (size_t)-pos;
+        size_t stop = len - len % pool_block;
+        if (first < stop) {
+            if (pread(in, buf + first, stop - first, pos + (off_t)first) != (ssize_t)(stop - first)) return -1;
+            for (size_t i = first; i < stop; i += pool_block) {
+                if (op[i / pool_block] == write_data && !memcmp(buf + i, blob + i, pool_block))
+                    op[i / pool_block] = shifted;
+            }
+        }
+    }
+    // One signed byte count represents the unfinished direct (+) or
+    // shifted (-) run. The EOF flush is part of this last window.
+    for (size_t i = 0; ; ) {
+        if (i == len && offset + i < (uint64_t)st.st_size) break;
+        size_t at = i / pool_block;
+        if (*pending && (i == len || op[at] != (*pending > 0 ? direct : shifted))) {
+            size_t size = (size_t)(*pending > 0 ? *pending : -*pending);
+            int64_t shared = clone_run(in, fd, offset + i - size, *pending > 0 ? 0 : delta, size, buf);
+            if (shared < 0) return -1;
+            matched += (size_t)shared;
+            *pending = 0;
+        }
+        if (i == len) break;
+        size_t end = i + pool_block;
+        while (end < len && op[at] == op[end / pool_block]) end += pool_block;
+        if (end > len) end = len;
+        size_t bytes = end - i;
+        switch (op[at]) {
+            case shifted: *pending -= (int64_t)bytes; break;
+            case direct: *pending += (int64_t)bytes; break;
+            case hole: break;
+            case write_data:
+                if (pwrite(fd, blob + i, bytes, offset + i) != (ssize_t)bytes) return -1;
+                break;
+        }
+        i = end;
+    }
     return (int64_t)matched;
 #else
-    (void)in; (void)fd; (void)offset; (void)blob; (void)len;
+    (void)in; (void)fd; (void)offset; (void)blob; (void)len; (void)pending; (void)count;
     return -1;
 #endif
 }

@@ -64,6 +64,23 @@ def batch(count, size, changed):
         yield f"data/{i:03}.bin", target, donor
 
 
+def layouts():
+    # A shifted suffix can only be cloned at filesystem block boundaries.
+    # Leave an incomplete last block and cross pipe windows mid-run.
+    body = payload("layout", (4 << 20) + 73)
+    start = 127 * BLOCK
+    extra = payload("insertion", 16 * BLOCK)
+    larger = body[:start] + extra + body[start:]
+    gap = 3 << 20
+    blank = body[:start] + bytes(gap) + body[start + gap:]
+    yield "insert", [("image.bin", larger, body)]
+    yield "delete", [("image.bin", body, larger)]
+    yield "clear", [("image.bin", blank, body)]
+    yield "extend", [("image.bin", body + bytes(gap), body)]
+    yield "one-byte", [("image.bin", body[:start] + b"x" + body[start:], body)]
+    yield "replace", [("image.bin", payload("replacement", len(body)), body)]
+
+
 def fixture(root, tag, files):
     src = root / f"{tag}-source"
     run(root, "git", "init", "-q", "-b", "bench", src)
@@ -116,7 +133,7 @@ def measure(meter, cmd, src, dest, info, expected, current, seen):
     return [add, status, round(add + status, 3), rss, writes, exclusive(paths)]
 
 
-def benchmark(binary, parent, baseline):
+def benchmark(binary, parent, baseline, layout=False):
     require(run(parent, "stat", "-f", "-c", "%T", ".") == "btrfs", "choose a Btrfs --parent")
     root = Path(tempfile.mkdtemp(prefix="bloodtrees-stream-", dir=parent))
     print(f"Retained fixture: {root}", file=sys.stderr)
@@ -128,9 +145,12 @@ def benchmark(binary, parent, baseline):
     if baseline:
         commands["previous"] = [baseline, "add", "--linked"]
     samples, fixtures, medians = [], {}, {}
-    cases = {tag: single(tag) for tag in ("longer", "shorter", "text", "clean")}
-    cases.update(mixed=batch(32, 1 << 20, 12), all=batch(16, 1 << 20, 16),
-                 many=batch(80, 256 << 10, 80), few=batch(80, 256 << 10, 2))
+    if layout:
+        cases = dict(layouts())
+    else:
+        cases = {tag: single(tag) for tag in ("longer", "shorter", "text", "clean")}
+        cases.update(mixed=batch(32, 1 << 20, 12), all=batch(16, 1 << 20, 16),
+                     many=batch(80, 256 << 10, 80), few=batch(80, 256 << 10, 2))
     for tag, files in cases.items():
         src, info, expected, current = fixture(root, tag, files)
         fixtures[tag] = info
@@ -160,9 +180,10 @@ if __name__ == "__main__":
     cli.add_argument("binary", type=Path)
     cli.add_argument("--parent", type=Path, required=True)
     cli.add_argument("--baseline", type=Path)
+    cli.add_argument("--layout", action="store_true", help="shifted, zeroed and unrelated data")
     args = cli.parse_args()
     baseline = args.baseline.resolve(strict=True) if args.baseline else None
-    result = benchmark(args.binary.resolve(strict=True), args.parent.resolve(strict=True), baseline)
+    result = benchmark(args.binary.resolve(strict=True), args.parent.resolve(strict=True), baseline, args.layout)
     samples = result.pop("samples")
     print(json.dumps(result, indent=2).removesuffix("\n}") + ',\n  "samples": [')
     print(",\n".join("    " + json.dumps(row) for row in samples))
