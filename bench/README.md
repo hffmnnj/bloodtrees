@@ -184,6 +184,27 @@ python3 -B bench/cones.py ./bloodtrees --baseline "$prior/bloodtrees" \
   --parent /path/on/btrfs > cones.json
 ```
 
+### When a sparse donor has local edits
+
+[36 checkouts](cones-shift.json) · [Harness](cones.py) · [Scope and failure tests](../tests/sparse_pages.py)
+
+From a UI-only worktree, request 128 API files. In the primary checkout, a local edit has inserted or removed 4 KiB at the start of **every** API file. The UI worktree has no copies. All three commands must recover the committed contents and leave both existing checkouts alone.
+
+| Primary edit | Git ready | Previous ready | btree ready | Private data, Git / previous / btree |
+| --- | ---: | ---: | ---: | ---: |
+| Added a header to each 32 KiB file | 40.88 ms | 121.06 ms | 95.66 ms | 4 MiB / 4 MiB / **0 B** |
+| Removed a header from each 16 KiB file | 29.54 ms | 95.64 ms | 85.64 ms | 2 MiB / 2 MiB / **512 KiB** |
+
+These are medians across all six orders, including the first status. Four-worker Git was faster. Every command produced a 9,267-byte v4 index with 131 entries, including two collapsed directories. For every checkout we checked the working files' exclusive data against the increase in physical extent union across the primary and the new checkout. Neither number includes the index or metadata.
+
+The sparse index gives us object IDs but no blob sizes. Only after a private clone fails verification does btree ask the pinned tree for sizes, with literal path arguments for those misses. It rechecks attributes before publishing. Tests cover tabs, newlines, bracket patterns, full and sparse indexes, malformed and truncated responses, a late attribute change and a failing Git process.
+
+```sh
+# Build ab0e091 separately as above.
+python3 -B bench/cones.py ./bloodtrees --shifted --parent /path/on/btrfs \
+  --baseline "$prior/bloodtrees" > local-cones-shift.json
+```
+
 ## Scattered edits
 
 ![Exclusive data in the older version: 16 MiB for Git and git twig, 256 KiB for btree.](../art/pages.svg)
@@ -294,7 +315,31 @@ The first two workloads use files of 1 MiB + 73 bytes. The other two use 256 KiB
 
 [Ready time vs. exclusive data](../art/stream.svg) · [Chart source](../art/stream.d)
 
-Bloodtrees reads Git blobs in windows of at most 32 KiB. Up to eight readers can patch separate files. Large blobs get fewer readers, down to one for targets over 8 MiB. Each reader compares against a private snapshot, never the mutable source, and only writes to an unnamed file. Eligible files have a same-path source of at least 128 KiB, a target of 256 KiB to 128 MiB, and a tree-wide check that found no attributes. Git hashes the result before publication. For raw verification above 1 MiB, the Git child uses `core.bigFileThreshold=1m` without changing repository configuration. If the filesystem can't stage an anonymous file, Git checks out the file instead.
+Bloodtrees reads Git blobs in windows of at most 32 KiB. Up to eight readers can patch separate files. Large blobs get fewer readers, down to one for targets over 8 MiB. Each reader compares against a private snapshot, never the mutable source, and only writes to an unnamed file. This earlier build required a same-path source of at least 128 KiB, a target of 256 KiB to 128 MiB, and a tree-wide check that found no attributes. [The current thresholds are lower](#small-files-with-changed-blocks). Git hashes the result before publication. For raw verification above 1 MiB, the Git child uses `core.bigFileThreshold=1m` without changing repository configuration. If the filesystem can't stage an anonymous file, Git checks out the file instead.
+
+### Small files with changed blocks
+
+[108 checkouts](sector-edits.json) · [Harness](stream.py) · [Boundary and isolation tests](../tests/pages.py)
+
+A version header shifts every byte that follows. Looking only at identical offsets misses the entire file. On Btrfs, btree now tries the same streaming repair on small files that it used to reserve for targets of at least 256 KiB.
+
+| Requested files | Previous ready | btree ready | Git ready | Private data, previous → btree | Output blocks, previous → btree |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 128 × 32 KiB, donor added a header | 124.47 ms | **56.14 ms** | 35.38 ms | 4 MiB → **0 B** | 8,536 → 272 |
+| 128 × 16 KiB, donor lost a header | 93.36 ms | **46.34 ms** | 24.60 ms | 2 MiB → **512 KiB** | 4,424 → 1,296 |
+| 64 × 64 KiB, one edit each | 145.12 ms | **52.85 ms** | 34.67 ms | 256 KiB → 256 KiB | 8,408 → 648 |
+| 256 × 8 KiB, one edit each | 135.53 ms | **79.28 ms** | 28.90 ms | 1 MiB → 1 MiB | 4,664 → 2,504 |
+| 64 × 64 KiB, unrelated files | 139.96 ms | **43.85 ms** | 32.40 ms | 4 MiB → 4 MiB | 8,408 → 8,328 |
+| 128 × 32 KiB, unchanged | 37.71 ms | 39.62 ms | 34.15 ms | 0 B → 0 B | 176 → 176 |
+
+Four-worker Git won all six timings and allocated the full target size in every case. Against [ab0e091](https://github.com/hffmnnj/bloodtrees/tree/ab0e091cf38028fb681125c53b2e11e47339dbd9) the new build was faster on all five changed inputs and 1.91 ms slower on the clean control. Timings are medians through first status over all six orders. Headers and edits are 4 KiB. The meter's output blocks include Git administration, not just file data. Exclusive non-inline working data was measured in every checkout.
+
+Both inputs must have at least one 4 KiB sector, and at least one must be longer. The target limit is still 128 MiB. After a sector-aligned insertion or deletion, the unchanged suffix can still share blocks. The code also checks a unique alternate filename with a different length if the smaller file is at least half the size of the larger. Git rehashes the result before publication. If either file is too small or the attributes need conversion, the normal checkout path remains available.
+
+```sh
+python3 -B bench/stream.py ./bloodtrees --parent /path/on/btrfs \
+  --baseline "$prior/bloodtrees" --pages --retire > local-sector-edits.json
+```
 
 ### Reusing Git readers
 

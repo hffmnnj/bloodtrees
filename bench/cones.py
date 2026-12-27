@@ -14,7 +14,7 @@ import time
 
 from indexes import FIELDS, check, commands
 from pool import unique
-from run import ENV, digest, require, run, seed
+from run import ENV, digest, payload, require, run, seed
 
 
 def state(tree):
@@ -23,7 +23,7 @@ def state(tree):
             run(tree, "git", "--no-optional-locks", "status", "--porcelain")]
 
 
-def profile(base, tools, count, size, dirty):
+def profile(base, tools, count, size, dirty, shift=0):
     base.mkdir()
     paths = [f"data/api/block-{i:04}.bin" for i in range(count)]
     primary = seed(base, [(name, name, size) for name in paths] + [("data/ui/main.bin", "ui", 65536)])
@@ -33,13 +33,18 @@ def profile(base, tools, count, size, dirty):
     run(primary, tools["btree"], "add", ui, "--linked", "--only", "data/ui", "--compact-index")
     require(not (ui / "data/api").exists(), "caller should not have the requested files")
     (ui / "data/ui/main.bin").write_bytes(b"local edit")
-    if dirty:
+    if shift:
+        for name in paths:
+            path = primary / name
+            data = path.read_bytes()
+            path.write_bytes(payload("insert:" + name, shift) + data if shift > 0 else data[-shift:])
+    elif dirty:
         with (primary / paths[0]).open("r+b") as f:
             f.write(b"uncommitted")
     originals = [primary / name for name in paths]
     files = [digest(f.read_bytes()) for f in originals]
     before = unique(originals)
-    require(before == count * size, "unexpected primary allocation")
+    require(before == count * (size + shift), "unexpected primary allocation")
     registry = run(primary, "git", "worktree", "list", "--porcelain", "-z")
     initial = [state(tree) for tree in (primary, ui)]
     samples, costs = [], {}
@@ -57,7 +62,8 @@ def profile(base, tools, count, size, dirty):
             costs_now = check(primary, dest, head, expected, count + 34, True, True)
             added = unique(originals + [dest / name for name in paths]) - before
             require(added == costs_now["workfile_exclusive_bytes"], "union and exclusive bytes differ")
-            require(added == (int(dirty) * 4096 if tool == "btree" else before), f"{tool}: {added} private bytes")
+            private = count * max(0, -shift) if shift else int(dirty) * 4096
+            require(added == (private if tool == "btree" else count * size), f"{tool}: {added} private bytes")
             require(costs.setdefault(tool, costs_now) == costs_now, "storage changed between runs")
             retire = time.perf_counter()
             run(primary, "git", "worktree", "remove", "--", dest)
@@ -73,7 +79,7 @@ def profile(base, tools, count, size, dirty):
     medians = {tool: {k: round(statistics.median(row[i] for row in samples if row[1] == tool), 3)
                       for i, k in enumerate(FIELDS, 2)} for tool in costs}
     print(base.name, costs, medians, file=sys.stderr, flush=True)
-    return dict(revision=head, files=count, bytes_per_file=size, dirty_primary=dirty,
+    return dict(revision=head, files=count, bytes_per_file=size, dirty_primary=dirty, primary_prefix_delta=shift,
                 sizes=costs, medians=medians, samples=samples)
 
 
@@ -82,6 +88,7 @@ if __name__ == "__main__":
     parser.add_argument("binary", type=Path)
     parser.add_argument("--baseline", type=Path, required=True)
     parser.add_argument("--parent", type=Path, required=True)
+    parser.add_argument("--shifted", action="store_true", help="insert or remove one page in every primary file")
     args = parser.parse_args()
     parent = args.parent.resolve(strict=True)
     require(os.geteuid() and run(parent, "stat", "-f", "-c", "%T", ".") == "btrfs", "use non-root Btrfs")
@@ -91,8 +98,11 @@ if __name__ == "__main__":
     tools = {"previous": args.baseline.resolve(strict=True), "btree": args.binary.resolve(strict=True)}
     run(root, *shlex.split(os.environ.get("CC", "cc")), "-O2", "-Wall", "-Wextra", "-Werror",
         Path(__file__).resolve().with_name("meter.c"), "-o", root / "meter")
+    results = (dict(insert=profile(root / "insert", tools, 128, 32768, True, 4096),
+                    remove=profile(root / "remove", tools, 128, 16384, True, -4096))
+               if args.shifted else
+               dict(large=profile(root / "large", tools, 24, 2 << 20, False),
+                    dirty=profile(root / "dirty", tools, 512, 16384, True)))
     print(json.dumps(dict(host=platform.platform(), git=run(root, "git", "--version"),
                           binaries={name: digest(exe.read_bytes()).hex() for name, exe in tools.items()},
-                          columns=["round", "tool", *FIELDS],
-                          large=profile(root / "large", tools, 24, 2 << 20, False),
-                          dirty=profile(root / "dirty", tools, 512, 16384, True)), indent=2))
+                          columns=["round", "tool", *FIELDS], **results), indent=2))

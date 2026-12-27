@@ -105,6 +105,29 @@ def rotations():
         yield tag, [(f"assets/{i:03}.bin", old[i], current[i]) for i in range(count)]
 
 
+def pages():
+    for tag, count, blocks in (("insert", 128, 8), ("remove", 128, 4),
+                               ("changed", 64, 16), ("pair", 256, 2),
+                               ("unrelated", 64, 16), ("clean", 128, 8)):
+        files = []
+        for i in range(count):
+            wanted = payload((tag, i), blocks * BLOCK)
+            edit = payload(("new", tag, i), BLOCK)
+            at = i % blocks * BLOCK
+            if tag == "insert":
+                donor = edit + wanted
+            elif tag == "remove":
+                donor = wanted[BLOCK:]
+            elif tag in ("changed", "pair"):
+                donor = wanted[:at] + edit + wanted[at + BLOCK:]
+            elif tag == "unrelated":
+                donor = payload(("other", i), len(wanted))
+            else:
+                donor = wanted
+            files.append((f"assets/{i:03}.bin", wanted, donor))
+        yield tag, files
+
+
 def fixture(root, tag, files):
     src = root / f"{tag}-source"
     run(root, "git", "init", "-q", "-b", "bench", src)
@@ -176,7 +199,7 @@ def repositories(root, cases, readers):
         yield f"{tag}-packed", packed, dict(info, delta_blobs=deltas), expected, current
 
 
-def benchmark(binary, parent, baseline, layout=False, readers=False, retire=False, rotate=False, native=False):
+def benchmark(binary, parent, baseline, case, retire):
     require(run(parent, "stat", "-f", "-c", "%T", ".") == "btrfs", "choose a Btrfs --parent")
     root = Path(tempfile.mkdtemp(prefix="bloodtrees-stream-", dir=parent))
     print(f"Retained fixture: {root}", file=sys.stderr)
@@ -188,25 +211,25 @@ def benchmark(binary, parent, baseline, layout=False, readers=False, retire=Fals
     if baseline:
         commands["previous"] = [baseline, "add", "--linked"]
     samples, fixtures, medians = [], {}, {}
-    if native:
+    if case == "native":
         commands["btree"] = [binary, "wt", "add", "--detach"]
         if baseline:
             commands["previous"] = [baseline, "wt", "add", "--detach"]
         cases = dict(rotations())
-    elif rotate:
+    elif case in ("rotations", "pages"):
         commands.pop("git")
         commands["git-4"] = ["git", "-c", "checkout.workers=4", "-c", "checkout.thresholdForParallelism=16",
                              "worktree", "add", "--detach"]
-        cases = dict(rotations())
-    elif readers:
+        cases = dict(pages() if case == "pages" else rotations())
+    elif case == "readers":
         cases = dict(many=batch(80, 256 << 10, 80), uneven=uneven(), large=batch(128, 256 << 10, 128))
-    elif layout:
+    elif case == "layout":
         cases = dict(layouts())
     else:
         cases = {tag: single(tag) for tag in ("longer", "shorter", "text", "clean")}
         cases.update(mixed=batch(32, 1 << 20, 12), all=batch(16, 1 << 20, 16),
                      many=batch(80, 256 << 10, 80), few=batch(80, 256 << 10, 2))
-    for tag, src, info, expected, current in repositories(root, cases, readers):
+    for tag, src, info, expected, current in repositories(root, cases, case == "readers"):
         fixtures[tag] = info
         registry = run(src, "git", "worktree", "list", "--porcelain", "-z")
         stamps = {src / name: (src / name).stat() for name in expected}
@@ -215,8 +238,13 @@ def benchmark(binary, parent, baseline, layout=False, readers=False, retire=Fals
             for tool in order:
                 dest = root / f"{tag}-{i}-{tool}"
                 values = measure(meter, commands[tool], src, dest, info, expected, current, seen)
-                if (rotate or native) and tool != "previous":
+                if case in ("rotations", "native") and tool != "previous":
                     private = info["target_bytes"] if tool in ("git", "git-4") else (1 << 20 if tag == "advance" else 0)
+                    require(values[-1] == private, f"{tag} {tool}: expected {private} private bytes, got {values[-1]}")
+                if case == "pages" and tool != "previous":
+                    private = info["files"] * BLOCK if tag in ("remove", "changed", "pair") else 0
+                    if tool == "git-4" or tag == "unrelated":
+                        private = info["target_bytes"]
                     require(values[-1] == private, f"{tag} {tool}: expected {private} private bytes, got {values[-1]}")
                 for path, st in stamps.items():
                     after = path.stat()
@@ -249,15 +277,15 @@ if __name__ == "__main__":
     cli.add_argument("--parent", type=Path, required=True)
     cli.add_argument("--baseline", type=Path)
     cases = cli.add_mutually_exclusive_group()
-    cases.add_argument("--layout", action="store_true", help="shifted, zeroed and unrelated data")
-    cases.add_argument("--readers", action="store_true", help="many changed files, loose and packed")
-    cases.add_argument("--rotations", action="store_true", help="occupied asset names and unchanged control vs four-worker Git")
-    cases.add_argument("--native", action="store_true", help="same assets via wt add and stock git worktree add")
+    cases.add_argument("--layout", dest="case", action="store_const", const="layout", help="shifted, zeroed and unrelated data")
+    cases.add_argument("--readers", dest="case", action="store_const", const="readers", help="many changed files, loose and packed")
+    cases.add_argument("--rotations", dest="case", action="store_const", const="rotations", help="occupied asset names vs four-worker Git")
+    cases.add_argument("--native", dest="case", action="store_const", const="native", help="same assets via wt add and stock git worktree add")
+    cases.add_argument("--pages", dest="case", action="store_const", const="pages", help="8–64 KiB assets with shifted, changed or unrelated pages")
     cli.add_argument("--retire", action="store_true", help="retire verified disposable worktrees after measuring")
     args = cli.parse_args()
     baseline = args.baseline.resolve(strict=True) if args.baseline else None
-    result = benchmark(args.binary.resolve(strict=True), args.parent.resolve(strict=True), baseline,
-                       args.layout, args.readers, args.retire, args.rotations, args.native)
+    result = benchmark(args.binary.resolve(strict=True), args.parent.resolve(strict=True), baseline, args.case, args.retire)
     samples = result.pop("samples")
     print(json.dumps(result, indent=2).removesuffix("\n}") + ',\n  "samples": [')
     print(",\n".join("    " + json.dumps(row) for row in samples))

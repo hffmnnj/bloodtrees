@@ -119,6 +119,7 @@ Separate [four-round storage run](bench/linux-btrfs.json), timed to command exit
 - **Renames:** 16 MiB moved to new paths, **0 B** of exclusive file data in both clone-first modes.
 - **Different revisions:** two files differed by 260 KiB. Git allocated 2 MiB; both clone-first modes used **260 KiB**. In a [separate test with 64 scattered edits](bench/README.md#scattered-edits), the older version of a 16 MiB file used **256 KiB** with btree versus 16 MiB with Git and git twig. Git was faster.
 - **Files that grew or shrank:** streaming avoided writing a full 16 MiB file before sharing it. Linux counted **98% fewer output blocks** than the previous build. On a clean 32 MiB file, peak memory for the largest process fell from 36.1 to 5.8 MiB. [All 144 runs](bench/README.md#streaming-large-files)
+- **Small files with new headers:** 128 files gained a 4 KiB header each. Checking out the old revision went from **4 MiB private to 0 B** and from **124 ms to 56 ms** through first status. Four-worker Git took 35 ms and wrote the full 4 MiB. [All 108 checkouts](bench/README.md#small-files-with-changed-blocks)
 - **Existing worktrees:** compacting a dirty Git checkout reduced its 64 MiB to **64 KiB** without replacing an inode or changing Git status.
 
 [Measurement details](bench/README.md) · [Benchmark script](bench/run.py)
@@ -232,7 +233,7 @@ btree add ../portable --copy
 
 `--only` selects Git sparse cones, including root files. Without it, a linked checkout honors the sparse selection Git inherits from the caller. `--copy` disables working-file cloning. In an independent checkout, `origin` points to the local source. Bring a branch back with `git fetch ../fix fix` and inspect `git log HEAD..FETCH_HEAD`.
 
-**Working on the UI and need the API?** Run the `--linked --only` example above from your UI worktree. If the API files are missing there, Bloodtrees can share matching tracked files from the primary checkout without expanding yours. On Btrfs, [48 MiB of API files needed 0 B of private file data](bench/README.md#switching-sparse-cones). In a second 8 MiB test with an uncommitted edit in the primary, the new checkout got the committed version and kept just **4 KiB** private. Tuned Git was faster to first status in both tests.
+**Working on the UI and need the API?** Run the `--linked --only` example above from your UI worktree. If the API files are missing there, Bloodtrees can share tracked files from the primary without expanding yours. On Btrfs, [48 MiB of API files needed 0 B of private file data](bench/README.md#switching-sparse-cones). Even with an extra 4 KiB header in each of 128 files in the primary, [the requested version shared all 4 MiB](bench/README.md#when-a-sparse-donor-has-local-edits). Tuned Git reached first status faster in both tests.
 
 **Large repository?** `--compact-index` asks Git to compress repeated path prefixes with index v4. With `--only`, Git also represents excluded directories with one entry each. On a [65,569-path fixture](bench/README.md#compact-indexes), the same 257 files needed **44 KiB instead of 8,752 KiB** of private index data. Expand later with `git -C ../api sparse-checkout add docs`. Omit the flag if your tools require a full index or use `core.splitIndex` with sparse cones.
 
