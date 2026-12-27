@@ -98,6 +98,8 @@ On a [64 MiB checkout](bench/space.json), we edited 16 files in place, 4 KiB eac
 
 **What if the edit moves everything after it?** When switching revisions, Bloodtrees can share the rest of the file at a new offset. In a 4 MiB binary, **inserting 64 KiB cost 64 KiB of private file data. Removing 64 KiB cost zero.** A one-byte insertion broke alignment and needed 3,592 KiB. Git was faster on all three. [All 108 checkouts](bench/README.md#shifted-blocks-and-holes)
 
+**Same size, different order.** When [neighboring 128 KiB sections traded places](bench/README.md#moving-sections-without-changing-file-size), Bloodtrees shared all 4 MiB instead of writing another copy. Finding the matches added 3.35 ms to the previous build’s median checkout time. Four-worker Git was faster.
+
 <details>
 <summary>Exact measurements, shifted blocks, renames and revisions</summary>
 

@@ -128,6 +128,22 @@ def pages():
         yield tag, files
 
 
+def moves():
+    # The first four donors have the same length as their targets. EOF
+    # conveys no information about the aligned displacements inside them.
+    body = payload("moved", 4 << 20)
+    step = 32 * BLOCK
+    header = payload("fresh", step)
+    for name, donor in (("prepend", header + body[:-step]),
+                        ("drop", body[step:] + header),
+                        ("neighbors", b"".join(body[i + step:i + 2 * step] + body[i:i + step]
+                                                for i in range(0, len(body), 2 * step))),
+                        ("replace", payload("unrelated", len(body))),
+                        ("unaligned", b"!" + body[:-1]),
+                        ("longer", header + body)):
+        yield name, [("image.bin", body, donor)]
+
+
 def fixture(root, tag, files):
     src = root / f"{tag}-source"
     run(root, "git", "init", "-q", "-b", "bench", src)
@@ -242,11 +258,12 @@ def benchmark(binary, parent, baseline, case, retire):
         if baseline:
             commands["previous"] = [baseline, "wt", "add", "--detach"]
         cases = dict(rotations())
-    elif case in ("rotations", "pages", "project"):
+    elif case in ("rotations", "pages", "moves", "project"):
         commands.pop("git")
         commands["git-4"] = ["git", "-c", "checkout.workers=4", "-c", "checkout.thresholdForParallelism=16",
                              "worktree", "add", "--detach"]
-        cases = {} if case == "project" else dict(pages() if case == "pages" else rotations())
+        source = {"pages": pages, "rotations": rotations, "moves": moves}
+        cases = {} if case == "project" else dict(source[case]())
     elif case == "readers":
         cases = dict(many=batch(80, 256 << 10, 80), uneven=uneven(), large=batch(128, 256 << 10, 128))
     elif case == "layout":
@@ -272,6 +289,10 @@ def benchmark(binary, parent, baseline, case, retire):
                     private = info["files"] * BLOCK if tag in ("remove", "changed", "pair") else 0
                     if tool == "git-4" or tag == "unrelated":
                         private = info["target_bytes"]
+                    require(values[-1] == private, f"{tag} {tool}: expected {private} private bytes, got {values[-1]}")
+                if case == "moves" and tool != "previous":
+                    moved = {"prepend": 128 << 10, "drop": 128 << 10, "neighbors": 0, "longer": 0}
+                    private = info["target_bytes"] if tool == "git-4" else moved.get(tag, info["target_bytes"])
                     require(values[-1] == private, f"{tag} {tool}: expected {private} private bytes, got {values[-1]}")
                 for path, st in stamps.items():
                     after = path.stat()
@@ -310,6 +331,7 @@ if __name__ == "__main__":
     cases.add_argument("--native", dest="case", action="store_const", const="native", help="same assets via wt add and stock git worktree add")
     cases.add_argument("--pages", dest="case", action="store_const", const="pages", help="8–64 KiB assets with shifted, changed or unrelated pages")
     cases.add_argument("--project", dest="case", action="store_const", const="project", help="three pinned Bloodtrees revisions, requires full history")
+    cases.add_argument("--moves", dest="case", action="store_const", const="moves", help="equal-length files with moved sections and controls")
     cli.add_argument("--retire", action="store_true", help="retire verified disposable worktrees after measuring")
     args = cli.parse_args()
     baseline = args.baseline.resolve(strict=True) if args.baseline else None

@@ -387,6 +387,30 @@ The new file starts sparse. For each nonzero block we compare Git's bytes with t
 
 Run `TMPDIR=/path/on/btrfs python3 -B tests/layouts.py ./bloodtrees` for linked and independent checkouts. It checks the extent union including the source, sparse output, a shifted run split at a pipe boundary, post-checkout edits, Git status, and the original files and index.
 
+### Moving sections without changing file size
+
+[108 checkouts](moves.json) · [Harness](stream.py) · [Isolation and false matches](../tests/layouts.py) · [Previous build](https://github.com/hffmnnj/bloodtrees/tree/80029d9524bebfd343c98f09252b75a26b6246bc)
+
+When two sections trade places, the file length gives no clue where either one went. We checked out the same 4 MiB binary from six newer versions. In the swap test, **all 32 sections moved and none needed a private copy**. Linux reported 64 output blocks instead of 8,256, a 99.2% reduction. That counter includes Git bookkeeping and is not a measure of physical disk space.
+
+| Newer version on disk | Previous ready | New ready | Git ready | Private KiB, previous → new | New output blocks |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Add 128 KiB at front, trim end | 59.35 ms | 60.98 ms | 37.52 ms | 4,096 → **128** | 320 |
+| Drop 128 KiB at front, fill end | 59.98 ms | 60.81 ms | 38.16 ms | 4,096 → **128** | 320 |
+| Swap each pair of 128 KiB neighbors | 60.39 ms | 63.74 ms | 37.87 ms | 4,096 → **0** | 64 |
+| Replace all data | 61.11 ms | 62.43 ms | 39.71 ms | 4,096 → 4,096 | 8,256 |
+| Add one byte at front, trim end | 62.30 ms | 63.17 ms | 39.08 ms | 4,096 → 4,096 | 8,256 |
+| Add 128 KiB at front, keep end | 62.93 ms | 62.44 ms | 39.99 ms | 0 → 0 | 64 |
+
+Medians of six fresh processes per tool and input on Linux Btrfs, once in each of the six orders. Ready includes the first Git status. Four-worker Git won all six timings and used 4,096 KiB of exclusive working-file extents every time. The new `add --linked` was slower than the previous build on five inputs. Only the last row changes the length. The table excludes Git files and filesystem metadata from private KiB.
+
+If the usual offsets miss, the reader looks for two consecutive 4 KiB blocks in a moving window of up to 256 blocks. It samples 48 bytes per block to suggest an offset, then compares **every byte** in the candidate range before sharing it. The reader keeps 2,080 bytes of state, independent of file size. Distant moves, short runs and ambiguous samples can still miss. Unmatched bytes are written normally. Git verifies the result before publication. This is a clone-first checkout optimization, not a change to `wt add` or in-place compaction.
+
+```sh
+python3 -B bench/stream.py ./bloodtrees --parent /path/on/btrfs \
+  --baseline "$prior/bloodtrees" --moves --retire > local-moves.json
+```
+
 ## Estimate savings
 
 `btree space` uses the same comparisons as `compact --pool` with changes disabled. The primary supplies tracked files. Linked checkouts are processed in sorted path order and can supply blocks to later checkouts. `--include-ignored` adds three separate comparisons, one per output category. No match crosses a repository or category boundary.
