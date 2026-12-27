@@ -52,6 +52,7 @@ jobs:
           python3 tests/journey.py ./bloodtrees
           if [[ "$RUNNER_OS" = Linux ]]; then python3 tests/cleanup.py ./bloodtrees; fi
           python3 tests/compat.py ./btree
+          python3 tests/compact_index.py ./btree
           python3 tests/convert.py ./bloodtrees
           for profile in small medium mixed large; do
             python3 bench/race.py ./btree --parent "$RUNNER_TEMP" --parallel-git --profile "$profile" > "race-$profile.json"
@@ -83,6 +84,7 @@ jobs:
           python tests/aliases.py ./bloodtrees.exe ./btree.exe
           python tests/journey.py ./bloodtrees.exe
           python tests/compat.py ./btree.exe
+          python tests/compact_index.py ./btree.exe
           python tests/convert.py ./bloodtrees.exe
           foreach ($profile in 'small','medium','mixed','large') {
             python bench/race.py ./btree.exe --parent "$env:RUNNER_TEMP" --parallel-git --profile $profile > "race-$profile.json"

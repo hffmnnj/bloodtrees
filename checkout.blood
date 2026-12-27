@@ -8,6 +8,7 @@ priv struct Add {
     copy: bool = false
     linked: bool = false
     zstd: bool = false
+    compact_index: bool = false
 }
 
 priv fn relative_name(name: str) -> bool {
@@ -39,6 +40,8 @@ priv fn parse_add(args: Vec<str>) -> Add fails { Problem } {
             options.linked = true
         } else if arg == "--zstd" && !options.zstd {
             options.zstd = true
+        } else if arg == "--compact-index" && !options.compact_index {
+            options.compact_index = true
         } else if arg == "--branch" || arg == "--only" {
             i += 1
             if i == args.len() || args[i].is_empty() || args[i].starts_with("-") {
@@ -82,6 +85,7 @@ priv struct Counts {
     partial_bytes: u64 = 0
     selected: u64 = 0
     skipped: u64 = 0
+    sparse_dirs: u64 = 0
 }
 
 priv struct Seed {
@@ -189,7 +193,8 @@ priv fn transform_flags(attrs: str, batch: Vec<Entry>, mut seed: Seed) -> Vec<bo
 priv fn other_path(source: str, oid: str, mut seed: Seed) -> str needs { std.sys.Process } {
     if !seed.indexed {
         seed.indexed = true
-        let rows = git(source, ["ls-files", "-stz"]) ?? ""
+        // No skipped directory can supply a working file.
+        let rows = git(source, ["ls-files", "-stz", "--sparse"]) ?? ""
         for row in rows.split("\0") {
             let .Some(e) = parse_entry(row, false) else { continue }
             let _ = seed.by_oid.insert(e.oid.clone(), e.path.clone())
@@ -804,18 +809,72 @@ priv fn registration_lock(common: str) -> std.os.Fd needs { Shell } fails { Prob
     checkout_lock(common, "bloodtrees-register", "worktree registration")?
 }
 
+priv fn set_cones(dest: str, opt: Add, work: str) needs { std.sys.Process } fails { Problem, std.sys.IoError } {
+    let sparse: Vec<str> = ["--work-tree=$work", "sparse-checkout", "set", "--cone"]
+    if opt.compact_index { sparse.push("--sparse-index") }
+    sparse.push("--")
+    for dir in opt.cones { sparse.push(dir.clone()) }
+    let _ = git(dest, move sparse)?
+}
+
+// Teach Git the cones before its first index write. With -m and no -u,
+// read-tree can collapse excluded trees without checking out a file.
+priv fn prime_cones(dest: str, tip: Tip, opt: Add)
+    needs { std.sys.Process, std.sys.Fs } fails { Problem, std.sys.IoError } {
+    if !opt.compact_index || opt.cones.is_empty() { return }
+    directory(dest)?
+    let marker = std.sys.Fs.stat(std.path.join(dest, ".git"))?
+    if (opt.linked && marker.kind != .File) || (!opt.linked && marker.kind != .Dir) {
+        fail Problem { message: "unexpected Git checkout at $dest" }
+    }
+    let admin = checked_admin(dest, tip)?
+    let actual = git_path(dest, ["rev-parse", "--show-toplevel"])?
+    let id = std.sys.Fs.stat(dest)?.file_id()
+    if (std.sys.Fs.resolve(actual)? != dest && (id.is_none() || std.sys.Fs.stat(actual)?.file_id() != id)) ||
+       std.sys.Fs.exists(std.path.join(admin, "index"))? {
+        fail Problem { message: "expected a new checkout with no index at $dest" }
+    }
+    set_cones(dest, opt, dest)?
+}
+
+// Changing sparse patterns can remove paths as well as adding them.
+// Apply them against our empty private stage, not a worktree an editor
+// might have started writing in. Still reject a destination in use.
+priv fn sparse_selection(dest: str, state: str, opt: Add, cfg: Settings)
+    needs { std.sys.Process, std.sys.Fs } fails { Problem, std.sys.IoError } {
+    if opt.cones.is_empty() && (!opt.linked || !cfg.sparse ||
+       git(dest, ["config", "--bool", "--default", "false", "--get", "core.sparseCheckout"])?.trim() != "true") { return }
+    let contents = std.sys.Fs.list(dest)?
+    if contents.len() != 1 || contents[0].name != ".git" || !std.sys.Fs.list(state)?.is_empty() {
+        fail Problem { message: "checkout in use before sparse selection: $dest" }
+    }
+    if !opt.cones.is_empty() {
+        // An empty index couldn't reject a file as a cone during priming.
+        set_cones(dest, opt, state)?
+    } else {
+        // Git copied the caller's patterns during registration. A full
+        // index needs its skip-worktree bits set before we select files.
+        let _ = git(dest, ["--work-tree=$state", "sparse-checkout", "reapply"])?
+    }
+    if !std.sys.Fs.list(state)?.is_empty() { fail Problem { message: "unexpected files in sparse stage: $state" } }
+}
+
 priv fn prepare(dest: str, tip: Tip, opt: Add, volume: i32, move listing: Option<str>) -> Prepared
     needs { std.sys.Process, std.sys.Fs, std.tasks.Tasks } fails { Problem, std.sys.IoError } {
     let tree = listing
     if opt.linked && std.sys.Fs.stat(std.path.join(dest, ".git"))?.kind != .File {
         fail Problem { message: "expected a registered worktree at $dest" }
     }
-    // read-tree uses the pinned object, never a possibly moving branch.
-    // It only initializes this new checkout's index. No working files
-    // are published until registration, HEAD and settings are confirmed.
+    // Only Git initializes the new index. Pin the object rather than
+    // using a moving branch; scope index.version to this command.
+    let init: Vec<str> = if opt.compact_index { ["-c", "index.version=4", "read-tree"] } else { ["read-tree"] }
+    // A linked checkout may inherit a sparse index even without --only.
+    // Plain read-tree would first expand every excluded directory.
+    if (opt.linked && opt.cones.is_empty()) || (opt.compact_index && !opt.cones.is_empty()) { init.push("-m") }
+    init.push(tip.oid.clone())
     let (admin, _, cfg, independent_tree, attr_free) = all {
         checked_admin(dest, tip)?,
-        git(dest, ["read-tree", tip.oid.clone()])?,
+        git(dest, init.clone())?,
         settings(dest)?,
         list_tree(dest, tip.oid, volume, opt.linked || !opt.cones.is_empty())?,
         no_attributes(dest, tip.oid, tree)
@@ -831,26 +890,28 @@ priv fn populate(source: str, dest: str, state: str, volume: i32, plan: Prepared
     needs { std.sys.Process, std.sys.Fs, Extents, std.tasks.Tasks } fails { Problem, std.sys.IoError } {
     let copy = volume == 0
     let cfg = plan.cfg
-    if !opt.cones.is_empty() {
-        let sparse: Vec<str> = ["sparse-checkout", "set", "--cone", "--"]
-        for dir in opt.cones { sparse.push(dir.clone()) }
-        let _ = git(dest, move sparse)?
-    }
+    sparse_selection(dest, state, opt, cfg)?
     let seed = Seed { auto: cfg.auto, native_crlf: cfg.native_crlf, raw: cfg.raw, revision: opt.rev != "HEAD" }
     let with_eol = !copy && (cfg.auto || cfg.native_crlf)
     let use_tree = plan.tree.is_some() && !cfg.sparse && !with_eol
     seed.attr_free = use_tree && plan.attr_free
     let listing: Vec<str> = ["ls-files", "-stz"]
     if with_eol { listing.push("--eol") }
+    let compact_cones = if opt.cones.is_empty() { opt.linked && cfg.sparse } else { opt.compact_index }
+    if compact_cones { listing.push("--sparse") }
     let rows = if use_tree { (plan.tree.clone() ?? "").split("\0") } else { git(dest, move listing)?.split("\0") }
-    let wide = std.os.target() == .Linux && use_tree && cfg.raw
+    let wide = std.os.target() == .Linux && cfg.raw && (use_tree || compact_cones)
     let max_entries: u64 = if wide { 768 } else { 256 }
     let max_bytes: u64 = if wide { 49152 } else { 12000 }
     let batch: Vec<Entry> = []
     let length: u64 = 0
     for row in rows {
         if row.is_empty() { continue }
-        if row.starts_with("S ") { seed.totals.skipped += 1; continue }
+        if row.starts_with("S ") {
+            seed.totals.skipped += 1
+            if row.starts_with("S 040000 ") { seed.totals.sparse_dirs += 1 }
+            continue
+        }
         seed.totals.selected += 1
         let entry = if use_tree { tree_entry(row, oid_len) } else { parse_entry(row, with_eol) }
         let .Some(e) = entry else { continue }
@@ -871,8 +932,8 @@ priv fn populate(source: str, dest: str, state: str, volume: i32, plan: Prepared
     let totals = seed.totals
     let staged = totals.shared + totals.written
     let covered = staged + seed.git_paths.len()
-    if !seed.git_paths.is_empty() && !seed.wrote_paths && covered == totals.selected && totals.skipped == 0 {
-        let raw = checkout_paths(dest, seed.git_paths, staged == 0, seed.attr_free)?
+    if !seed.git_paths.is_empty() && !seed.wrote_paths && covered == totals.selected {
+        let raw = checkout_paths(dest, seed.git_paths, staged == 0 && totals.skipped == 0, seed.attr_free)?
         seed.wrote_paths = true
         if !raw { seed.raw = false }
     }
@@ -887,11 +948,15 @@ priv fn populate(source: str, dest: str, state: str, volume: i32, plan: Prepared
         if !checking { verify_tree_index(dest)? }
         return totals
     }
-    // Refresh hashes existing files; restore leaves those clean inodes
-    // alone and writes everything else (including symlinks) from Git.
+    // Only fill holes. A blanket restore could overwrite a concurrent
+    // edit to a verified clone or a file that arrived during setup.
     if staged < totals.selected && !(seed.wrote_paths && covered == totals.selected) {
-        if staged > 0 || seed.wrote_paths { let _ = git(dest, ["update-index", "-q", "--refresh"])? }
-        let _ = git(dest, ["restore", "--worktree", "--", ":/"])?
+        let present = if seed.wrote_paths { covered } else { staged }
+        let missing = git(dest, ["ls-files", "--deleted", "--sparse", "-z"])?.split("\0")
+        if (missing.pop() ?? "!") != "" || present + missing.len() != totals.selected {
+            fail Problem { message: "checkout changed before Git could fill missing paths: $dest" }
+        }
+        let _ = checkout_paths(dest, missing, false, false)?
     }
     let _ = git(dest, ["diff", "--quiet", "--no-ext-diff", "HEAD", "--"])?
     totals.partial_bytes += share_misses(source, dest, seed.mismatches)
@@ -959,21 +1024,23 @@ priv fn outside(source: str, dest: str) -> bool needs { std.sys.Fs } fails { std
     true
 }
 
-priv struct SourceInfo { path: str, common: str, alternates: str, oid: str }
+priv struct SourceInfo { path: str, common: str, alternates: str, oid: str, sparse_hint: bool }
 
 priv fn source_info(rev: str) -> SourceInfo needs { std.sys.Fs, std.sys.Process } fails { Problem, std.sys.IoError } {
     let info = git(".", ["rev-parse", "--show-toplevel", "--path-format=absolute", "--git-common-dir", "--git-path",
-                         "objects/info/alternates", "--verify", "--end-of-options", "$rev^{commit}"])?.split("\n")
-    if info.len() == 5 && info[4].is_empty() {
+                         "objects/info/alternates", "--git-path", "info/sparse-checkout",
+                         "--verify", "--end-of-options", "$rev^{commit}"])?.split("\n")
+    if info.len() == 6 && info[5].is_empty() {
         return SourceInfo { path: std.sys.Fs.resolve(info[0])?, common: info[1].clone(),
-                            alternates: info[2].clone(), oid: info[3].clone() }
+                            alternates: info[2].clone(), oid: info[4].clone(),
+                            sparse_hint: std.sys.Fs.exists(info[3]) ?? true }
     }
     // An embedded newline in a repository path needs separate queries.
     let path = root()?
     let common = git_path(path, ["rev-parse", "--path-format=absolute", "--git-common-dir"])?
     let alternates = git_path(path, ["rev-parse", "--path-format=absolute", "--git-path", "objects/info/alternates"])?
     let oid = git(path, ["rev-parse", "--verify", "--end-of-options", "$rev^{commit}"])?.trim()
-    SourceInfo { path, common, alternates, oid }
+    SourceInfo { path, common, alternates, oid, sparse_hint: true }
 }
 
 priv fn volume_type(path: str) -> i32 needs { Extents } {
@@ -1025,7 +1092,7 @@ priv fn create_stage(path: str, zstd: bool) needs { std.sys.Fs, Extents, std.sys
     else { std.sys.Fs.create_dir_mode(path, 0o700)? }
 }
 
-priv fn register_locked(source: str, dest: str, tip: Tip, fresh: bool, lock: std.os.Fd)
+priv fn register_locked(source: str, dest: str, tip: Tip, fresh: bool, opt: Add, lock: std.os.Fd)
     needs { std.sys.Process, std.sys.Fs, std.sys.Stdio } fails { Problem, std.sys.IoError } {
     // Release before joining the tree listing, even when Git rejects
     // registration. The caller still owns and closes the handle.
@@ -1035,6 +1102,9 @@ priv fn register_locked(source: str, dest: str, tip: Tip, fresh: bool, lock: std
         }
     }
     register_empty(source, dest, tip, fresh)?
+    // Git may enable extensions.worktreeConfig in the shared config on
+    // the first sparse checkout. Serialize that setup with registration.
+    prime_cones(dest, tip, opt)?
 }
 
 // Validate the literal ref as well as Git's branch shorthand. Neither
@@ -1058,6 +1128,13 @@ priv fn checked_source(opt: Add) -> SourceInfo
 }
 
 priv fn add(opt: Add) needs { Shell, Extents, std.tasks.Tasks } fails { Problem, std.sys.IoError } {
+    if opt.compact_index && (std.sys.Env.var("GIT_INDEX_VERSION") ?? "4") != "4" {
+        fail Problem { message: "unset GIT_INDEX_VERSION for --compact-index" }
+    }
+    if opt.compact_index && !opt.cones.is_empty() && opt.linked &&
+       git(".", ["config", "--bool", "--default", "false", "--get", "core.splitIndex"])?.trim() == "true" {
+        fail Problem { message: "Git cannot combine --only --compact-index with core.splitIndex" }
+    }
     let (info, hint) = if can_pipeline(opt) {
         all { checked_source(opt)?, hint_tree() }
     } else { (checked_source(opt)?, "") }
@@ -1086,6 +1163,7 @@ priv fn add(opt: Add) needs { Shell, Extents, std.tasks.Tasks } fails { Problem,
         let setup = claim_destination(source, dest, opt.copy)?
         errdefer std.sys.Stdio.eprintln(SETUP_FAILED)
         independent(source, dest, tip)?
+        prime_cones(dest, tip, opt)?
         let draft: Option<Draft> = .None
         (setup.0, setup.1, prepare(dest, tip, opt, setup.1, .None)?, draft)
     }
@@ -1160,7 +1238,9 @@ priv fn independent(source: str, dest: str, tip: Tip)
 }
 
 priv fn record_creation(state: str, oid: str, totals: Counts) needs { Shell } fails { std.sys.IoError } {
-    let summary = "${totals.shared}/${totals.selected} paths cloned (${totals.bytes} logical bytes), ${totals.skipped} outside sparse cones"
+    let skipped = if totals.sparse_dirs == 0 { "${totals.skipped}" }
+                  else { "${totals.sparse_dirs} directories and ${totals.skipped - totals.sparse_dirs} other entries" }
+    let summary = "${totals.shared}/${totals.selected} paths cloned (${totals.bytes} logical bytes), $skipped outside sparse cones"
     if totals.moved > 0 { summary = "$summary, ${totals.moved} from other paths" }
     if totals.partial_bytes > 0 { summary = "$summary, ${totals.partial_bytes} matching bytes in differing files" }
     // Only a creation report, not the cleanup manifest. Publish atomically

@@ -7,7 +7,8 @@ priv fn can_pipeline(opt: Add) -> bool needs { std.sys.Fs, Extents } {
     if std.os.target() != .Linux || !opt.linked || opt.copy || opt.rev != "HEAD" ||
        !opt.cones.is_empty() || Extents.descriptor_limit() < 32 { return false }
     let index = std.sys.Fs.stat(".git/index") catch { std.sys.IoError { .. } => return false }
-    index.kind == .File && index.len >= 4096 && index.len <= 81920 && volume_type(".git") == 2
+    index.kind == .File && index.len >= 4096 && index.len <= 81920 && volume_type(".git") == 2 &&
+        !(std.sys.Fs.exists(".git/info/sparse-checkout") ?? true)
 }
 
 // Run beside rev-parse. HEAD could move between these reads; the
@@ -58,11 +59,11 @@ priv fn same_batch(tree: Option<str>, oid_len: u64, mut batch: Vec<Entry>) -> bo
     i == batch.len()
 }
 
-priv fn register_plan(source: str, dest: str, tip: Tip, fresh: bool, opt: Add, volume: i32, lock: std.os.Fd) -> Prepared
+priv fn register_plan(info: SourceInfo, dest: str, tip: Tip, fresh: bool, opt: Add, volume: i32, lock: std.os.Fd) -> Prepared
     needs { std.sys.Process, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { Problem, std.sys.IoError } {
     let (_, tree) = all {
-        register_locked(source, dest, tip, fresh, lock)?,
-        list_tree(source, tip.oid, volume, !opt.cones.is_empty())?
+        register_locked(info.path, dest, tip, fresh, opt, lock)?,
+        list_tree(info.path, tip.oid, volume, info.sparse_hint || !opt.cones.is_empty())?
     }
     prepare(dest, tip, opt, volume, move tree)?
 }
@@ -111,14 +112,14 @@ priv fn stage_draft(info: SourceInfo, dest: str, state: str, hint: str, zstd: bo
 
 priv fn linked_setup(info: SourceInfo, dest: str, tip: Tip, fresh: bool, opt: Add, volume: i32, hint: str, lock: std.os.Fd) -> (Prepared, Option<Draft>)
     needs { Shell, Extents, std.tasks.Tasks } fails { Problem, std.sys.IoError } {
-    if volume != 2 || hint.is_empty() || volume_type(info.common) != 2 ||
+    if volume != 2 || hint.is_empty() || info.sparse_hint || volume_type(info.common) != 2 ||
        std.sys.Fs.exists(std.path.join(info.common, "info/attributes"))? {
-        return (register_plan(info.path, dest, tip, fresh, opt, volume, lock)?, .None)
+        return (register_plan(info, dest, tip, fresh, opt, volume, lock)?, .None)
     }
     let (pid, seq) = std.sys.Fs.temp_seed(dest)
     let state = std.path.join(info.common, "bloodtrees-stage-$pid-$seq")
     let (setup, prediction) = all {
-        registration_result(info.path, dest, tip, fresh, opt, volume, lock),
+        registration_result(info, dest, tip, fresh, opt, volume, lock),
         stage_draft(info, dest, state, hint, opt.zstd)?
     }
     let .Some(draft) = prediction else { return (setup?, .None) }
@@ -169,10 +170,10 @@ priv fn linked_setup(info: SourceInfo, dest: str, tip: Tip, fresh: bool, opt: Ad
 
 // Join both workers even when Git refuses registration. The registration
 // lock is released by register_locked, not by the slower of the workers.
-priv fn registration_result(source: str, dest: str, tip: Tip, fresh: bool, opt: Add, volume: i32, lock: std.os.Fd) -> Result<Prepared, Problem>
+priv fn registration_result(info: SourceInfo, dest: str, tip: Tip, fresh: bool, opt: Add, volume: i32, lock: std.os.Fd) -> Result<Prepared, Problem>
     needs { std.sys.Process, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } {
     try {
-        .Ok(register_plan(source, dest, tip, fresh, opt, volume, lock)?)
+        .Ok(register_plan(info, dest, tip, fresh, opt, volume, lock)?)
     } catch {
         Problem { message } => .Err(Problem { message }),
         std.sys.IoError { path, kind } => .Err(Problem { message: "$path ($kind)" }),

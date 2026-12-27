@@ -51,7 +51,7 @@ priv struct Problem { message: str }
 priv const HELP: str = """
 bloodtrees (btree)   independent, space-efficient Git checkouts
 
-  bloodtrees add PATH [REV] [--branch NAME] [--only DIR]... [--linked] [--copy] [--zstd]
+  bloodtrees add PATH [REV] [--branch NAME] [--only DIR]... [--linked] [--copy] [--zstd] [--compact-index]
   bloodtrees worktree <git-worktree arguments>    alias: wt
   bloodtrees git <git arguments>
   bloodtrees compact [--against PATH] [--build] [--apply]
@@ -68,6 +68,7 @@ bloodtrees (btree)   independent, space-efficient Git checkouts
 
 Use worktree for native Git semantics, or add for clone-first creation.
 add --zstd compresses new writes in this checkout and its build directory (Linux Btrfs).
+add --compact-index requests Git index v4 and, with --only, a sparse index.
 space is a read-only estimate for registered worktrees on Linux Btrfs.
 compact --zstd compresses private ignored target/ and build/ files in named linked checkouts.
 compact --segments shares matching compressed 128 KiB regions in those outputs (Linux Btrfs).
