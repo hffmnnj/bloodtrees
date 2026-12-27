@@ -2,6 +2,7 @@ namespace bloodtrees
 
 priv shareable extern service Extents {
     fn pack_available() -> i32 = "bt_pack_available"
+    fn pack_scan(path: std.ffi.CStr, dev: u64, inode: u64, size: u64, mut stamp: [u64]) -> i64 = "bt_pack_scan"
     fn pack_probe(path: std.ffi.CStr, dev: u64, inode: u64, size: u64, mut stamp: [u64],
                   peer: std.ffi.CStr, other: u64, prior: [u64]) -> i64 = "bt_pack_probe"
     fn pack_finish(root: std.ffi.CStr, path: std.ffi.CStr, peer: std.ffi.CStr, dev: u64, inode: u64, size: u64,

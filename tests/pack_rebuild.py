@@ -29,6 +29,50 @@ def counts(row):
     return tuple(row[f] for f in ("candidates", "files", "input_bytes", "reused_files", "reused_bytes"))
 
 
+def rolling_batch(binary, root, primary):
+    """One exact match, a late match, a miss and multiple new outputs of the same size."""
+    old, first, second = (root / name for name in ("older", "current", "next"))
+    for path in (old, first, second):
+        run(primary, "git", "worktree", "add", "-q", "--detach", path)
+    originals = {}
+
+    def output(tree, group, number, tail):
+        # Decoys agree up to the last 128 KiB, including their headers.
+        data = packed("common", (group - 1) * MIN) + packed(tail, MIN)
+        path = put(tree, f"target/{group}-{number}.ignored", data)
+        extent_check(path, group * MIN)
+        originals[path] = (path.stat().st_ino, digest(data))
+        return path
+
+    hot, last, miss, mixed = (
+        [output(old, group, i, tail) for i, tail in enumerate(tails)]
+        for group, tails in enumerate((("A", "A", "A"), ("A", "B", "C"), ("A", "B"), ("A", "B")), 4)
+    )
+    setup = apply(binary, primary, [old])
+    require((setup["files"], setup["reused_files"]) == (10, 2), setup)
+    early = output(first, 4, 0, "A")
+    late = output(first, 5, 0, "C")
+    absent = output(first, 6, 0, "C")
+    older = output(first, 7, 0, "B")
+    fresh = output(first, 7, 1, "C")
+    newer = output(second, 7, 0, "A")
+    repeat = output(second, 7, 1, "C")
+    trees = [first, second, old]
+    before = snapshot(root, trees, [primary])
+    plan = compact_preview(binary, primary, trees)
+    require(counts(plan) == (17, 7, 43 * MIN, 5, 30 * MIN), plan)
+    require(snapshot(root, trees, [primary]) == before, "mixed preview changed the fixture")
+    require(apply(binary, primary, trees) == dict(plan, apply=True), "mixed preview/apply diverged")
+    require(snapshot(root, trees, [primary])[1:] == before[1:], "mixed apply changed Git state")
+    for path, info in originals.items():
+        require((path.stat().st_ino, digest(path.read_bytes())) == info and path.stat().st_mtime_ns == MTIME, path)
+    for new, source in ((early, hot[0]), (late, last[-1]), (older, mixed[1]), (newer, mixed[0]), (repeat, fresh)):
+        require_shared(new, source, new.stat().st_size)
+    extent_check(absent, 6 * MIN, True)
+    require(not any(shared_bytes(absent, path) for path in miss), "shared a decoy")
+    require(counts(apply(binary, primary, trees)) == (17, 0, 0, 0, 0), "second pass was not empty")
+
+
 def late_add(binary, root, primary, recipient, donor, last):
     # Stage a file after its tree was scanned, as Git starts listing the last tree.
     wrapper = put(root, "bin/git", b"""#!/bin/sh
@@ -47,16 +91,24 @@ exec "$REAL" "$@"
     require(apply(binary, primary, [donor])["files"] == 1, "donor setup")
     dst = put(recipient, rel, data)
     extent_check(dst, len(data))
-    original = (fiemap(src), fiemap(dst))
-    for tree in (donor, recipient):
+    later = root / "later"
+    run(primary, "git", "worktree", "add", "-q", "--detach", later)
+    extra = put(later, rel, packed("independent", 5 * MIN))
+    extent_check(extra, 5 * MIN)
+    original = (fiemap(src), fiemap(dst), fiemap(extra))
+    # Staging a later, unrelated destination must stop the earlier remap
+    # as well. Once staged, omit it in the donor and recipient cases.
+    for tree in (later, donor, recipient):
         env = dict(ENV, REAL=shutil.which("git"), LAST=str(last), CHANGED=str(tree),
                    PATH=f"{wrapper.parent}:{ENV['PATH']}")
-        result = subprocess.run([binary, "compact", "--zstd", recipient, donor, last, "--apply", "--json"],
+        paths = [recipient, donor, later, last] if tree == later else [recipient, donor, last]
+        result = subprocess.run([binary, "compact", "--zstd", *paths, "--apply", "--json"],
                                 cwd=primary, env=env, text=True, capture_output=True, timeout=60)
         require(run(tree, "git", "ls-files", "--", rel) == rel, "handoff not reached")
         doc = json.loads(result.stdout)
         require(result.returncode == 1 and not doc["complete"] and not doc["files"], doc)
-        require(src.read_bytes() == dst.read_bytes() == data and original == (fiemap(src), fiemap(dst)), doc)
+        require(src.read_bytes() == dst.read_bytes() == data and extra.read_bytes() == packed("independent", 5 * MIN), doc)
+        require(original == (fiemap(src), fiemap(dst), fiemap(extra)), doc)
 
 
 def main(argv):
@@ -180,6 +232,7 @@ def main(argv):
     comp = must_json(*space)["compression"]
     require((comp["files"], comp["input_bytes"], comp["reused_files"], comp["reused_bytes"]) == (0, 0, 0, 0), comp)
     require(stray.read_bytes() == priv_d, "unnamed stray changed")
+    rolling_batch(binary, root, p1)
     late_add(binary, scratch, p1, a, z, u)
     print("ok: new outputs reuse compressed donors from earlier runs, same repo and scope only")
     return 0

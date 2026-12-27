@@ -989,8 +989,19 @@ static void pack_times(const struct stat *st, uint64_t out[4]) {
     out[2] = st->st_ctim.tv_sec; out[3] = st->st_ctim.tv_nsec;
 }
 
-// A size or hash match is just a hint. Stop at the first differing
-// byte, but confirm the entire file before crediting or sharing it.
+static int pack_equal(int source, int fd, off_t pos, off_t end) {
+    unsigned char src[32768], dst[sizeof src];
+    while (pos < end) {
+        size_t n = end - pos < (off_t)sizeof src ? (size_t)(end - pos) : sizeof src;
+        if (pread(source, src, n, pos) != (ssize_t)n || pread(fd, dst, n, pos) != (ssize_t)n) return -1;
+        if (memcmp(src, dst, n)) return 0;
+        pos += n;
+    }
+    return 1;
+}
+
+// A size or hash match is just a hint. Probe both ends first: rebuilds
+// often share long prefixes. A hit still reads every byte on both sides.
 static int pack_peer(int fd, const struct stat *st, const char *path, uint64_t inode,
                      const uint64_t *prior, const char *apply_to) {
     struct stat s;
@@ -1001,21 +1012,38 @@ static int pack_peer(int fd, const struct stat *st, const char *path, uint64_t i
     pack_times(&s, times);
     if (s.st_dev != st->st_dev || s.st_ino != inode || s.st_ino == st->st_ino ||
         s.st_size != st->st_size || s.st_uid != st->st_uid || memcmp(times, prior + 1, sizeof times)) goto done;
-    unsigned char src[32768], dst[sizeof src];
-    for (off_t pos = 0; pos < s.st_size;) {
-        size_t n = s.st_size - pos < (off_t)sizeof src ? (size_t)(s.st_size - pos) : sizeof src;
-        if (pread(source, src, n, pos) != (ssize_t)n || pread(fd, dst, n, pos) != (ssize_t)n) goto done;
-        if (memcmp(src, dst, n)) { result = 0; goto done; }
-        pos += n;
-    }
+    if (s.st_size < pack_unit) goto done;
+    off_t tail = s.st_size - pool_block;
+    result = pack_equal(source, fd, 0, pool_block);
+    if (result == 1) result = pack_equal(source, fd, tail, s.st_size);
+    if (result == 1) result = pack_equal(source, fd, pool_block, tail);
+    if (result != 1) goto done;
     if (apply_to && (pack_map(source, 0, s.st_size, pack_shared, NULL) < s.st_size / 2 ||
-                     pack_remap(apply_to, st, source, &s) != 1)) goto done;
-    result = 1;
+                     pack_remap(apply_to, st, source, &s) != 1)) result = -1;
 done:
     if (!pack_unchanged(source, &s) || !pack_unchanged(fd, st)) result = -1;
     return close(source) ? -1 : result;
 }
 #endif
+
+// Discover donors before running the estimator: -3 is a read-only donor,
+// -4 is a private file whose compression estimate can wait. Zero skips.
+int64_t bt_pack_scan(const char *path, uint64_t dev, uint64_t inode, uint64_t size,
+                     uint64_t *stamp, size_t count) {
+#if defined(__linux__)
+    if (!stamp || count != 5) return -1;
+    struct stat st;
+    int fd = pack_open(path, dev, inode, size, &st, 1);
+    if (fd < 0 && fd != -3) return fd == -2 ? 0 : -1;
+    stamp[0] = 0;
+    pack_times(&st, stamp + 1);
+    if (fd == -3) return -3;
+    return close(fd) ? -1 : -4;
+#else
+    (void)path; (void)dev; (void)inode; (void)size; (void)stamp; (void)count;
+    return -1;
+#endif
+}
 
 // -2: exact match to a previously estimated product. No zstd work needed.
 // -3: eligible as a read-only donor. Defer hashing until a size match.
