@@ -284,6 +284,11 @@ The version 1 JSON object reports `complete`, `matched_bytes`, `worktrees` (the 
 
 [262,144 paths](sparse_scan.json) · [2,097,152 paths](sparse_million.json) · [Benchmark](sparse_scan.py) · [Dirty and staged files](../tests/sparse_scan.py)
 
+<picture>
+  <source media="(max-width: 600px)" srcset="../art/press/scan-tall.svg">
+  <img src="../art/press/scan-wide.svg" alt="One folder in leaf. A red maple with 512 leaves, one per checked-out file, stands over 4,095 seeds, one per folder left closed: 4,607 index entries for 2,097,152 paths in each checkout. btree space surveyed three checkouts in 77 ms, the median of six runs.">
+</picture>
+
 How much work should it take to look at 512 files? Previously `btree space` asked Git to list every tracked path and then discarded the ones outside the checkout. Now it asks for the sparse index directly. Each omitted directory takes one record. With 262,144 paths per commit, the median survey was **40.7× faster** than [the previous build](https://github.com/hffmnnj/bloodtrees/tree/3598032fe5adc60d460abc61235c9ca6fb7549f5).
 
 | Preview | Before | Now | Peak RSS before → now | 2,097,152 paths |
@@ -974,6 +979,8 @@ This caught an intermittent failure when Git read another registration's still-e
 The empty coordination files stay in place. A busy caller waits up to 15 seconds. Branch syntax checks can run alongside revision lookup. A linked add holds the registry lock through branch availability checks and Git registration. With `--only --compact-index` it also sets the initial cone patterns under that lock because Git may enable `extensions.worktreeConfig` in the common config. On success or rejection, the lock is released without waiting for a concurrent tree listing. [Registration tests](../tests/journey.py) make the listing acquire the same lock in both cases and confirm that `read-tree` runs outside it. [Conversion tests](../tests/convert.py) mix simultaneous adds and conversions from the same staged source.
 
 Run `ldc2 -i -Iart -run art/press/main.d` from the repository root to rebuild the [current README artwork](../art/press/). Install LDC, librsvg and ImageMagick. The D program typesets the wide and narrow covers over two committed illustrations and draws both sizes of the four plates and the footer. The [lettering](../art/press/glyphs.json) is included as outlines under the [SIL Open Font License](../art/press/OFL.txt).
+
+Run `ldc2 -i -Iart -run art/press/scan.d` for [One folder in leaf](#sparse-inventories). The renderer reads [sparse_million.json](sparse_million.json), checks the median against the raw samples, and draws one leaf or seed per index entry.
 
 The [animated plate](../art/press/race-wide.svg) reads [race.json](race.json). One second on the axis is one second of playback. Each tree appears when the checkout's first status finishes. The total appears after the sixth removal. For a replay with running edit and removal **counts**, use the [counter GIF](../art/race.gif). The older cover, GIF and individual benchmark charts below still have their own renderers. The older cover and GIF use Instrument Serif Regular and Liberation Sans at render time.
 
