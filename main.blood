@@ -1,6 +1,7 @@
 namespace bloodtrees
 
 priv shareable extern service Extents {
+    fn descriptor_limit() -> i32 = "bt_descriptor_limit"
     fn source_lengths(dir: std.ffi.CStr, paths: [u8], mut sizes: [i64]) -> i32 = "bt_source_lengths"
     fn volume(dir: std.ffi.CStr) -> i32 = "bt_volume"
     fn exact_count(dir: std.ffi.CStr, expected: i32) -> i32 = "bt_exact_count"

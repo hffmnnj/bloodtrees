@@ -179,7 +179,7 @@ priv fn patch_misses(state: str, batch: Vec<Entry>, jobs: Vec<CloneJob>, mut ver
         large = std.num.max(large, e.blob_size)
     }
     if todo.is_empty() { return 0 }
-    let width = std.num.min(std.tasks.Tasks.width(), std.num.clamp(16777216u64 / large, 1u64, 8u64))
+    let width = std.num.min(checkout_width(), std.num.clamp(16777216u64 / large, 1u64, 8u64))
     let count = if todo.len() <= 8 { todo.len() } else { std.num.max(width, (todo.len() + 31) / 32) }
     let lanes: Vec<Lane> = []
     for _ in 0..count { lanes.push(Lane {}) }

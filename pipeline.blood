@@ -5,7 +5,7 @@ namespace bloodtrees
 // large repositories, in sparse operations and on copy-only volumes.
 priv fn can_pipeline(opt: Add) -> bool needs { std.sys.Fs, Extents } {
     if std.os.target() != .Linux || !opt.linked || opt.copy || opt.rev != "HEAD" ||
-       !opt.branch.is_empty() || !opt.cones.is_empty() { return false }
+       !opt.branch.is_empty() || !opt.cones.is_empty() || Extents.descriptor_limit() < 32 { return false }
     let index = std.sys.Fs.stat(".git/index") catch { std.sys.IoError { .. } => return false }
     index.kind == .File && index.len >= 4096 && index.len <= 24576 && volume_type(".git") == 2
 }

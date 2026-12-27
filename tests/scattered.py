@@ -304,7 +304,8 @@ def mixed_batch(binary, scratch):
         require(digest((dest / name).read_bytes()) == target[name], name)
         require((dest / name).stat().st_nlink == 1 and digest((src / name).read_bytes()) == current[name],
                 f"source mutation or link: {name}")
-    require(exclusive([dest / p for p in names]) == (18 + 9 * 2) * BLOCK, "unexpected batch extents")
+    changed_bytes = (18 + 9 * 2) * BLOCK
+    require(exclusive([dest / p for p in names]) == changed_bytes, "unexpected batch extents")
 
     wrapper = blob_proxy(scratch / "group-bin/git")
     index = index_digest(src)
@@ -328,6 +329,23 @@ def mixed_batch(binary, scratch):
             require({k: digest((dest / k).read_bytes()) for k in names} == target, "bad batch data")
         require(index_digest(src) == index and not status(src), "batch changed source Git state")
     require({k: digest((src / k).read_bytes()) for k in names} == current, "batch changed source files")
+
+    # Restrict only the new CLI process. Test both early cloning at HEAD
+    # and patching an older revision without silently falling back to copies.
+    import resource
+
+    def restrict():
+        resource.setrlimit(resource.RLIMIT_NOFILE, (32, 32))
+
+    for label, rev, expected, private in (("clean", "HEAD", current, 0),
+                                         ("older", revision, target, changed_bytes)):
+        dest = scratch / f"limited-{label}"
+        result = subprocess.run([binary, "add", dest, "--linked", rev], cwd=src, preexec_fn=restrict,
+                                env=dict(ENV, BLOOD_THREADS="8"), text=True, capture_output=True, timeout=60)
+        require(result.returncode == 0 and "72/72 paths cloned" in result.stdout, str(result))
+        require(not status(dest) and index_digest(src) == index, "limited checkout changed Git state")
+        require({k: digest((dest / k).read_bytes()) for k in names} == expected, "limited checkout bytes")
+        require(exclusive([dest / p for p in names]) == private, "limited checkout lost sharing")
 
 
 def main(argv):

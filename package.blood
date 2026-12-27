@@ -4,7 +4,7 @@ Package {
     toolchain: "0.0.23"
     entry: "bloodtrees.main"
     ffi: Ffi {
-        symbols: ["bt_clone", "bt_source_lengths", "bt_delta_open", "bt_delta_write", "bt_delta_finish", "bt_delta_close",
+        symbols: ["bt_descriptor_limit", "bt_clone", "bt_source_lengths", "bt_delta_open", "bt_delta_write", "bt_delta_finish", "bt_delta_close",
                   "bt_dedupe", "bt_symlink", "bt_volume", "bt_publish", "bt_exact_count", "bt_pool", "bt_pool_hint", "bt_pool_volume",
                   "bt_can_zstd", "bt_zstd"]
         common: Link { c_sources: ["native/clone.c"] }

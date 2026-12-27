@@ -183,6 +183,8 @@ The 80- and 128-file cases use the 256 KiB pattern above. The uneven tree puts e
 
 Use `--retire` to save space during the benchmark. After each measurement the harness checks the worktree, removes only its own clean registration with Git and verifies the original registry. This step isn't timed. The sources remain for inspection.
 
+**Low file limits.** A Git subprocess needs several pipe descriptors during startup. On POSIX systems, `btree add` also uses the process's soft open-file limit to choose how many clones, readers, verifiers and writers can run together. It skips speculative staging below 32 descriptors. No system settings change. In [the regression test](../tests/scattered.py), a 32-descriptor limit previously stopped the checkout. Both SHA-256 checkouts now finish at that limit: 72 files, zero private file data at HEAD and 144 KiB at the older revision. This is not a guarantee if the caller has already occupied most descriptors.
+
 ### Shifted blocks and holes
 
 ![A 64 KiB insertion moves the suffix. The worktree shares the prefix and suffix and allocates 64 KiB.](../art/layout.svg)

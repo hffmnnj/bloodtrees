@@ -266,10 +266,18 @@ priv fn publish_linux(temp: str, dest: str, name: str, count: i32) -> bool needs
     }
 }
 
+// Each worker can need six pipe ends and overlap an inline checkout
+// worker with four. Leave room for registration, probes and standard I/O.
+priv fn checkout_width() -> u64 needs { Extents, std.tasks.Tasks } {
+    let limit = Extents.descriptor_limit().to_u64()
+    let lanes = if limit < 26 { 1u64 } else { (limit - 16) / 10 }
+    std.num.min(std.num.min(lanes, 8u64), std.tasks.Tasks.width())
+}
+
 // Keep small batches in one Git process. Split large batches by bytes,
 // not file count. run_batch returns the outputs in input order.
 priv fn verify_candidates(state: str, files: Vec<Candidate>, slots: Vec<CloneJob>, writers: bool) -> Vec<str>
-    needs { std.sys.Process, std.tasks.Tasks } fails { Problem, std.sys.IoError } {
+    needs { Extents, std.sys.Process, std.tasks.Tasks } fails { Problem, std.sys.IoError } {
     let bytes: u64 = 0
     let large = false
     for f in files {
@@ -279,7 +287,7 @@ priv fn verify_candidates(state: str, files: Vec<Candidate>, slots: Vec<CloneJob
     // On mixed trees checkout-index workers are writing the inline files
     // at the same time. Share CPU with them instead of adding eight Git
     // hash processes to the same short interval.
-    let width = std.num.min(if writers { 4u64 } else { 8u64 }, std.tasks.Tasks.width())
+    let width = std.num.min(if writers { 4u64 } else { 8u64 }, checkout_width())
     let target = std.num.max((bytes + width - 1) / width, 524288u64)
     let jobs: Vec<std.sys.Command> = []
     let prefix = hash_args(large, "--")
@@ -410,7 +418,7 @@ priv fn verification_lanes(jobs: Vec<CloneJob>, width: u64) -> Vec<Lane> {
 
 priv fn verify_runs(state: str, jobs: Vec<CloneJob>, bytes: u64, oid_len: u64) -> Verified
     needs { Extents, std.sys.Fs, std.sys.Process, std.tasks.Tasks } fails { Problem } {
-    let width = std.num.min(std.num.min(8u64, std.tasks.Tasks.width()), (bytes + 786431) / 786432)
+    let width = std.num.min(checkout_width(), (bytes + 786431) / 786432)
     let lanes = verification_lanes(jobs, width)
     let results = std.tasks.for_n_bounded(width, width, |n: u64| -> Result<Verified, Problem> {
         try {
@@ -447,7 +455,7 @@ priv fn stage_verified(dest: str, state: str, batch: Vec<Entry>, jobs: Vec<Clone
     let seed = Seed { auto, native_crlf: crlf, raw: true }
     let attrs = if attr_free { "" } else { attributes(dest, batch)? }
     let flags = transform_flags(attrs, batch, mut seed)?
-    let results = std.tasks.for_n_bounded(jobs.len(), width, |j: u64| -> Result<bool, std.sys.IoError> {
+    let results = std.tasks.for_n_bounded(jobs.len(), std.num.min(width, checkout_width()), |j: u64| -> Result<bool, std.sys.IoError> {
         let job = jobs[j]
         if flags[job.index] { return .Ok(false) }
         try duplicate(job.from, job.temp, job.mode, true)
@@ -623,7 +631,7 @@ priv fn publish_batch(state: str, dest: str, batch: Vec<Entry>, jobs: Vec<CloneJ
 priv fn checkout_runs(dest: str, paths: Vec<str>, first: u64, end: u64)
     needs { std.sys.Process, std.tasks.Tasks, Extents } fails { Problem, std.sys.IoError } {
     // Each process reopens the index. Amortize that cost on smaller lists.
-    let width = std.num.min(std.num.min(8u64, std.tasks.Tasks.width()), (end - first + 191) / 192)
+    let width = std.num.min(checkout_width(), (end - first + 191) / 192)
     let count = (end - first + width - 1) / width
     let jobs: Vec<std.sys.Command> = []
     let i = first

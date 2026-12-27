@@ -78,6 +78,7 @@ int bt_clone(const char *from, const char *to, int mode, int verify) {
 #else
 #include <fcntl.h>
 #include <sys/stat.h>
+#include <sys/resource.h>
 #include <unistd.h>
 #ifdef __APPLE__
 #include <sys/clonefile.h>
@@ -866,4 +867,12 @@ int bt_symlink(const char *target, const char *to, int directory) {
     (void)directory;
     return symlink(target, to) == 0;
 #endif
+}
+
+int bt_descriptor_limit(void) {
+#ifndef _WIN32
+    struct rlimit r;
+    if (!getrlimit(RLIMIT_NOFILE, &r) && r.rlim_cur < 128) return (int)r.rlim_cur;
+#endif
+    return 128;
 }
