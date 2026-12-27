@@ -785,26 +785,33 @@ typedef size_t (*compress_fn)(void *, size_t, const void *, size_t, int);
 // entirely by plain private extents. Never split a sparse, compressed,
 // shared, unwritten or pending mapping just to compress part of it.
 enum pack_mapping { pack_private, pack_anonymous, pack_shared };
-static int64_t pack_map(int fd, uint64_t start, uint64_t size, enum pack_mapping kind) {
+static int64_t pack_map(int fd, uint64_t start, uint64_t size, enum pack_mapping kind, uint64_t *pending) {
     enum { page = 64 };
     _Alignas(struct fiemap) unsigned char buf[sizeof(struct fiemap) + page * sizeof(struct fiemap_extent)];
     struct fiemap *map = (void *)buf;
     int64_t encoded = 0;
     const uint64_t aligned = (size + pool_block - 1) & ~(uint64_t)(pool_block - 1);
+    unsigned sync = kind == pack_anonymous ? FIEMAP_FLAG_SYNC : 0;
     while (start < aligned) {
         memset(buf, 0, sizeof buf);
         map->fm_start = start;
         map->fm_length = size - start;
-        if (!start && kind == pack_anonymous) map->fm_flags = FIEMAP_FLAG_SYNC;
+        map->fm_flags = sync;
+        sync = 0;
         map->fm_extent_count = page;
         if (ioctl(fd, FS_IOC_FIEMAP, map)) return -1;
         if (!map->fm_mapped_extents) return -2;
         for (unsigned i = 0; i < map->fm_mapped_extents; i++) {
             const struct fiemap_extent *e = &map->fm_extents[i];
             unsigned allowed = FIEMAP_EXTENT_LAST | FIEMAP_EXTENT_ENCODED;
-            if (kind == pack_shared) allowed |= FIEMAP_EXTENT_SHARED;
+            if (kind == pack_shared || (kind == pack_anonymous && pending)) allowed |= FIEMAP_EXTENT_SHARED;
             if (e->fe_logical != start || !e->fe_length || e->fe_length % pool_block ||
                 e->fe_length > aligned - start || (e->fe_flags & ~allowed)) return -2;
+            if (kind == pack_anonymous && pending && (e->fe_flags & FIEMAP_EXTENT_SHARED)) {
+                if (e->fe_flags & FIEMAP_EXTENT_ENCODED) return -2;
+                *pending = start;
+                return encoded;
+            }
             if (e->fe_flags & FIEMAP_EXTENT_ENCODED) encoded += e->fe_length;
             start += e->fe_length;
         }
@@ -858,7 +865,7 @@ static int pack_remap(const char *path, const struct stat *before, int src, cons
     for (uint64_t pos = 0; pos < size;) {
         uint64_t limit = 16 * 1024 * 1024;
         uint64_t n = size - pos < limit ? size - pos : limit;
-        if (!pack_unchanged(dst, before) || pack_map(dst, pos, size, pack_private) != 0 ||
+        if (!pack_unchanged(dst, before) || pack_map(dst, pos, size, pack_private, NULL) != 0 ||
             (peer && !pack_unchanged(src, peer)) ||
             compare_range(src, dst, pos, n) != (int64_t)n) goto done;
         pos += n;
@@ -866,6 +873,40 @@ static int pack_remap(const char *path, const struct stat *before, int src, cons
     if (pack_unchanged(dst, before) && (!peer || pack_unchanged(src, peer))) result = 1;
 done:
     return close(dst) ? -1 : result;
+}
+
+static int pack_defrag(int tmp, uint64_t start, uint64_t len) {
+    // The defrag ABI uses 3 for zstd, unlike the encoded-I/O ABI.
+    struct btrfs_ioctl_defrag_range_args range = {
+        .start = start, .len = len, .extent_thresh = 1, .compress_type = 3,
+        .flags = BTRFS_DEFRAG_RANGE_COMPRESS | BTRFS_DEFRAG_RANGE_START_IO
+    };
+#ifdef BTRFS_DEFRAG_RANGE_COMPRESS_LEVEL
+    struct btrfs_ioctl_defrag_range_args tight = range;
+    tight.flags |= BTRFS_DEFRAG_RANGE_COMPRESS_LEVEL;
+    tight.compress.type = 3;
+    tight.compress.level = 9;
+    if (!ioctl(tmp, BTRFS_IOC_DEFRAG_RANGE, &tight)) return 0;
+    if (errno != EINVAL && errno != EOPNOTSUPP && errno != ENOTTY) return -1;
+#endif
+    return ioctl(tmp, BTRFS_IOC_DEFRAG_RANGE, &range);
+}
+
+// Successful defrag can leave part of the clone pointing at the input.
+// Resume at the first still-shared block, only while that offset advances.
+// Recheck the entire donor after any short completion.
+static int64_t pack_clone(int tmp, int input, const struct stat *before, uint64_t size) {
+    uint64_t start = 0;
+    for (;;) {
+        struct stat s;
+        if (fstat(tmp, &s) || s.st_nlink || s.st_size != before->st_size ||
+            !pack_unchanged(input, before) || pack_defrag(tmp, start, size - start)) return -1;
+        uint64_t next = size;
+        int64_t encoded = pack_map(tmp, start, size, pack_anonymous, &next);
+        if (encoded < 0 || next <= start) return -1;
+        if (next == size) return start ? pack_map(tmp, 0, size, pack_anonymous, NULL) : encoded;
+        start = next;
+    }
 }
 
 // Never write, truncate or set properties on a user's file. Only the
@@ -883,27 +924,7 @@ static int pack_apply(const char *root, const char *path, int input, const struc
     tmp = openat(dir, ".", O_RDWR | O_TMPFILE | O_EXCL | O_CLOEXEC, 0600);
     if (tmp < 0 || fstat(tmp, &s) || s.st_nlink || s.st_dev != before->st_dev ||
         !S_ISREG(s.st_mode) || !pack_unchanged(input, before) || ioctl(tmp, FICLONE, input)) goto done;
-    // Compress the reflink, not the original. This avoids a full-sized
-    // copy and handles binary caches the normal write heuristic skips.
-    // The defrag ABI uses 3 for zstd, unlike the encoded-I/O ABI.
-    if (fstat(tmp, &s) || s.st_nlink || s.st_size != before->st_size) goto done;
-    struct btrfs_ioctl_defrag_range_args range = {
-        .len = size, .extent_thresh = 1, .compress_type = 3,
-        .flags = BTRFS_DEFRAG_RANGE_COMPRESS | BTRFS_DEFRAG_RANGE_START_IO
-    };
-#ifdef BTRFS_DEFRAG_RANGE_COMPRESS_LEVEL
-    struct btrfs_ioctl_defrag_range_args tight = range;
-    tight.flags |= BTRFS_DEFRAG_RANGE_COMPRESS_LEVEL;
-    tight.compress.type = 3;
-    tight.compress.level = 9;
-    if (ioctl(tmp, BTRFS_IOC_DEFRAG_RANGE, &tight)) {
-        if (errno != EINVAL && errno != EOPNOTSUPP && errno != ENOTTY) goto done;
-        if (ioctl(tmp, BTRFS_IOC_DEFRAG_RANGE, &range)) goto done;
-    }
-#else
-    if (ioctl(tmp, BTRFS_IOC_DEFRAG_RANGE, &range)) goto done;
-#endif
-    int64_t encoded = pack_map(tmp, 0, size, pack_anonymous);
+    int64_t encoded = pack_clone(tmp, input, before, size);
     if (encoded < 0) goto done;
     if ((uint64_t)encoded < size / 2) { result = 0; goto done; }
     result = pack_remap(path, before, tmp, NULL);
@@ -939,7 +960,7 @@ static int pack_open(const char *path, uint64_t dev, uint64_t inode, uint64_t si
     unsigned flags = 0;
     if (ioctl(fd, FS_IOC_GETFLAGS, &flags)) goto done;
     if (flags & (FS_NOCOW_FL | FS_IMMUTABLE_FL | FS_APPEND_FL | FS_NOCOMP_FL)) { result = -2; goto done; }
-    int64_t mapped = pack_map(fd, 0, size, pack_private);
+    int64_t mapped = pack_map(fd, 0, size, pack_private, NULL);
     if (!mapped) return fd;
     if (mapped != -1) result = -2;
 done:
@@ -970,7 +991,7 @@ static int pack_peer(int fd, const struct stat *st, const char *path, uint64_t i
         if (memcmp(src, dst, n)) { result = 0; goto done; }
         pos += n;
     }
-    if (apply_to && (pack_map(source, 0, s.st_size, pack_shared) < s.st_size / 2 ||
+    if (apply_to && (pack_map(source, 0, s.st_size, pack_shared, NULL) < s.st_size / 2 ||
                      pack_remap(apply_to, st, source, &s) != 1)) goto done;
     result = 1;
 done:

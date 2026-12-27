@@ -405,6 +405,8 @@ All four previews reported 29 files. Each apply remapped 29 files and each repea
 
 **How it works.** The preview compresses 128 KiB windows in memory at zstd level 1 and rounds each result up to 4 KiB. It looks for a reduction of at least one eighth overall and a benefit in at least half the file. Apply uses `FICLONE` into an unnamed file, then asks Btrfs to compress **only the clone** at level 9 when supported, otherwise the kernel default. It checks the resulting extents, reopens the original and asks the kernel to compare and remap runs of at most 16 MiB. There is no fallback that writes to the original. Kernel settings, extent boundaries and changing data can make the actual result differ from the estimate.
 
+**A successful ioctl can leave a shared tail.** On a 5,764,698-byte Android build output the kernel compressed only the first 3.75 MiB of the anonymous clone. Seven more requests finished the remaining 1.75 MiB. Bloodtrees resumes only if the first shared block moves forward. It checks the whole clone again before using it. [The regression test](../tests/pack_suffix.py) limits real defrag calls to 256 KiB, verifies 37 short completions including a partial final block, and simulates a stalled kernel. In the stalled case, the command refuses to remap the original.
+
 Run the following as a normal user with a C compiler, Cargo, `libzstd.so.1`, Btrfs and `compsize`. Only the disk measurements need elevated access on this host. Use the same `--serde` dependencies as the [compressed build test](compression.py), or omit that flag for a smaller local crate without dependencies.
 
 ```sh

@@ -153,7 +153,7 @@ Bloodtrees compresses an unnamed copy-on-write clone, not the original. If a fil
 
 Requires Linux Btrfs with 4 KiB blocks, `openat2`, unnamed temporary files and `libzstd.so.1`. Files must be private, uncompressed, fully allocated, writable by their owner and between 128 KiB and 1 GiB. Hard links, symlinks, `node_modules`, `.lock` and `.part.bin` files are excluded.
 
-`--apply` stages one file at a time and checks for more than twice that file's size in available space before making a clone. The estimate isn't a guarantee. On interruption, completed ranges stay compressed. Run the preview again; partially compressed files are skipped.
+`--apply` stages one file at a time and checks for more than twice that file's size in available space before making a clone. If the kernel only compresses part of the clone, Bloodtrees checks for progress before continuing. On interruption, completed ranges stay compressed. Let pending writes settle before previewing again; shared and partially compressed files are skipped.
 
 Even a single checkout can benefit. In [four individual runs](bench/README.md#compress-existing-builds), the median `target/` went from 80.08 to 28.63 MiB.
 
