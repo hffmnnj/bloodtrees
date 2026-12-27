@@ -126,6 +126,32 @@ Each fixture runs all six tool orders on Linux Btrfs with Git 2.55.0. Git compac
 
 Times are medians. Ready includes creation and the first `git status`; cycle adds removal, excluding verification and storage measurements. Medians don't add. Each timed command includes its [meter](meter.c) launch, three for Git's cone sequence and one for the other cases. Git can enable `extensions.worktreeConfig` on the first sparse checkout and expand the sparse index during removal. Those costs stay in the results. Storage is exclusive non-inline extent data after status, not logical size, total filesystem metadata or peak allocation. The meter records maximum single-process RSS during creation, not the sum of workers. Output blocks measure write activity, not retained space.
 
+## Converting a dirty checkout
+
+[All 36 conversions and previews](transfer.json) · [Harness](transfer.py) · [Index tests](../tests/convert_index.py) · [Concurrent edits](../tests/convert_handoff.py) · [Publication test](../tests/convert_publish.py)
+
+Take a checkout with **2,082 working paths**, including partly staged binary files, an unstaged deletion, an untracked file and a dangling symlink. Convert it in each direction, without committing or stashing anything. All three modes shared the full **8 MiB** of measured working data. Adding `--compact-index` cut the new Git index from **284 to 152 KiB** of private data, a **46.5%** saving. It uses Git's v4 prefix compression, not a sparse checkout.
+
+| From → to | Converter | Preview | Apply | Peak RSS | Private index |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Linked → standalone | [Previous](https://github.com/hffmnnj/bloodtrees/tree/c09e1d438ce6e406de57035dd5b451adf7ca04cf) | 126.21 ms | 645.24 ms | 6,812 KiB | 284 KiB |
+| | btree | 37.72 ms | **228.44 ms** | 6,838 KiB | 284 KiB |
+| | btree compact | **36.61 ms** | 230.53 ms | 6,950 KiB | **152 KiB** |
+| Standalone → linked | Previous | 154.31 ms | 718.53 ms | 6,678 KiB | 284 KiB |
+| | btree | 67.06 ms | 260.81 ms | 6,898 KiB | 284 KiB |
+| | btree compact | **65.58 ms** | **256.23 ms** | 6,838 KiB | **152 KiB** |
+
+The default converter was **2.82× and 2.75× faster** than the previous Bloodtrees build. It creates each parent once and transfers files in batches of up to 256, with at most eight workers. Each worker checks the destination directory's identity and compares the new file with the original in chunks of at most 64 KiB. Git still writes the staged tree and checks working status. The extra checks matter: editing a file that was already dirty can leave its status unchanged. Peak memory rose slightly on this fixture.
+
+```sh
+python3 -B bench/transfer.py ./bloodtrees --baseline /path/to/c09e1d4/bloodtrees \
+  --parent /path/on/btrfs > transfer.json
+```
+
+Run as a regular user with a C compiler and `btrfs-progs`. Both inputs start with a populated Git cache tree. The test runs all six tool orders in each direction on Linux Btrfs with Git 2.55.0. Each apply includes the converter's own checks but excludes the separate preview and the harness's verification. Previews wrote zero output blocks and created no destinations. All numbers are medians of six runs. Peak RSS is the largest single process during apply, not a sum.
+
+The harness checks the commit, staged entries, status, hashes, symlink target, registration and source index. It measures the union of physical extents for 2,048 files of 4 KiB each before and after conversion, and the private index separately. It excludes inline files, Git objects, filesystem metadata and temporary allocations. The ignored 256 KiB cache stays in the original. The command retains the fixtures for inspection.
+
 ## Switching sparse cones
 
 [All 36 samples](cones.json) · [Harness](cones.py) · [Donor and race tests](../tests/sparse_donor.py)

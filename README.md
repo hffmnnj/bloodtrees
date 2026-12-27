@@ -233,17 +233,21 @@ btree convert --to standalone ../solo
 btree convert --to standalone ../solo --apply
 
 cd ../solo
-btree convert --to worktree ../linked --repo ../project --branch imported --apply
+btree convert --to worktree ../linked --repo ../project --branch imported --compact-index --apply
 ```
 
 Conversion carries the commit, staged snapshot, unstaged edits, deletions, symlinks and nonignored untracked files. It won't reset an occupied or divergent branch. Choose a fresh `--branch` or `--detach`.
+
+**Keep the new index small.** In either direction, `--compact-index` asks Git to use v4 for the new checkout only. On [2,082 working paths](bench/README.md#converting-a-dirty-checkout), it cut private index data from **284 KiB to 152 KiB**. The measured 8 MiB of working files shared all their blocks with the source, with or without the flag.
 
 <details>
 <summary>Ignored files and conversion limits</summary>
 
 `--include-ignored` can bring secrets and build caches with it. It copies `.git/info/exclude` into an independent repository, but never changes the primary's rules for a linked checkout. Different ignored paths stop conversion before copying working files.
 
-Local configuration, hooks, stashes and reflogs aren't migrated. Pause edits during conversion. Sparse or conflicted indexes, active Git operations, submodules, intent-to-add and borrowed object stores are refused. Interrupting conversion may leave a partial destination or registration. Inspect it and `git worktree list` before retrying.
+Local configuration, hooks, stashes and reflogs aren't migrated. Pause edits during conversion. Bloodtrees compares the copied bytes and link targets, then rechecks file metadata, Git state and branch identity. These checks don't lock out editors. A failed or interrupted conversion may leave a partial destination or registration. Inspect it and `git worktree list` before retrying.
+
+Sparse or conflicted source indexes, active Git operations, submodules, intent-to-add and borrowed object stores are refused. If `--repo` has its own sparse selection, conversion disables inherited rules only in the new worktree. This requires Git's worktree-specific configuration.
 
 </details>
 
