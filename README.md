@@ -40,8 +40,12 @@ On a [64 MiB checkout](bench/space.json), we edited 16 files in place, 4 KiB eac
 
 ![Exclusive working-file data after edits. Each square represents 64 KiB. Git used 1,024 squares and btree used one.](art/scale.svg)
 
+**What if the edit moves everything after it?** When switching revisions, Bloodtrees can reuse blocks at different offsets. A 64 KiB insertion in a 4 MiB binary needed **68 KiB of private data**, including the final partial block. A one-byte insertion broke alignment and still needed 3,592 KiB. Git was faster on both. [All 108 checkouts](bench/README.md#shifted-blocks-and-holes)
+
 <details>
 <summary>Exact measurements, renamed files and different revisions</summary>
+
+![A 64 KiB aligned insertion used 4,164 KiB with Git, 3,656 KiB with the previous btree and 68 KiB now.](art/layout.svg)
 
 | Command | At creation | After edits | Median creation |
 | --- | ---: | ---: | ---: |
@@ -330,7 +334,7 @@ New files get fresh timestamps. Backdating them can make a same-size edit invisi
 
 Btrfs can store small files directly in metadata. For full trees of at least 256 paths, `btree` uses target blob sizes to send files below 2 KiB to Git. This is a heuristic, not a measurement of the volume's inline limit. On Linux, batches without attributes can run in up to eight parallel Git checkout processes.
 
-On Linux Btrfs, btree can stream the requested Git blob in 32 KiB windows and write only the differing 4 KiB blocks. The file stays unnamed until the stream finishes successfully. Git verifies its full blob ID before publication. This works even when the file has grown or shrunk. It requires a same-path source of at least 128 KiB, a target from 256 KiB through 128 MiB and a successful tree-wide check for absent attributes. Other files can still share blocks after Git checks them out.
+On Linux Btrfs, btree can stream the requested Git blob in 32 KiB windows. It assembles an unnamed, sparse file from matching ranges and new writes. Whole blocks of zeroes need no allocation. When the length changes by a multiple of 4 KiB, it also checks for a shifted suffix. Git verifies the full blob ID before publication. This needs a same-path source of at least 128 KiB, a target from 256 KiB through 128 MiB and a successful tree-wide check for absent attributes. Other files can still share blocks after Git checks them out.
 
 Live compaction never patches your files. It compares up to eight tracked files at a time, groups matching blocks into runs, and asks the kernel to verify them again before sharing them in place.
 

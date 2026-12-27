@@ -28,6 +28,7 @@ python3 bench/pages.py ./bloodtrees --parent /path/on/btrfs --baseline /path/to/
 
 # Changing lengths, output blocks and peak RSS. Requires a C compiler.
 python3 bench/stream.py ./bloodtrees --parent /path/on/btrfs --baseline /path/to/old/bloodtrees > stream.json
+python3 bench/stream.py ./bloodtrees --layout --parent /path/on/btrfs --baseline /path/to/old/bloodtrees > layout.json
 
 # Full lifecycle: also requires git-twig 0.4.0
 python3 bench/race.py ./bloodtrees --parent /path/on/btrfs > race.json
@@ -159,6 +160,29 @@ The first two workloads use files of 1 MiB + 73 bytes. The other two use 256 KiB
 [Ready time vs. exclusive data](../art/stream.svg) · [Chart source](../art/stream.d)
 
 Bloodtrees reads Git blobs in windows of at most 32 KiB. Up to eight readers can patch separate files. Large blobs get fewer readers, down to one for targets over 8 MiB. Each reader compares against a private snapshot, never the mutable source, and only writes to an unnamed clone. A different EOF always gets a private partial block. Eligible files have a same-path source of at least 128 KiB, a target of 256 KiB to 128 MiB, and a tree-wide check that found no attributes. Git hashes the result before publication. For raw verification above 1 MiB, the Git child uses `core.bigFileThreshold=1m` without changing repository configuration. If the filesystem can't stage an anonymous clone, Git checks out the file instead.
+
+### Shifted blocks and holes
+
+![A 64 KiB insertion moves the suffix. The worktree shares the prefix and suffix and allocates 68 KiB.](../art/layout.svg)
+
+[108 samples](layout.json) · [Harness](stream.py) · [Previous build](https://github.com/hffmnnj/bloodtrees/tree/43d1a30978e999d0ff8625e39f8026c693f0cefd)
+
+Each case checks out an older version of one binary. Start with 4 MiB plus 73 bytes of deterministic data. Insert or remove 64 KiB after the first 127 blocks, replace 3 MiB with zeroes, append 3 MiB of zeroes, insert a single byte, or replace all the data. Each tool runs six times per case, once in each possible order. Every run agreed on the storage result for its tool and input.
+
+| Target change | Git KiB | Previous btree KiB | New btree KiB | Ready, Git / new btree |
+| --- | ---: | ---: | ---: | ---: |
+| Insert 64 KiB | 4,164 | 3,656 | **68** | 40 / 63 ms |
+| Remove 64 KiB | 4,100 | 3,592 | **4** | 40 / 62 ms |
+| Clear 3 MiB | 1,044 | 3,072 | **0** | 30 / 51 ms |
+| Append 3 MiB of zeroes | 4,116 | 3,076 | **4** | 51 / 80 ms |
+| Insert one byte | 4,100 | 3,592 | **3,592** | 39 / 61 ms |
+| Replace all data | 4,100 | 4,100 | 4,100 | 39 / 62 ms |
+
+KiB are exclusive working-file extents, not logical sizes or Git metadata. Ready includes the first status. **Git won all six speed comparisons.** The aligned insertion took 2 ms longer to get ready than with the previous btree, but used 98.1% less private data. Neither a one-byte shift nor unrelated input benefited from the new search.
+
+The new file starts sparse. For each nonzero block we compare Git's bytes with the private snapshot at the same offset first, then at the offset predicted by the length difference if that difference is a whole number of blocks. A match can span many pipe reads but costs one range clone. If the filesystem refuses it, the same verified bytes are copied. A partial last block is only eligible for sharing at a common EOF. This is a checkout optimization, not an in-place rewrite or a general diff engine.
+
+Run `TMPDIR=/path/on/btrfs python3 -B tests/layouts.py ./bloodtrees` for linked and independent checkouts. It checks the extent union including the source, sparse output, a shifted run split at a pipe boundary, post-checkout edits, Git status, and the original files and index.
 
 ## Estimate savings
 
@@ -532,6 +556,7 @@ Run these from the repository root. The cover and replay use Instrument Serif Re
 - `bash art/replay.sh` renders [race.json](race.json) with LDC, librsvg and FFmpeg. Each frame advances 100 ms until the last measured removal, then holds the final result. Each segment fills over the measured time for one cycle. The edited count advances when the whole batch finishes. The script writes `art/race.gif` and prints the location of the individual SVG frames.
 - `ldc2 -run art/pages.d` checks the five-way storage results and draws the [scattered edits chart](../art/pages.svg).
 - `ldc2 -run art/stream.d` checks the six runs for each btree and Git bar and draws the [large-file comparison](../art/stream.svg).
+- `ldc2 -run art/layout.d` checks all 18 insertion samples and draws the [shifted suffix](../art/layout.svg). The upper diagram exaggerates the insertion for clarity; the bars are to scale.
 - `ldc2 -run art/builds.d` checks four rounds for each Cargo setting and draws [build directory sizes](../art/builds.svg) using a separate baseline for each project.
 - `ldc2 -run art/field.d` draws the [field test](../art/field.svg) and [tuned Git comparison](../art/parallel.svg) from the eight Btrfs races.
 - `ldc2 -run art/repeat.d` draws the [two-run comparison](../art/repeat.svg). Its bars show (fastest rival time − btree time) / fastest rival time.
